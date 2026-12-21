@@ -27,3 +27,13 @@ add_imvk_graph_test(image_nodes ImageNodes.cpp)
 add_imvk_graph_test(combine_image_conversions CombineImageConversions.cpp)
 add_imvk_graph_test(compute_pass ComputePass.cpp)
 add_imvk_graph_test(half_extents HalfExtents.cpp)
+
+function(add_imvk_base_test name source)
+  set(target imvk_base_${name}_tests)
+  add_executable(${target} base/${source})
+  target_link_libraries(${target} PRIVATE imvk GTest::gtest_main)
+  gtest_add_tests(TARGET ${target} SOURCES base/${source}
+                  TEST_PREFIX "imvk.base." TEST_LIST cases)
+  set_tests_properties(${cases} PROPERTIES LABELS "cpu;base" TIMEOUT 30)
+endfunction()
+add_imvk_base_test(completion Completion.cpp)

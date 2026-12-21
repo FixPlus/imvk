@@ -2,6 +2,7 @@
 
 #include "imvk/base/Context.hpp"
 #include "imvk/base/Frame.hpp"
+#include "imvk/base/detail/Completion.hpp"
 
 #include "vkw/CommandPool.hpp"
 #include "vkw/CommandRecorder.hpp"
@@ -22,14 +23,17 @@ namespace imvk {
 class EngineBase {
 private:
   struct OneTimeSubmit {
-    OneTimeSubmit(EngineBase &engine)
+    OneTimeSubmit(EngineBase &engine, std::shared_ptr<void> keepAlive)
         : pool{engine.m_context.get().device(),
                VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
                engine.m_queue.get().acquire().get().family().index()},
-          buffer{pool}, fence{engine.m_context.get().device()} {}
+          buffer{pool}, fence{engine.m_context.get().device()},
+          retained(std::move(keepAlive)) {}
+    void wait() { fence.wait(); }
     vkw::CommandPool pool;
     vkw::PrimaryCommandBuffer buffer;
     vkw::Fence fence;
+    std::shared_ptr<void> retained;
   };
 
 public:
@@ -47,23 +51,28 @@ public:
   auto &commandPool() { return m_commandPool; }
   const auto &commandPool() const { return m_commandPool; }
 
-  std::future<void> oneTimeSubmit(auto &&recorder) {
-
-    OneTimeSubmit submitContext{*this};
+  /// Context/device must outlive the returned future. Dropping or overwriting
+  /// a pending future blocks until completion. Each submission owns its pool,
+  /// so the engine may be destroyed first. Calls on one engine are serialized
+  /// by the caller. keepAlive retains any workload resources through
+  /// completion.
+  std::future<void> oneTimeSubmit(auto &&recorder,
+                                  std::shared_ptr<void> keepAlive = {}) {
+    auto completion = std::make_shared<detail::Completion<OneTimeSubmit>>(
+        *this, std::move(keepAlive));
+    auto result =
+        std::async(std::launch::deferred, [completion] { completion->wait(); });
+    auto &submission = completion->value();
     {
-      vkw::BufferRecorder rcd{submitContext.buffer,
+      vkw::BufferRecorder rcd{submission.buffer,
                               VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-
       std::invoke(recorder, rcd);
     }
     vkw::SubmitInfo submitInfo;
-    submitInfo.addCommands(submitContext.buffer);
-    m_queue.get().acquire().get().submit(submitInfo, submitContext.fence);
-
-    return std::async(std::launch::deferred,
-                      [submitContext = std::move(submitContext)]() mutable {
-                        submitContext.fence.wait();
-                      });
+    submitInfo.addCommands(submission.buffer);
+    m_queue.get().acquire().get().submit(submitInfo, submission.fence);
+    completion->arm();
+    return result;
   }
   const vkw::DescriptorSetLayout &dummyDescriptorSetLayout() const {
     return m_dummy;
