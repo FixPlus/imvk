@@ -37,3 +37,12 @@ function(add_imvk_base_test name source)
   set_tests_properties(${cases} PROPERTIES LABELS "cpu;base" TIMEOUT 30)
 endfunction()
 add_imvk_base_test(completion Completion.cpp)
+
+option(IMVK_BUILD_GPU_TESTS "Build validation-enabled Vulkan integration tests" OFF)
+if(IMVK_BUILD_GPU_TESTS)
+  add_executable(imvk_gpu_tests gpu/DescriptorPool.cpp)
+  target_link_libraries(imvk_gpu_tests PRIVATE imvk GTest::gtest_main)
+  gtest_add_tests(TARGET imvk_gpu_tests SOURCES gpu/DescriptorPool.cpp
+                  TEST_PREFIX "imvk.gpu." TEST_LIST cases)
+  set_tests_properties(${cases} PROPERTIES LABELS "gpu;validation" TIMEOUT 60)
+endif()
