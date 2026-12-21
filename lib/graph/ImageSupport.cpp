@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <stdexcept>
 #include <string_view>
 #include <vulkan/vulkan_format_traits.hpp>
 
@@ -46,6 +47,39 @@ invalidImageParameters(const VkImageCreateInfo &info) {
       info.imageType != VK_IMAGE_TYPE_2D && info.imageType != VK_IMAGE_TYPE_3D)
     return "unsupported image dimensionality";
   return std::nullopt;
+}
+std::vector<VkImageCopy>
+imageCopyRegions(const VkImageCreateInfo &source,
+                 const VkImageCreateInfo &destination) {
+  if (invalidImageParameters(source) || invalidImageParameters(destination) ||
+      source.format != destination.format ||
+      source.imageType != destination.imageType ||
+      source.extent.width != destination.extent.width ||
+      source.extent.height != destination.extent.height ||
+      source.extent.depth != destination.extent.depth ||
+      source.arrayLayers != destination.arrayLayers ||
+      source.mipLevels != destination.mipLevels ||
+      source.samples != destination.samples)
+    throw std::invalid_argument(
+        "image copy requires compatible complete images");
+  std::vector<VkImageCopy> regions;
+  regions.reserve(source.mipLevels);
+  auto extent = source.extent;
+  for (uint32_t level = 0; level < source.mipLevels; ++level) {
+    VkImageCopy region{};
+    region.extent = extent;
+    region.srcSubresource = {
+        static_cast<VkImageAspectFlags>(depthStencil(source.format)
+                                            ? VK_IMAGE_ASPECT_DEPTH_BIT
+                                            : VK_IMAGE_ASPECT_COLOR_BIT),
+        level, 0, source.arrayLayers};
+    region.dstSubresource = region.srcSubresource;
+    regions.push_back(region);
+    extent = {(std::max)(1u, extent.width / 2),
+              (std::max)(1u, extent.height / 2),
+              (std::max)(1u, extent.depth / 2)};
+  }
+  return regions;
 }
 bool blitFormatsCompatible(VkFormat source, VkFormat destination) {
   if (!ordinaryFormat(source) || !ordinaryFormat(destination))

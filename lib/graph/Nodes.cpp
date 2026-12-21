@@ -803,7 +803,7 @@ bool MakeImage::materialize(MaterializationContext &ctx) {
 static VkImageSubresourceLayers
 completeSubresourceRangeLayers(const VkImageCreateInfo &info) {
   VkImageSubresourceLayers ret{};
-  ret.mipLevel = 0; // todo support multiple mips.
+  ret.mipLevel = 0; // Initial level; callers select individual mip regions.
   ret.aspectMask = vkw::ImageInterface::isDepthFormat(info.format)
                        ? VK_IMAGE_ASPECT_DEPTH_BIT
                        : VK_IMAGE_ASPECT_COLOR_BIT;
@@ -1104,16 +1104,17 @@ bool Copy<ImageTy>::materialize(MaterializationContext &ctx) {
                  vkw::BufferRecorder &recorder, const imvk::Frame &frame) {
         auto viewSrc = src->useImage(frame);
         auto viewDst = dst->useImage(frame);
-        auto &info = dst->info();
-        auto subresource = completeSubresourceRangeLayers(info);
-        VkImageCopy region{};
-        region.extent = info.extent;
-        region.srcSubresource = subresource;
-        region.dstSubresource = subresource;
+        std::vector<VkImageCopy> regions;
+        try {
+          regions = imageCopyRegions(src->info(), dst->info());
+        } catch (const std::invalid_argument &error) {
+          throw MaterializationError(
+              MaterializationError::Code::unsupportedExecution, error.what());
+        }
         auto transfer = recorder.beginTransferPass();
         transfer.copyImageToImage(viewSrc, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                   viewDst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                  std::array{region});
+                                  regions);
       });
   return true;
 }
