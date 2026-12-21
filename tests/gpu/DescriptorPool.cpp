@@ -172,3 +172,44 @@ TEST_F(VulkanTest, QueueReservationsReleaseTwoToOneAndOneToZero) {
   state->context.freeQueue(reallocated);
 }
 } // namespace imvk::test
+
+#include "DescriptorArray.hpp"
+namespace imvk::test {
+TEST_F(VulkanTest, ReflectedDescriptorArraysRetainCounts) {
+  TestEngine engine{state->context};
+  Stage::Description description;
+  description.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+  description.shaders.emplace_back(engine,
+                                   vkw::SPIRVModule{descriptorArraySpirv});
+  description.sets.emplace_back(
+      Stage::Description::Set{0, VK_SHADER_STAGE_COMPUTE_BIT, 2});
+  StageLayout<Stage> stage{engine, std::move(description)};
+  auto bindings = stage.getSet(0).descriptorLayout().bindings();
+  ASSERT_EQ(std::ranges::distance(bindings), 1);
+  EXPECT_EQ(bindings.begin()->binding, 3);
+  EXPECT_EQ(bindings.begin()->descriptorCount, 4);
+}
+struct TestLayoutTraits {
+  using StageTy = Stage;
+};
+TEST_F(VulkanTest, SharedConflictingSparseAndOversizedSetLayoutsAreHandled) {
+  TestEngine engine{state->context};
+  auto stage = [&](unsigned set, unsigned count) {
+    Stage::Description description;
+    std::array bindings{
+        vkw::DescriptorSetLayoutBinding{3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                        VK_SHADER_STAGE_COMPUTE_BIT, count}};
+    description.sets.emplace_back(Stage::Description::ExternalSet{
+        set, vkw::DescriptorSetLayout{state->device, bindings}, 2});
+    return StageLayout<Stage>{engine, std::move(description)};
+  };
+  auto first = stage(0, 4), shared = stage(0, 4), conflict = stage(0, 2),
+       sparse = stage(3, 1), oversized = stage(UINT32_MAX, 1);
+  EXPECT_NO_THROW((PipelineLayout<TestLayoutTraits>{engine, 0, first, shared}));
+  EXPECT_THROW((PipelineLayout<TestLayoutTraits>{engine, 0, first, conflict}),
+               std::invalid_argument);
+  EXPECT_NO_THROW((PipelineLayout<TestLayoutTraits>{engine, 0, first, sparse}));
+  EXPECT_THROW((PipelineLayout<TestLayoutTraits>{engine, 0, oversized}),
+               std::out_of_range);
+}
+} // namespace imvk::test
