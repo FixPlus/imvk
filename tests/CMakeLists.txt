@@ -38,6 +38,7 @@ function(add_imvk_base_test name source)
 endfunction()
 add_imvk_base_test(completion Completion.cpp)
 add_imvk_base_test(frame_progress FrameProgress.cpp)
+add_imvk_base_test(object_traversal ObjectTraversal.cpp)
 
 option(IMVK_BUILD_GPU_TESTS "Build validation-enabled Vulkan integration tests" OFF)
 if(IMVK_BUILD_GPU_TESTS)
