@@ -6,6 +6,8 @@ namespace imvk {
 FramedEngine::FramedEngine(Context &ctx, const QueueCapsInfo &queueInfo,
                            unsigned frameInFlightCount)
     : EngineBase(ctx, queueInfo), m_gc(*this) {
+  if (frameInFlightCount == 0)
+    throw std::invalid_argument("frameInFlightCount must be positive");
   m_frames.reserve(frameInFlightCount);
   std::ranges::transform(std::ranges::iota_view{0u, frameInFlightCount},
                          std::back_inserter(m_frames), [this, &ctx](auto &&i) {
@@ -22,7 +24,7 @@ void FramedEngine::flush() {
     if (info.frame().ordinal() > lastRetired)
       lastRetired = info.frame().ordinal();
   }
-  assert(lastRetired == m_ordinal);
+  assert(lastRetired == m_progress.lastRecorded());
   queue().acquire().get().waitIdle();
   m_gc.retireFrame(lastRetired);
   m_gc.waitIdle();
@@ -33,9 +35,7 @@ void FramedEngine::flush() {
 }
 
 void FramedEngine::waitTill(FrameID ordinal) {
-  if (ordinal >= m_ordinal)
-    throw std::runtime_error(
-        "waitTill() called before submitting required frame");
+  m_progress.validateWait(ordinal);
   FrameInfo::waitAllTill(m_frames, ordinal);
 }
 
@@ -50,19 +50,14 @@ FramedEngine::FrameInfo &FramedEngine::getNextFrame() {
   });
 
   auto oldRetired = m_retiredPrivate;
-  for (auto &&info : retired) {
-    if (m_retiredPrivate + 1 == info.get().frame().ordinal())
-      m_retiredPrivate++;
-  }
+  m_retiredPrivate = m_progress.completedPrefix();
   if (oldRetired != m_retiredPrivate) {
     auto gcWaiting = m_gcWaitingFor.load(std::memory_order::relaxed);
     if (gcWaiting && gcWaiting <= m_retiredPrivate)
       m_gc.retireFrame(m_retiredPrivate);
   }
   auto &ret = retired.front().get();
-  ret.record(++m_ordinal);
-  if (m_ordinal == 0)
-    throw std::runtime_error("Frame count overflow");
+  ret.record(m_progress.record());
   return ret;
 }
 
