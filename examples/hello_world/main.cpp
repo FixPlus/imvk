@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <cmath>
 #include <iostream>
 
@@ -49,12 +50,12 @@ void *operator new[](size_t size) {
   return p;
 }
 
-void operator delete(void *p) {
+void operator delete(void *p) noexcept {
   free(p);
   totalFrees.fetch_add(1u, std::memory_order_relaxed);
 }
 
-void operator delete[](void *p) {
+void operator delete[](void *p) noexcept {
   free(p);
   totalFrees.fetch_add(1u, std::memory_order_relaxed);
 }
@@ -602,9 +603,9 @@ static_assert(sizeof(DirectionalPBRLighting::Uniform) == sizeof(float) * 12);
 class ExampleEnvironment : public imvk::examples::MaterializationEnvironment {
 public:
   ExampleEnvironment(imvk::GraphicsEngine &engine,
-                     imvk::examples::Window &window)
+                     imvk::examples::Window &window, std::string_view scene)
       : imvk::examples::MaterializationEnvironment(engine, window),
-        m_model("Sponza"),
+        m_model(scene),
         m_mat_model(m_model.materialize(engine, copyEngine(), shaderLoader())),
         m_camera(engine, window, shaderLoader()) {}
 
@@ -677,7 +678,7 @@ private:
   DirectionalPBRLighting m_lighting;
 };
 
-int app() try {
+int app(std::string_view scene, unsigned smokeFrames) try {
   AllocLogger allocLogger{};
   // Open vulkan loader library, construct vulkan instance, pick
   // physical device and construct logical device.
@@ -709,7 +710,7 @@ int app() try {
   auto iniWf =
       basicWorkflow(graphCtx, mainScene, offscreenScene, channelShuffle);
 
-  ExampleEnvironment matEnv{graphicsEngine, window};
+  ExampleEnvironment matEnv{graphicsEngine, window, scene};
   imvk::examples::GraphEditor::SceneTable availableScenes{
       {"Main", std::cref(mainScene)}, {"Offscreen", std::cref(offscreenScene)}};
   imvk::examples::GraphEditor::ComputeContextTable availableComputeContexts{
@@ -720,7 +721,9 @@ int app() try {
 
   auto commands = MyCommandBuffer(graphicsEngine);
   //  Main application loop.
-  while (!window.shouldClose()) {
+  unsigned renderedFrames = 0;
+  while (!window.shouldClose() &&
+         (smokeFrames == 0 || renderedFrames < smokeFrames)) {
     window.pollEvents();
     if (window.clock().totalFrames() % 10000 == 0u) {
       allocLogger.stamp(10000);
@@ -734,7 +737,13 @@ int app() try {
       ret.addCommands(cb);
       return ret;
     });
+    ++renderedFrames;
   }
+  graphicsEngine.flush();
+  if (smokeFrames && renderedFrames != smokeFrames)
+    throw std::runtime_error("Window closed before smoke frames completed");
+  if (smokeFrames)
+    std::cout << "Rendered " << renderedFrames << " smoke frames\n";
 
   return 0;
 } catch (std::runtime_error &e) {
@@ -748,10 +757,47 @@ int app() try {
   return 1;
 }
 
-int main() {
+int main(int argc, char **argv) try {
+  bool assetsOnly = false;
+  unsigned smokeFrames = 0;
+  std::string scene = "Default";
+  for (int i = 1; i < argc; ++i) {
+    const std::string_view argument = argv[i];
+    if (argument == "--check-assets") {
+      assetsOnly = true;
+    } else if (argument == "--scene" && i + 1 < argc) {
+      scene = argv[++i];
+    } else if (argument == "--smoke-frames" && i + 1 < argc) {
+      const std::string_view count = argv[++i];
+      const auto result = std::from_chars(
+          count.data(), count.data() + count.size(), smokeFrames);
+      if (result.ec != std::errc{} ||
+          result.ptr != count.data() + count.size() || smokeFrames == 0 ||
+          smokeFrames > 10000)
+        throw std::runtime_error(
+            "--smoke-frames requires a count from 1 to 10000");
+    } else if (argument == "--help") {
+      std::cout
+          << "Usage: hello_world [--check-assets] [--smoke-frames N] "
+             "[--scene NAME|FILE.gltf|FILE.glb]\n"
+             "IMVK_ASSET_ROOT overrides the installed share/imvk directory.\n"
+             "--check-assets checks data without a Vulkan device or display.\n"
+             "Rendering requires a Vulkan 1.3 driver and a GLFW display.\n";
+      return 0;
+    } else {
+      throw std::runtime_error("Unknown or incomplete argument: " +
+                               std::string{argument});
+    }
+  }
+  imvk::examples::checkAssets();
+  if (assetsOnly) {
+    imvk::examples::GLTFModel model{scene};
+    std::cout << "Parsed scene: " << imvk::examples::scenePath(scene) << '\n';
+    return 0;
+  }
   int ret = 0;
 
-  ret = app();
+  ret = app(scene, smokeFrames);
   std::cout << "Total allocations: "
             << totalAllocations.load(std::memory_order_acquire) << std::endl;
   std::cout << "Total frees: " << totalFrees.load(std::memory_order_acquire)
@@ -760,4 +806,7 @@ int main() {
             << totalAllocated.load(std::memory_order_acquire) << std::endl;
 
   return ret;
+} catch (const std::exception &error) {
+  std::cerr << "hello_world: " << error.what() << '\n';
+  return 1;
 }

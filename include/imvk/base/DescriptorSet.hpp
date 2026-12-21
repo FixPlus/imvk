@@ -8,6 +8,7 @@
 #include "boost/intrusive/list.hpp"
 #include <atomic>
 #include <bitset>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <span>

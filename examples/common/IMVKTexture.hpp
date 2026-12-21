@@ -1,4 +1,5 @@
 #pragma once
+#include "IMVKAssets.hpp"
 #include "imvk/base/DescriptorSet.hpp"
 #include "imvk/copy/Engine.hpp"
 #include "imvk/graphics/Engine.hpp"
@@ -7,8 +8,6 @@
 #include <filesystem>
 
 namespace imvk::examples {
-
-std::filesystem::path assetsDir();
 
 class TextureImpl : public FONode<vkw::Image<vkw::COLOR, vkw::I2D>,
                                   fon_type::cow, TextureImpl> {

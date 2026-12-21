@@ -2,7 +2,10 @@
 #include "IMVKGraphEditor.hpp"
 
 #include <imgui.h>
+#pragma push_macro("None")
+#undef None
 #include <imgui_node_editor.h>
+#pragma pop_macro("None")
 #include <vulkan/vk_enum_string_helper.h>
 
 #include <boost/static_string/static_string.hpp>

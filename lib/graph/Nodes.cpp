@@ -599,15 +599,15 @@ const AttributesBase *HalfExtents::getAttributes(
   const auto &input =
       static_cast<const Attributes<ExtentsTy> &>(*useAttributes.front());
   auto extents = [&]() -> Attribute<VkExtent3D> {
-    using Status = Attribute<VkExtent3D>::Status;
+    using State = Attribute<VkExtent3D>::State;
     switch (input.extents.status()) {
-    case Status::undefined:
+    case State::undefined:
       return undefined<VkExtent3D>();
-    case Status::constant:
+    case State::constant:
       return constant(halfExtents(*input.extents.getConstant()));
-    case Status::dynamic:
+    case State::dynamic:
       return dynamic<VkExtent3D>(result);
-    case Status::overdefined:
+    case State::overdefined:
       return overdefined<VkExtent3D>();
     }
     return undefined<VkExtent3D>();
@@ -629,18 +629,18 @@ const AttributesBase *GetExtents::getAttributes(
 static Attribute<VkImageType>
 imageTypeForExtents(const Attributes<ExtentsTy> &extentsAttributes) {
   if (extentsAttributes.imageType.status() !=
-      Attribute<VkImageType>::Status::undefined)
+      Attribute<VkImageType>::State::undefined)
     return extentsAttributes.imageType;
   const auto &extents = extentsAttributes.extents;
-  using Status = Attribute<VkExtent3D>::Status;
+  using State = Attribute<VkExtent3D>::State;
   switch (extents.status()) {
-  case Status::undefined:
+  case State::undefined:
     return undefined<VkImageType>();
-  case Status::constant:
+  case State::constant:
     return constant(graph::imageTypeForExtents(*extents.getConstant()));
-  case Status::dynamic:
+  case State::dynamic:
     return dynamic<VkImageType>(*extents.getDynamicValue());
-  case Status::overdefined:
+  case State::overdefined:
     return overdefined<VkImageType>();
   }
   return undefined<VkImageType>();

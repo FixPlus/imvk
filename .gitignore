@@ -3,3 +3,9 @@
 cmake-*
 build*
 assets
+__pycache__/
+*.pyc
+Testing/
+result*
+.plan
+/examples/data/

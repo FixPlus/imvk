@@ -1,0 +1,11 @@
+--- a/glslang/Include/Types.h
++++ b/glslang/Include/Types.h
+@@ -159,7 +159,7 @@
+         yuv = false;
+ #endif
+ 
+-#ifdef ENABLE_HLSL
++#ifndef GLSLANG_WEB
+         clearReturnStruct();
+         // by default, returns a single vec4;
+         vectorSize = 4;

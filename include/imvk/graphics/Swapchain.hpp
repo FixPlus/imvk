@@ -72,22 +72,24 @@ public:
                                           FOUses{std::move(swapchain)}) {}
 
   template <typename U>
-    requires !
-             std::convertible_to<U, Swapchain> Swapchained(
-                 GraphicsEngine & engine, U &&swapchained, FOUses &&uses)
+    requires(!std::convertible_to<U, Swapchain>)
+  Swapchained(GraphicsEngine &engine, U &&swapchained, FOUses &&uses)
       : FONode<T, fon_type::ext, Derived>(
             engine,
-            FOUses{swapchained.getUse<Swapchain>(0), swapchained} | uses) {}
+            FOUses{swapchained.template getUse<Swapchain>(0), swapchained} |
+                uses) {}
   template <typename U>
-    requires !
-             std::convertible_to<U, Swapchain> Swapchained(
-                 GraphicsEngine & engine, U &&swapchained)
+    requires(!std::convertible_to<U, Swapchain>)
+  Swapchained(GraphicsEngine &engine, U &&swapchained)
       : FONode<T, fon_type::ext, Derived>(
-            engine, FOUses{swapchained.getUse<Swapchain>(0), swapchained}) {}
+            engine,
+            FOUses{swapchained.template getUse<Swapchain>(0), swapchained}) {}
 
-  vkw::SwapChain &swapchain() { return this->getUse<Swapchain>(0).get(); }
+  vkw::SwapChain &swapchain() {
+    return this->template getUse<Swapchain>(0).get();
+  }
   const vkw::SwapChain &swapchain() const {
-    return this->getUse<Swapchain>(0).get();
+    return this->template getUse<Swapchain>(0).get();
   }
   unsigned getExtIndex(const Frame &frame) const {
     return swapchain().currentImage();
@@ -111,7 +113,7 @@ public:
   SwapchainedView(auto &&...args)
       : FONodeView<T>(std::forward<decltype(args)>(args)...) {}
   const vkw::SwapChain &swapchain() const {
-    return (*this)->getUse<Swapchain>(0).get();
+    return (*this)->template getUse<Swapchain>(0).get();
   }
 };
 

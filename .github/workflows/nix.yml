@@ -1,0 +1,298 @@
+name: Nix packages and Windows interoperability
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NIX_CONFIG: |
+    experimental-features = nix-command flakes
+    accept-flake-config = false
+    sandbox = true
+
+jobs:
+  linux:
+    name: Native ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-24.04
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Install pinned Nix 2.35.6
+        run: |
+          curl --fail --location --retry 3 https://releases.nixos.org/nix/nix-2.35.6/install -o /tmp/install-nix
+          echo '6f7bf206efb54cd4941fb274930dbc74fdfc16fcb06757ef261c8d7d69cfd60e  /tmp/install-nix' | sha256sum --check
+          sh /tmp/install-nix --daemon --yes
+          echo /nix/var/nix/profiles/default/bin >> "$GITHUB_PATH"
+      - name: Inspect locked clean source
+        run: |
+          set -euo pipefail
+          mkdir -p ci-logs
+          nix --version | tee ci-logs/nix-version.txt
+          git status --short | tee ci-logs/git-status.txt
+          git submodule status --recursive | tee ci-logs/submodules.txt
+          nix flake metadata --json --no-write-lock-file > ci-logs/flake-metadata.json
+          nix flake show --no-write-lock-file 2>&1 | tee ci-logs/flake-show.log
+          nix flake check --all-systems --no-build --no-write-lock-file 2>&1 | tee ci-logs/evaluation.log
+          git diff --exit-code -- flake.lock
+      - name: Build Release SDK, patched compiler and examples
+        run: |
+          set -euo pipefail
+          nix build .#imvk .#glslang-linkage --no-link --no-write-lock-file -L 2>&1 | tee ci-logs/sdk-compiler.log
+          nix build .#imvk-examples --out-link ci-examples --no-write-lock-file -L 2>&1 | tee ci-logs/examples.log
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/ci-examples/bin/hello_world" --check-assets) 2>&1 | tee ci-logs/packaged-assets.log
+      - name: Run native graph, installed consumer and shader checks
+        run: |
+          set -euo pipefail
+          nix flake check --no-write-lock-file -L 2>&1 | tee ci-logs/checks.log
+      - name: Exercise the documented development shell
+        run: |
+          set -euo pipefail
+          # Variables inside this script are expanded by the Nix shell.
+          # shellcheck disable=SC2016
+          nix develop --no-write-lock-file --command bash -euo pipefail -c '
+            cmake -S . -B build/ci-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+              -DBUILD_TESTING=ON -DIMVK_BUILD_EXAMPLES=OFF -DIMVK_BUILD_SHADERS=OFF
+            cmake --build build/ci-debug --parallel 2
+            ctest --test-dir build/ci-debug --output-on-failure --no-tests=error
+            cmake --install build/ci-debug --prefix "$PWD/build/ci-sdk"
+            cmake -S nix/tests/consumer -B build/ci-consumer -G Ninja \
+              -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$PWD/build/ci-sdk"
+            cmake --build build/ci-consumer --parallel 2
+            ctest --test-dir build/ci-consumer --output-on-failure --no-tests=error
+          ' 2>&1 | tee ci-logs/development-shell.log
+      - name: Bounded render smoke with pinned Mesa and Xvfb
+        id: render
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          nixpkgs_ref="$(python3 -c 'import json; n=json.load(open("flake.lock"))["nodes"]["nixpkgs"]["locked"]; print("github:"+n["owner"]+"/"+n["repo"]+"/"+n["rev"])')"
+          nix build "$nixpkgs_ref#mesa.drivers" --out-link ci-mesa -L 2>&1 | tee ci-logs/mesa-build.log
+          VK_DRIVER_FILES="$(find -L "$PWD/ci-mesa/share/vulkan/icd.d" -name '*lvp*.json' -print -quit)"
+          test -n "$VK_DRIVER_FILES"
+          export VK_DRIVER_FILES
+          export IMVK_CI_EXAMPLE="$PWD/ci-examples/bin/hello_world"
+          export IMVK_CI_LOGS="$PWD/ci-logs"
+          # Variables inside this script are expanded by the Nix shell.
+          # shellcheck disable=SC2016
+          nix shell "$nixpkgs_ref#xorg.xorgserver" "$nixpkgs_ref#xorg.xauth" "$nixpkgs_ref#vulkan-tools" \
+            --command bash -euo pipefail -c '
+              Xvfb :99 -screen 0 1024x768x24 > "$IMVK_CI_LOGS/xvfb.log" 2>&1 &
+              display_pid=$!
+              trap "kill $display_pid || true" EXIT
+              export DISPLAY=:99
+              export XDG_RUNTIME_DIR="$RUNNER_TEMP/imvk-runtime"
+              mkdir -m 700 -p "$XDG_RUNTIME_DIR"
+              sleep 2
+              vulkaninfo > "$IMVK_CI_LOGS/vulkaninfo.txt" 2>&1
+              cd "$RUNNER_TEMP"
+              timeout 90 "$IMVK_CI_EXAMPLE" --smoke-frames 3
+            ' 2>&1 | tee ci-logs/render.log
+      - name: Report rendering evidence
+        if: always()
+        env:
+          RENDER_OUTCOME: ${{ steps.render.outcome }}
+        run: |
+          if [ "$RENDER_OUTCOME" = success ]; then
+            echo 'Packaged rendering passed with the pinned test-only Mesa ICD and Xvfb.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Rendering gate is unresolved. Inspect render.log, vulkaninfo.txt, and xvfb.log; graph/data checks do not establish render support.' >> "$GITHUB_STEP_SUMMARY"
+            echo '::warning::Packaged rendering did not pass; driver/display limitations must be recorded separately from graph checks.'
+          fi
+      - name: Retain native evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: imvk-${{ matrix.system }}-logs
+          path: ci-logs/
+          if-no-files-found: warn
+      - name: Require actual rendering evidence
+        if: steps.render.outcome == 'failure'
+        run: exit 1
+
+  windows-cross:
+    name: Windows x64 MSVC ABI cross packages (explicit SDK opt-in)
+    if: vars.VKW_ACCEPT_MSVC_LICENSE == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      VKW_ACCEPT_MSVC_LICENSE: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Install pinned Nix 2.35.6
+        run: |
+          curl --fail --location --retry 3 https://releases.nixos.org/nix/nix-2.35.6/install -o /tmp/install-nix
+          echo '6f7bf206efb54cd4941fb274930dbc74fdfc16fcb06757ef261c8d7d69cfd60e  /tmp/install-nix' | sha256sum --check
+          sh /tmp/install-nix --daemon --yes
+          echo /nix/var/nix/profiles/default/bin >> "$GITHUB_PATH"
+      - name: Build the exact SDK, example and test artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p ci-logs ci-artifacts
+          nix flake metadata --impure --json --no-write-lock-file > ci-logs/flake-metadata.json
+          nix flake show --impure --no-write-lock-file 2>&1 | tee ci-logs/cross-outputs.log
+          nix build --impure --no-write-lock-file -L .#imvk-windows-msvc-dist --out-link ci-sdk-dist 2>&1 | tee ci-logs/cross-sdk.log
+          nix build --impure --no-write-lock-file -L .#imvk-examples-windows-msvc-dist --out-link ci-examples-dist 2>&1 | tee ci-logs/cross-examples.log
+          nix build --impure --no-write-lock-file -L '.#imvk-windows-msvc^tests' --out-link ci-tests 2>&1 | tee ci-logs/cross-tests.log
+          nix flake check --impure --no-write-lock-file -L 2>&1 | tee ci-logs/cross-checks.log
+          cp ci-sdk-dist/*.zip ci-examples-dist/*.zip ci-artifacts/
+          cp ci-sdk-dist/manifest.json ci-artifacts/sdk-manifest.json
+          cp ci-examples-dist/manifest.json ci-artifacts/examples-manifest.json
+          cp -RL ci-tests ci-artifacts/imvk-tests
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          root = Path('ci-artifacts')
+          with zipfile.ZipFile(root / 'imvk-tests-windows-x64.zip', 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+              for path in sorted((root / 'imvk-tests').rglob('*')):
+                  if path.is_file():
+                      entry = zipfile.ZipInfo(path.relative_to(root).as_posix(), date_time=(1980, 1, 1, 0, 0, 0))
+                      entry.compress_type = zipfile.ZIP_DEFLATED
+                      entry.external_attr = 0o100644 << 16
+                      archive.writestr(entry, path.read_bytes())
+          PY
+          sha256sum ci-artifacts/*.zip > ci-artifacts/SHA256SUMS
+          git diff --exit-code -- flake.lock
+      - name: Upload exact cross-built validation archives
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: imvk-windows-x64-cross-artifacts
+          path: |
+            ci-artifacts/*.zip
+            ci-artifacts/*manifest.json
+            ci-artifacts/SHA256SUMS
+          if-no-files-found: error
+      - name: Retain cross-build logs and PE inspection
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: imvk-windows-cross-logs
+          path: |
+            ci-logs/
+            ci-tests/pe-coff.txt
+          if-no-files-found: warn
+
+  windows-native:
+    name: Execute exact cross-built tests and Microsoft-compiler consumers
+    needs: windows-cross
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: imvk-windows-x64-cross-artifacts
+          path: cross-artifacts
+      - name: Load x64 MSVC environment and verify moved archives
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Start-Transcript -Path windows-verification.log
+          try {
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+            $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            if (-not $installation) { throw 'MSVC installation not found' }
+            $developerScript = Join-Path $installation 'Common7/Tools/VsDevCmd.bat'
+            $environmentBatch = Join-Path $env:RUNNER_TEMP 'imvk-msvc-env.cmd'
+            @('@echo off', ('call "' + $developerScript + '" -no_logo -arch=x64 -host_arch=x64'), 'if errorlevel 1 exit /b 1', 'set') |
+              Set-Content -LiteralPath $environmentBatch -Encoding ascii
+            & $env:ComSpec /d /c $environmentBatch | ForEach-Object {
+              $pair = $_ -split '=', 2
+              if ($pair.Count -eq 2 -and $pair[0]) { Set-Item -LiteralPath "Env:\$($pair[0])" -Value $pair[1] }
+            }
+            if ($LASTEXITCODE -ne 0) { throw 'MSVC developer environment failed' }
+            $moved = Join-Path $env:RUNNER_TEMP 'imvk-relocated-validation'
+            Expand-Archive cross-artifacts/imvk-sdk-windows-x64.zip (Join-Path $moved sdk)
+            Expand-Archive cross-artifacts/imvk-examples-windows-x64.zip (Join-Path $moved examples)
+            Expand-Archive cross-artifacts/imvk-tests-windows-x64.zip (Join-Path $moved tests)
+            & (Join-Path $moved 'tests/imvk-tests/verify-windows.ps1') `
+              -Sdk (Join-Path $moved 'sdk/imvk-sdk') `
+              -Examples (Join-Path $moved 'examples/imvk-examples')
+            if ($LASTEXITCODE -ne 0) { throw 'Native Windows verification failed' }
+            'Graph tests, MSVC consumers and data lookup passed. Graphical rendering remains a separate driver/display gate.' >> $env:GITHUB_STEP_SUMMARY
+          } finally { Stop-Transcript }
+          if (Select-String windows-verification.log -Pattern 'LNK4098|LNK2038') { throw 'MSVC runtime conflict found in consumer build' }
+      - name: Retain native Windows evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: imvk-windows-native-logs
+          path: windows-verification.log
+          if-no-files-found: warn
+
+  windows-render:
+    name: Packaged render on configured Windows Vulkan runner
+    needs: windows-cross
+    if: vars.IMVK_ENABLE_WINDOWS_RENDER == '1' && github.event_name != 'pull_request'
+    runs-on: [self-hosted, Windows, X64, imvk-vulkan]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: imvk-windows-x64-cross-artifacts
+          path: cross-artifacts
+      - name: Execute cross-built example on an interactive Vulkan desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Start-Transcript -Path windows-render.log
+          try {
+            $deployment = Join-Path $env:RUNNER_TEMP ('imvk-render-' + [guid]::NewGuid())
+            Expand-Archive cross-artifacts/imvk-examples-windows-x64.zip (Join-Path $deployment examples)
+            Expand-Archive cross-artifacts/imvk-tests-windows-x64.zip (Join-Path $deployment tests)
+            & (Join-Path $deployment 'tests/imvk-tests/verify-windows.ps1') `
+              -Examples (Join-Path $deployment 'examples/imvk-examples') -Render
+            if ($LASTEXITCODE -ne 0) { throw 'Packaged rendering failed' }
+          } finally { Stop-Transcript }
+      - name: Retain Windows rendering evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: imvk-windows-render-logs
+          path: windows-render.log
+          if-no-files-found: warn
+
+  windows-status:
+    name: Report Windows acceptance coverage
+    if: always()
+    needs: [windows-cross, windows-native, windows-render]
+    runs-on: ubuntu-24.04
+    env:
+      ACCEPTED: ${{ vars.VKW_ACCEPT_MSVC_LICENSE }}
+      CROSS_RESULT: ${{ needs.windows-cross.result }}
+      NATIVE_RESULT: ${{ needs.windows-native.result }}
+      RENDER_RESULT: ${{ needs.windows-render.result }}
+    steps:
+      - name: Show skipped or incomplete platform gates explicitly
+        shell: bash
+        run: |
+          {
+            echo "Windows cross build: $CROSS_RESULT; native execution/MSVC consumer: $NATIVE_RESULT; rendering: $RENDER_RESULT."
+            if [ "$ACCEPTED" != 1 ]; then
+              echo 'Windows work was skipped: explicit repository VKW_ACCEPT_MSVC_LICENSE=1 was not supplied. No Windows support is verified by this run.'
+            elif [ "$RENDER_RESULT" != success ]; then
+              echo 'Windows rendering acceptance remains open until an interactive Vulkan runner passes. Cross-link/data success is not rendering evidence.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

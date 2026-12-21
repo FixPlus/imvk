@@ -1,4 +1,5 @@
 #pragma once
+#include "IMVKAssets.hpp"
 #include "imvk/copy/Engine.hpp"
 #include "imvk/graph/Materialization.hpp"
 #include "imvk/graph/Nodes.hpp"
@@ -16,7 +17,7 @@ public:
       : imvk::graph::MaterializationEnvironment(engine), m_window(window),
         m_ce(engine.context(), {}), m_pp(engine, /*cache size*/ 100),
         m_sl(engine,
-             ShaderLoaderCreateInfo{.shaderDirectory = "assets/shaders"}) {}
+             ShaderLoaderCreateInfo{.shaderDirectory = assetsDir() / "shaders"}) {}
 
   Window &window() const { return m_window; }
   CopyEngine &copyEngine() const { return m_ce; }

@@ -1,0 +1,94 @@
+{
+  description = "imvk C++23 Vulkan SDK and MSVC ABI cross packages";
+  inputs.self.submodules = true;
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/a349d4b3ce421fa2a68b233bf13609665ebf0884";
+  inputs.vkw = {
+    url = "git+https://github.com/FixPlus/vkw.git?rev=abd326e2bf37783e767713b513c90dc729f3742f&submodules=1";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
+  inputs.glslang-src = {
+    url = "github:FixPlus/glslang/310946e383036c510170fa18f11e69b5a78178de";
+    flake = false;
+  };
+  outputs = { self, nixpkgs, vkw, glslang-src }:
+    let
+      systems = [ "x86_64-linux" "aarch64-linux" ];
+      each = nixpkgs.lib.genAttrs systems;
+      accepted = builtins.getEnv "VKW_ACCEPT_MSVC_LICENSE" == "1";
+      withWindows = system: accepted && system == "x86_64-linux";
+      pkgsFor = system: import nixpkgs {
+        inherit system;
+        config = nixpkgs.lib.optionalAttrs (withWindows system) {
+          microsoftVisualStudioLicenseAccepted = true;
+          allowUnfreePredicate = pkg: builtins.elem (nixpkgs.lib.getName pkg) [ "win-sdk" "xwin-fetch-msvc" ];
+        };
+      };
+      definitions = system:
+        let
+          pkgs = pkgsFor system;
+          vkwNative = vkw.packages.${system}.vkw;
+          glslang = pkgs.callPackage ./nix/glslang-linkage.nix { glslangSource = glslang-src; };
+          sourceRevision = self.rev or (self.dirtyRev or "uncommitted-source");
+          sdk = pkgs.callPackage ./nix/package.nix {
+            vkw = vkwNative;
+            vkwSource = vkw.outPath;
+            glslang-linkage = glslang;
+            inherit sourceRevision;
+          };
+          examples = sdk.override { enableExamples = true; };
+          win = pkgs.callPackage ./nix/windows-msvc.nix {
+            vkw = vkw.packages.${system}.vkw-windows-msvc;
+            vkwSource = vkw.outPath;
+            glslang-linkage = glslang;
+            inherit sourceRevision;
+          };
+          winExamples = win.override { enableExamples = true; };
+          dist = package: kind: pkgs.callPackage ./nix/dist.nix { inherit package kind; };
+        in { inherit pkgs sdk examples glslang win winExamples dist; };
+    in {
+      packages = each (system:
+        let d = definitions system; in {
+          default = d.sdk;
+          imvk = d.sdk;
+          imvk-examples = d.examples;
+          glslang-linkage = d.glslang;
+        } // nixpkgs.lib.optionalAttrs (withWindows system) {
+          imvk-windows-msvc = d.win;
+          imvk-examples-windows-msvc = d.winExamples;
+          imvk-windows-msvc-dist = d.dist d.win "sdk";
+          imvk-examples-windows-msvc-dist = d.dist d.winExamples "examples";
+        });
+      checks = each (system:
+        let d = definitions system; in {
+          sdk = d.sdk;
+          examples = d.examples;
+          graph-debug = d.sdk.override { buildType = "Debug"; };
+          installed-consumer = d.pkgs.callPackage ./nix/consumer.nix { package = d.sdk; };
+          shaders = d.pkgs.callPackage ./nix/shader-check.nix {
+            src = d.examples.src;
+            vkw = vkw.packages.${system}.vkw;
+            glslang-linkage = d.glslang;
+          };
+        } // nixpkgs.lib.optionalAttrs (withWindows system) {
+          windows-msvc = d.win;
+          windows-msvc-examples = d.winExamples;
+          windows-msvc-sdk-dist = d.dist d.win "sdk";
+          windows-msvc-examples-dist = d.dist d.winExamples "examples";
+        });
+      devShells = each (system:
+        let d = definitions system; in {
+          default = d.pkgs.mkShell {
+            inputsFrom = [ d.examples ];
+            packages = [ d.pkgs.clang-tools d.pkgs.git ];
+            IMVK_GLSLANG_VALIDATOR = "${d.glslang}/bin/glslangValidator";
+          };
+        } // nixpkgs.lib.optionalAttrs (withWindows system) {
+          windows-msvc = d.pkgs.mkShell {
+            inputsFrom = [ d.winExamples ];
+            IMVK_GLSLANG_VALIDATOR = "${d.glslang}/bin/glslangValidator";
+            IMVK_MSVC_TOOLCHAIN = d.win.toolchain;
+            IMVK_MSVC_CMAKE_FLAGS = d.winExamples.cmakeArguments;
+          };
+        });
+    };
+}

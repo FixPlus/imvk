@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <concepts>
+#include <list>
 #include <optional>
 #include <ranges>
 #include <thread>
