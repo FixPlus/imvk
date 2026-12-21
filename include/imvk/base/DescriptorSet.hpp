@@ -112,9 +112,11 @@ public:
         std::ranges::find_if(m_bindings, [index](auto &&binding) {
           return binding.second == index;
         });
-    assert(foundBinding != m_bindings.end());
+    if (foundBinding == m_bindings.end())
+      throw std::out_of_range("descriptor binding is not present in the set");
     foundBinding->first = std::remove_cvref_t<Descriptor>::descriptorWrite;
-    replaceUseBy(index + 1, std::forward<Descriptor>(desc));
+    const auto position = std::distance(m_bindings.begin(), foundBinding);
+    replaceUseBy(position + 1, std::forward<Descriptor>(desc));
   }
 
   DescriptorPool::SetHandle constructNew(FramedEngine &engine, FrameID id);

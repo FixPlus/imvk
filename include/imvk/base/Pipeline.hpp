@@ -102,7 +102,7 @@ public:
     auto &obj = **this;
     return obj.get()->hasSet(binding);
   }
-  bool getSetId(unsigned binding) const {
+  unsigned getSetId(unsigned binding) const {
     auto &obj = **this;
     return obj.get()->getSetId(binding);
   }
@@ -148,13 +148,14 @@ public:
   StageSet(auto &&...args)
       : FONodeView<StageSetImpl>(std::forward<decltype(args)>(args)...) {}
   StageLayout<T> stage() const {
-    return FONodeView<StageSetImpl>::operator->()->template getUse<StageLayout<T>>(0);
+    return FONodeView<StageSetImpl>::operator->()
+        ->template getUse<StageLayout<T>>(0);
   }
 
   DescriptorSet getSet(unsigned num) const {
     assert(stage().hasSet(num));
-    return FONodeView<StageSetImpl>::operator->()->template getUse<DescriptorSet>(
-        stage().getSetId(num) + 1);
+    return FONodeView<StageSetImpl>::operator->()
+        ->template getUse<DescriptorSet>(stage().getSetId(num) + 1);
   }
 
   auto sets() const {
