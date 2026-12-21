@@ -1,6 +1,49 @@
 #include "GraphTestUtils.hpp"
+#include "imvk/graph/ImageSupport.hpp"
 #include <gtest/gtest.h>
 namespace imvk::graph {
+TEST(ImageChains, CopyRegionsCoverEveryMipAndArrayLayer) {
+  VkImageCreateInfo image{};
+  image.imageType = VK_IMAGE_TYPE_2D;
+  image.format = VK_FORMAT_R8G8B8A8_UNORM;
+  image.extent = {15, 9, 1};
+  image.arrayLayers = 3;
+  image.mipLevels = 4;
+  image.samples = VK_SAMPLE_COUNT_1_BIT;
+  const auto regions = imageCopyRegions(image, image);
+  ASSERT_EQ(regions.size(), 4);
+  const std::array<VkExtent3D, 4> expected{
+      {{15, 9, 1}, {7, 4, 1}, {3, 2, 1}, {1, 1, 1}}};
+  for (uint32_t i = 0; i < regions.size(); ++i) {
+    EXPECT_EQ(regions[i].extent, expected[i]);
+    EXPECT_EQ(regions[i].srcSubresource.mipLevel, i);
+    EXPECT_EQ(regions[i].dstSubresource.mipLevel, i);
+    EXPECT_EQ(regions[i].srcSubresource.layerCount, 3);
+  }
+  auto incompatible = image;
+  incompatible.mipLevels = 1;
+  EXPECT_THROW(imageCopyRegions(image, incompatible), std::invalid_argument);
+}
+TEST(ImageChains, DirectMultiMipCopyPreservesAttributes) {
+  Context ctx;
+  Workflow workflow{ctx};
+  WorkflowBuilder builder{workflow, workflow.end()};
+  auto &source =
+      createImage(builder, {16, 16, 1}, VK_FORMAT_R8G8B8A8_UNORM, 1, 4)
+          ->results()
+          .front();
+  auto &destination =
+      createImage(builder, {16, 16, 1}, VK_FORMAT_R8G8B8A8_UNORM, 1, 4)
+          ->results()
+          .front();
+  auto *copy = builder.create<Copy<ImageTy>>(source, destination);
+  ASSERT_FALSE(verifyWorkflow(workflow));
+  AttributesAnalysis attributes{workflow};
+  EXPECT_EQ(
+      attributes.getAttributesFor<Attributes<ImageTy>>(copy->results().front())
+          .levels.getConstant(),
+      4);
+}
 TEST(ImageChains, InterleavedPassthroughWritersAndReadersPreserveSource) {
   Context ctx;
   ComputeContext writer, reader;
