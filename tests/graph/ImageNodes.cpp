@@ -1,3 +1,5 @@
+#include <gtest/gtest.h>
+
 #include "GraphTestUtils.hpp"
 
 namespace imvk::graph {
@@ -311,13 +313,23 @@ bool testExplicitConvertResizeImageTypeAndChain() {
 } // namespace
 } // namespace imvk::graph
 
-int main() {
-  using namespace imvk::graph;
-  return testUnifiedImageType() && testImageTypeInference() &&
-                 testImageChainTypeInference() && testResizeImageAttributes() &&
-                 testResizeImageChain() && testExplicitResizeImageType() &&
-                 testConvertResizeImageAttributes() &&
-                 testExplicitConvertResizeImageTypeAndChain()
-             ? 0
-             : 1;
+namespace imvk::graph {
+TEST(ImageNodes, UnifiedImageType) { EXPECT_TRUE(testUnifiedImageType()); }
+TEST(ImageNodes, ImageTypeInference) { EXPECT_TRUE(testImageTypeInference()); }
+TEST(ImageNodes, ImageChainTypeInference) {
+  EXPECT_TRUE(testImageChainTypeInference());
 }
+TEST(ImageNodes, ResizeImageAttributes) {
+  EXPECT_TRUE(testResizeImageAttributes());
+}
+TEST(ImageNodes, ResizeImageChain) { EXPECT_TRUE(testResizeImageChain()); }
+TEST(ImageNodes, ExplicitResizeImageType) {
+  EXPECT_TRUE(testExplicitResizeImageType());
+}
+TEST(ImageNodes, ConvertResizeImageAttributes) {
+  EXPECT_TRUE(testConvertResizeImageAttributes());
+}
+TEST(ImageNodes, ExplicitConvertResizeImageTypeAndChain) {
+  EXPECT_TRUE(testExplicitConvertResizeImageTypeAndChain());
+}
+} // namespace imvk::graph

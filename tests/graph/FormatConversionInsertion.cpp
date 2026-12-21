@@ -1,3 +1,5 @@
+#include <gtest/gtest.h>
+
 #include "GraphTestUtils.hpp"
 
 namespace imvk::graph {
@@ -110,11 +112,20 @@ bool testAssumeCompatibleFormat() {
 } // namespace
 } // namespace imvk::graph
 
-int main() {
-  using namespace imvk::graph;
-  return testCompatibleConstant() && testSharedConversionAndIdempotence() &&
-                 testDynamicFormatIsConverted() && testIncompatibleGroups() &&
-                 testAssumeCompatibleFormat()
-             ? 0
-             : 1;
+namespace imvk::graph {
+TEST(FormatConversionInsertion, CompatibleConstant) {
+  EXPECT_TRUE(testCompatibleConstant());
 }
+TEST(FormatConversionInsertion, SharedConversionAndIdempotence) {
+  EXPECT_TRUE(testSharedConversionAndIdempotence());
+}
+TEST(FormatConversionInsertion, DynamicFormatIsConverted) {
+  EXPECT_TRUE(testDynamicFormatIsConverted());
+}
+TEST(FormatConversionInsertion, IncompatibleGroups) {
+  EXPECT_TRUE(testIncompatibleGroups());
+}
+TEST(FormatConversionInsertion, AssumeCompatibleFormat) {
+  EXPECT_TRUE(testAssumeCompatibleFormat());
+}
+} // namespace imvk::graph

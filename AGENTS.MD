@@ -11,6 +11,8 @@ Dear ImGui example application and CTest-based graph pass tests.
 
 - CMake 3.25 or newer and a C++23-capable compiler
 - CMake packages for `vkw` 0.0.4+ and Boost 1.91
+- For tests: GoogleTest (`GTest` CMake package), or an offline source tree via
+  `-DIMVK_GOOGLETEST_SOURCE_DIR=<path>`; tests never download dependencies.
 - For examples: Python 3 (host interpreter for generated demo assets), GLFW 3.3+,
   GLM, Vulkan-Utility-Libraries enum helper headers,
   and initialized Dear ImGui,
@@ -91,7 +93,7 @@ external timeout and requires a suitable Vulkan 1.3 driver and display.
 ## Development notes
 
 - Public headers live in `include/imvk`; implementations live in `lib`.
-- Add tests under `tests` and register them with `add_test` in
+- Add tests under `tests` and register them with GoogleTest and `gtest_add_tests` in
   `tests/CMakeLists.txt`.
 - Follow the repository's LLVM-based `.clang-format` style.
 - Do not edit third-party sources under `examples/external` unless explicitly

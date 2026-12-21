@@ -1,3 +1,5 @@
+#include <gtest/gtest.h>
+
 #include "GraphTestUtils.hpp"
 
 namespace imvk::graph {
@@ -255,17 +257,33 @@ bool testDynamicImageTypeIsConverted() {
 } // namespace
 } // namespace imvk::graph
 
-int main() {
-  using namespace imvk::graph;
-  return testAssumeCompatibleExtents() &&
-                 testAssumeCompatibleExtentsThroughFormatConversion() &&
-                 testNestedCompatibilityAssumptions() &&
-                 testScreenExtentsAttributes() &&
-                 testScreenImageDoesNotNeedTypeConversion() &&
-                 testCompatibleImageType() &&
-                 testSharedImageTypeConversionAndIdempotence() &&
-                 testIncompatibleImageTypeGroups() &&
-                 testDynamicImageTypeIsConverted()
-             ? 0
-             : 1;
+namespace imvk::graph {
+TEST(ImageTypeConversionInsertion, AssumeCompatibleExtents) {
+  EXPECT_TRUE(testAssumeCompatibleExtents());
 }
+TEST(ImageTypeConversionInsertion,
+     AssumeCompatibleExtentsThroughFormatConversion) {
+  EXPECT_TRUE(testAssumeCompatibleExtentsThroughFormatConversion());
+}
+TEST(ImageTypeConversionInsertion, NestedCompatibilityAssumptions) {
+  EXPECT_TRUE(testNestedCompatibilityAssumptions());
+}
+TEST(ImageTypeConversionInsertion, ScreenExtentsAttributes) {
+  EXPECT_TRUE(testScreenExtentsAttributes());
+}
+TEST(ImageTypeConversionInsertion, ScreenImageDoesNotNeedTypeConversion) {
+  EXPECT_TRUE(testScreenImageDoesNotNeedTypeConversion());
+}
+TEST(ImageTypeConversionInsertion, CompatibleImageType) {
+  EXPECT_TRUE(testCompatibleImageType());
+}
+TEST(ImageTypeConversionInsertion, SharedImageTypeConversionAndIdempotence) {
+  EXPECT_TRUE(testSharedImageTypeConversionAndIdempotence());
+}
+TEST(ImageTypeConversionInsertion, IncompatibleImageTypeGroups) {
+  EXPECT_TRUE(testIncompatibleImageTypeGroups());
+}
+TEST(ImageTypeConversionInsertion, DynamicImageTypeIsConverted) {
+  EXPECT_TRUE(testDynamicImageTypeIsConverted());
+}
+} // namespace imvk::graph

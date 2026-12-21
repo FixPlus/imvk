@@ -1,3 +1,5 @@
+#include <gtest/gtest.h>
+
 #include "imvk/graph/Attributes.hpp"
 #include "imvk/graph/Nodes.hpp"
 
@@ -13,7 +15,7 @@ namespace {
 
 bool check(bool condition, std::string_view message) {
   if (!condition)
-    std::cerr << message << '\n';
+    ADD_FAILURE() << message;
   return condition;
 }
 
@@ -106,10 +108,11 @@ bool testRepeatedHalvingAndClone() {
 } // namespace
 } // namespace imvk::graph
 
-int main() {
-  using namespace imvk::graph;
-  return testConstantExtents() && testMinimumExtents() &&
-                 testDynamicExtents() && testRepeatedHalvingAndClone()
-             ? 0
-             : 1;
+namespace imvk::graph {
+TEST(HalfExtents, ConstantExtents) { EXPECT_TRUE(testConstantExtents()); }
+TEST(HalfExtents, MinimumExtents) { EXPECT_TRUE(testMinimumExtents()); }
+TEST(HalfExtents, DynamicExtents) { EXPECT_TRUE(testDynamicExtents()); }
+TEST(HalfExtents, RepeatedHalvingAndClone) {
+  EXPECT_TRUE(testRepeatedHalvingAndClone());
 }
+} // namespace imvk::graph
