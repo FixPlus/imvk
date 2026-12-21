@@ -3,12 +3,13 @@
 #include <cassert>
 #include <concepts>
 #include <list>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <ranges>
 #include <thread>
 #include <unordered_map>
 #include <vector>
-
 
 namespace imvk {
 
@@ -173,19 +174,39 @@ private:
   std::unordered_map<Key, typename ListType::iterator, KeyHash> m_elementTable;
 };
 
+// The registry must outlive all callers and returned references. Each live
+// thread has a distinct entry, even when the OS recycles a thread ID. Entries
+// from exited threads are reclaimed lazily by the next get(), or at
+// destruction. Construction/registry access is synchronized; each T remains
+// thread confined.
 template <typename T> class PerThreadStorage {
 public:
-  T &get(auto &&firstArg, auto &&...args) {
+  template <typename... Args> T &get(Args &&...args) {
+    const auto &lifetime = threadLifetime();
+    std::lock_guard lock(m_mutex);
+    std::erase_if(m_storage, [](const auto &entry) {
+      return entry.second.lifetime.expired();
+    });
     return m_storage
-        .try_emplace(std::piecewise_construct,
-                     std::make_tuple(std::this_thread::get_id()),
-                     std::forward_as_tuple(firstArg, args...))
-        .first->second;
+        .try_emplace(std::this_thread::get_id(), lifetime,
+                     std::forward<Args>(args)...)
+        .first->second.value;
   }
-  T &get() { return m_storage[std::this_thread::get_id()]; }
 
 private:
-  std::unordered_map<std::thread::id, T> m_storage;
+  static const std::shared_ptr<int> &threadLifetime() {
+    thread_local const auto token = std::make_shared<int>(0);
+    return token;
+  }
+  struct Entry {
+    template <typename... Args>
+    Entry(const std::shared_ptr<int> &token, Args &&...args)
+        : lifetime(token), value(std::forward<Args>(args)...) {}
+    std::weak_ptr<int> lifetime;
+    T value;
+  };
+  std::mutex m_mutex;
+  std::unordered_map<std::thread::id, Entry> m_storage;
 };
 
 } // namespace imvk
