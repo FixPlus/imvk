@@ -1,8 +1,22 @@
+# Supply an installed GTest package, or an offline source tree (also for cross builds).
+set(IMVK_GOOGLETEST_SOURCE_DIR "" CACHE PATH "Optional GoogleTest source tree")
+if(IMVK_GOOGLETEST_SOURCE_DIR)
+  set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+  set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+  set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+  add_subdirectory("${IMVK_GOOGLETEST_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/googletest" EXCLUDE_FROM_ALL)
+else()
+  find_package(GTest CONFIG REQUIRED)
+endif()
+include(GoogleTest)
+
 function(add_imvk_graph_test name source)
   set(target imvk_graph_${name}_tests)
   add_executable(${target} graph/${source})
-  target_link_libraries(${target} PRIVATE imvk)
-  add_test(NAME imvk.graph.${name} COMMAND ${target})
+  target_link_libraries(${target} PRIVATE imvk GTest::gtest_main)
+  gtest_add_tests(TARGET ${target} SOURCES graph/${source}
+                  TEST_PREFIX "imvk.graph." TEST_LIST cases)
+  set_tests_properties(${cases} PROPERTIES LABELS "cpu;graph" TIMEOUT 30)
 endfunction()
 
 add_imvk_graph_test(format_conversion_insertion FormatConversionInsertion.cpp)

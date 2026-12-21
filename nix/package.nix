@@ -1,4 +1,4 @@
-{ lib, stdenv, cmake, ninja, python3, makeWrapper, writeText, callPackage, vkw, vkwSource, boost191, glfw, glm, vulkan-utility-libraries,
+{ lib, stdenv, cmake, ninja, python3, makeWrapper, writeText, callPackage, vkw, vkwSource, boost191, gtest, glfw, glm, vulkan-utility-libraries,
   glslang-linkage, sourceRevision ? "uncommitted-source", enableExamples ? false, buildType ? "Release" }:
 let
   pname = if enableExamples then "imvk-examples" else "imvk";
@@ -11,7 +11,7 @@ stdenv.mkDerivation {
   strictDeps = true;
   nativeBuildInputs = [ cmake ninja python3 ] ++ lib.optionals enableExamples [ glslang-linkage makeWrapper ];
   propagatedBuildInputs = [ vkw boost191 ];
-  buildInputs = lib.optionals enableExamples [ glfw glm vulkan-utility-libraries ];
+  buildInputs = [ gtest ] ++ lib.optionals enableExamples [ glfw glm vulkan-utility-libraries ];
   cmakeBuildType = buildType;
   cmakeFlags = [
     (lib.cmakeBool "BUILD_TESTING" true)

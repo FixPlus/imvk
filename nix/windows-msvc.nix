@@ -1,4 +1,4 @@
-{ lib, stdenvNoCC, cmake, ninja, python3, writeText, llvmPackages, windows, boost191,
+{ lib, stdenvNoCC, cmake, ninja, python3, writeText, llvmPackages, windows, boost191, gtest,
   vulkan-headers, vulkan-utility-libraries, glm, glfw, callPackage, vkw, vkwSource, glslang-linkage,
   sourceRevision ? "uncommitted-source", enableExamples ? false }:
 let
@@ -16,6 +16,7 @@ let
     "-DBoost_NO_BOOST_CMAKE=ON" "-DBoost_INCLUDE_DIR=${lib.getDev boost191}/include"
     "-DVulkanHeaders_DIR=${vulkan-headers}/share/cmake/VulkanHeaders"
     "-Dvkw_DIR=${vkw}/lib/cmake/vkw"
+    "-DIMVK_GOOGLETEST_SOURCE_DIR=${gtest.src}"
   ] ++ lib.optionals enableExamples [
     "-Dglfw3_DIR=${glfwMsvc}/lib/cmake/glfw3"
     "-Dglm_DIR=${glm}/share/glm"

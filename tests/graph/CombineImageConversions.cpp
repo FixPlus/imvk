@@ -1,3 +1,5 @@
+#include <gtest/gtest.h>
+
 #include "GraphTestUtils.hpp"
 
 namespace imvk::graph {
@@ -396,19 +398,38 @@ bool testExplicitImageTypePreventsMakeImageFold() {
 } // namespace
 } // namespace imvk::graph
 
-int main() {
-  using namespace imvk::graph;
-  return testCombineResizeThenFormatConversion() &&
-                 testCombineFormatThenResizeConversion() &&
-                 testCombineAutomaticImageConversions() &&
-                 testSharedConversionIsNotCombined() &&
-                 testSharedFormatConversionIsNotCombined() &&
-                 testFoldMakeImageFormatConversion() &&
-                 testFoldMakeImageResize() &&
-                 testFoldMakeImageConvertResize() &&
-                 testFoldMakeImageConversionChain() &&
-                 testFoldSharedMakeImageConversion() &&
-                 testExplicitImageTypePreventsMakeImageFold()
-             ? 0
-             : 1;
+namespace imvk::graph {
+TEST(CombineImageConversions, CombineResizeThenFormatConversion) {
+  EXPECT_TRUE(testCombineResizeThenFormatConversion());
 }
+TEST(CombineImageConversions, CombineFormatThenResizeConversion) {
+  EXPECT_TRUE(testCombineFormatThenResizeConversion());
+}
+TEST(CombineImageConversions, CombineAutomaticImageConversions) {
+  EXPECT_TRUE(testCombineAutomaticImageConversions());
+}
+TEST(CombineImageConversions, SharedConversionIsNotCombined) {
+  EXPECT_TRUE(testSharedConversionIsNotCombined());
+}
+TEST(CombineImageConversions, SharedFormatConversionIsNotCombined) {
+  EXPECT_TRUE(testSharedFormatConversionIsNotCombined());
+}
+TEST(CombineImageConversions, FoldMakeImageFormatConversion) {
+  EXPECT_TRUE(testFoldMakeImageFormatConversion());
+}
+TEST(CombineImageConversions, FoldMakeImageResize) {
+  EXPECT_TRUE(testFoldMakeImageResize());
+}
+TEST(CombineImageConversions, FoldMakeImageConvertResize) {
+  EXPECT_TRUE(testFoldMakeImageConvertResize());
+}
+TEST(CombineImageConversions, FoldMakeImageConversionChain) {
+  EXPECT_TRUE(testFoldMakeImageConversionChain());
+}
+TEST(CombineImageConversions, FoldSharedMakeImageConversion) {
+  EXPECT_TRUE(testFoldSharedMakeImageConversion());
+}
+TEST(CombineImageConversions, ExplicitImageTypePreventsMakeImageFold) {
+  EXPECT_TRUE(testExplicitImageTypePreventsMakeImageFold());
+}
+} // namespace imvk::graph

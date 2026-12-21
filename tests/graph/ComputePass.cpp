@@ -1,3 +1,5 @@
+#include <gtest/gtest.h>
+
 #include "GraphTestUtils.hpp"
 
 #include <concepts>
@@ -164,10 +166,11 @@ bool testComputePassContextCompatibilityAndClone() {
 } // namespace
 } // namespace imvk::graph
 
-int main() {
-  using namespace imvk::graph;
-  return testComputePassDescriptorsAndPassthroughs() &&
-                 testComputePassContextCompatibilityAndClone()
-             ? 0
-             : 1;
+namespace imvk::graph {
+TEST(ComputePass, ComputePassDescriptorsAndPassthroughs) {
+  EXPECT_TRUE(testComputePassDescriptorsAndPassthroughs());
 }
+TEST(ComputePass, ComputePassContextCompatibilityAndClone) {
+  EXPECT_TRUE(testComputePassContextCompatibilityAndClone());
+}
+} // namespace imvk::graph

@@ -1,3 +1,5 @@
+#include <gtest/gtest.h>
+
 #pragma once
 
 #include "imvk/graph/Attributes.hpp"
@@ -152,7 +154,7 @@ inline size_t extentsAssumptionCount(Workflow &workflow) {
 
 inline bool check(bool condition, std::string_view message) {
   if (!condition)
-    std::cerr << message << '\n';
+    ADD_FAILURE() << message;
   return condition;
 }
 

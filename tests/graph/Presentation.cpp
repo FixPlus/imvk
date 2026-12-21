@@ -1,3 +1,5 @@
+#include <gtest/gtest.h>
+
 #include "GraphTestUtils.hpp"
 
 namespace imvk::graph {
@@ -203,12 +205,23 @@ bool testPresentVerification() {
 } // namespace
 } // namespace imvk::graph
 
-int main() {
-  using namespace imvk::graph;
-  return testPresentFormatConstraint() && testPresentInsertsConversion() &&
-                 testPresentInsertsImageTypeConversion() &&
-                 testPresentInsertsFormatAndImageTypeConversions() &&
-                 testPresentedImageChain() && testPresentVerification()
-             ? 0
-             : 1;
+namespace imvk::graph {
+TEST(Presentation, PresentFormatConstraint) {
+  EXPECT_TRUE(testPresentFormatConstraint());
 }
+TEST(Presentation, PresentInsertsConversion) {
+  EXPECT_TRUE(testPresentInsertsConversion());
+}
+TEST(Presentation, PresentInsertsImageTypeConversion) {
+  EXPECT_TRUE(testPresentInsertsImageTypeConversion());
+}
+TEST(Presentation, PresentInsertsFormatAndImageTypeConversions) {
+  EXPECT_TRUE(testPresentInsertsFormatAndImageTypeConversions());
+}
+TEST(Presentation, PresentedImageChain) {
+  EXPECT_TRUE(testPresentedImageChain());
+}
+TEST(Presentation, PresentVerification) {
+  EXPECT_TRUE(testPresentVerification());
+}
+} // namespace imvk::graph
