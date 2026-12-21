@@ -5,6 +5,13 @@
 graphics and copy operations, and graph-based workflows, with a GLFW/Dear ImGui
 example application.
 
+## Compute support
+
+`graph::ComputePass` is implemented through the graphics-backed materialization
+backend. The reserved `imvk::ComputeEngine` is unavailable: its constructor is
+deleted and `ComputeEngine::available` is false. There is no dedicated compute
+component target or standalone compute-queue dispatch API.
+
 ## Build
 
 Use Nix 2.27+ with `nix-command` and `flakes` enabled on Linux or WSL:
