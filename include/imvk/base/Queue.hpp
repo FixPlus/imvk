@@ -2,6 +2,7 @@
 
 #include "vkw/Queue.hpp"
 #include <mutex>
+#include <optional>
 
 namespace imvk {
 
@@ -27,6 +28,7 @@ public:
   /// @brief destroys internal mutex if present.
   /// IMPORTANT: calls to this procedure must be externally synchronized.
   void giveUpLock() { m_mutex.reset(); }
+  bool isSynchronized() const { return m_mutex.has_value(); }
 
   /// @brief Scope-based handle for vkw::Queue.
   class HandedQueue {
