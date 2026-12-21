@@ -174,7 +174,7 @@ public:
     auto cast = [](auto &node) -> T & { return static_cast<T &>(node); };
     stack.emplace_back(this, false);
     while (!stack.empty()) {
-      auto &&[next, processed_nei] = stack.back();
+      const auto [next, processed_nei] = stack.back();
       if (visited.contains(next) && !processed_nei) {
         stack.pop_back();
         continue;
@@ -184,7 +184,7 @@ public:
         stack.pop_back();
         continue;
       }
-      processed_nei = true;
+      stack.back().second = true;
       visited.insert(next);
       for (auto &p : next->users()) {
         if (!userFilter(cast(*next), cast(p)) || visited.contains(&p))
@@ -207,7 +207,7 @@ public:
     auto cast = [](auto &node) -> T & { return static_cast<T &>(node); };
     stack.emplace_back(this, false);
     while (!stack.empty()) {
-      auto &&[next, processed_nei] = stack.back();
+      const auto [next, processed_nei] = stack.back();
       if (visited.contains(next) && !processed_nei) {
         stack.pop_back();
         continue;
@@ -217,7 +217,7 @@ public:
         stack.pop_back();
         continue;
       }
-      processed_nei = true;
+      stack.back().second = true;
       visited.insert(next);
       for (auto &p : next->uses()) {
         if (!useFilter(cast(*next), cast(p)) || visited.contains(&p))
