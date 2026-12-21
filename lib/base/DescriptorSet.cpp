@@ -11,6 +11,9 @@ DescriptorPoolImpl::DescriptorPoolImpl(vkw::Device &device,
                                        uint32_t setsPerPool)
     : m_settings([&]() {
         PoolSettings ret{};
+        if (setsPerPool == 0)
+          throw std::invalid_argument(
+              "descriptor setsPerPool must be positive");
         ret.setsPerPool = setsPerPool;
         boost::container::small_flat_map<VkDescriptorType, size_t, 4> counts;
         for (auto &&binding : layout.bindings()) {
@@ -29,65 +32,35 @@ DescriptorPoolImpl::DescriptorPoolImpl(vkw::Device &device,
       m_device(device), m_layout(std::move(layout)) {}
 
 DescriptorPoolImpl::SetHandle DescriptorPoolImpl::createSet() {
-  auto listLock = std::lock_guard(poolsMutex);
-  auto &list = pools;
-  auto startIt = list.begin();
-  auto curIt = startIt;
-  if (startIt != list.end())
-    do {
-      auto &pool = *curIt;
-      auto poolLock = std::unique_lock(pool.second);
-      if (pool.first.currentSetsCount() == m_settings.setsPerPool) {
-        poolLock.unlock();
-        // swing node to end.
-        list.splice(list.end(), list, curIt);
-        curIt = list.begin();
-        continue;
-      }
-      return {new vkw::DescriptorSet(pool.first, m_layout),
-              SetDeleter(*this, &*curIt)};
-    } while (startIt != curIt);
-
-  // no space in current pools, allocate new
-  list.emplace_front(
-      std::piecewise_construct,
-      std::make_tuple(std::ref(m_device.get()), m_settings.setsPerPool,
+  std::lock_guard lock(poolsMutex);
+  for (auto &pool : pools) {
+    if (pool.currentSetsCount() < m_settings.setsPerPool)
+      return {new vkw::DescriptorSet(pool, m_layout), SetDeleter(*this, &pool)};
+  }
+  pools.emplace_front(m_device.get(), m_settings.setsPerPool,
                       std::span<const VkDescriptorPoolSize>(m_settings.sizes),
-                      VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT),
-      std::make_tuple());
+                      VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT);
   m_poolCount.fetch_add(1u);
-  auto poolIt = list.begin();
-  return {new vkw::DescriptorSet(poolIt->first, m_layout),
-          SetDeleter(*this, &*poolIt)};
+  auto &pool = pools.front();
+  return {new vkw::DescriptorSet(pool, m_layout), SetDeleter(*this, &pool)};
 }
 void DescriptorPoolImpl::destroySet(vkw::DescriptorSet *set, void *ctx) {
-  auto &origPool =
-      *reinterpret_cast<std::pair<vkw::DescriptorPool, std::mutex> *>(ctx);
-  auto lock = std::unique_lock(origPool.second);
-  delete set;
-  if (origPool.first.currentSetsCount() != 0u)
-    return;
-  lock.unlock();
-  auto listLock = std::unique_lock(poolsMutex);
-  auto &list = pools;
-  // checks list.size() == 1, but faster.
-  if (std::prev(list.end()) == list.begin())
-    return;
-  PoolList localList;
-  auto foundOrig = std::ranges::find_if(
-      list, [&](auto &&elem) { return &elem == &origPool; });
-  assert(foundOrig != list.end());
-  localList.splice(localList.end(), list, foundOrig);
-  listLock.unlock();
-  foundOrig->second.lock();
-  if (foundOrig->first.currentSetsCount() == 0u) {
+  // The list lock protects both the record lifetime and Vulkan's external
+  // synchronization requirement for allocation/free on a descriptor pool.
+  // Retire the detached pool only after releasing the list lock.
+  PoolList retired;
+  {
+    std::lock_guard lock(poolsMutex);
+    auto *pool = static_cast<vkw::DescriptorPool *>(ctx);
+    delete set;
+    if (pool->currentSetsCount() != 0u || pools.size() == 1)
+      return;
+    auto found =
+        std::ranges::find_if(pools, [pool](auto &p) { return &p == pool; });
+    assert(found != pools.end());
+    retired.splice(retired.end(), pools, found);
     m_poolCount.fetch_sub(1u);
-    return;
   }
-  // erase failed. return pool back to list.
-  foundOrig->second.unlock();
-  listLock.lock();
-  list.splice(list.begin(), localList);
 }
 const vkw::DescriptorSetLayout &DescriptorPoolImpl::layout() {
   return m_layout;

@@ -81,7 +81,9 @@ private:
     boost::container::small_vector<VkDescriptorPoolSize, 4> sizes;
   } m_settings;
 
-  using PoolList = std::list<std::pair<vkw::DescriptorPool, std::mutex>>;
+  // All pool/list/count accesses are serialized by poolsMutex. A set keeps
+  // its pool record alive until its deleter holds that same mutex.
+  using PoolList = std::list<vkw::DescriptorPool>;
 
   vkw::StrongReference<vkw::Device> m_device;
   vkw::DescriptorSetLayout m_layout;
