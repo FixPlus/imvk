@@ -12,11 +12,16 @@ struct ThrowingDef : DefInfo {
 class BareNode : public Node {
 public:
   BareNode(Context &ctx, Value *input = nullptr, bool throws = false)
-      : Node(ctx,
-             input ? std::vector<Node::Use>{Node::Use{input, new BasicUseInfo}}
-                   : std::vector<Node::Use>{},
-             std::array{Node::Def{&ctx.types().get<IntegerScalarTy>(),
-                                  throws ? new ThrowingDef : nullptr}}) {}
+      : Node(
+            ctx,
+            [&] {
+              std::vector<Node::Use> uses;
+              if (input)
+                uses.emplace_back(input, std::make_unique<BasicUseInfo>());
+              return uses;
+            }(),
+            std::array{Node::Def{&ctx.types().get<IntegerScalarTy>(),
+                                 throws ? new ThrowingDef : nullptr}}) {}
   std::optional<VerifyError> verify(Context &,
                                     const AttributesAnalysis &) const override {
     return std::nullopt;
