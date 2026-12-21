@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cassert>
 #include <concepts>
 #include <list>
@@ -7,8 +8,11 @@
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace imvk {
@@ -17,11 +21,16 @@ namespace imvk {
 /// starting from index 1. Upon slot deletion, index is stored in free list and
 /// may be reused later to allocate slot again. Index zero is reserved and never
 /// is allocated a slot and can be used as null indicator.
+/// Growth invalidates references. Growth chunk must be positive; exhausted
+/// integral indices throw length_error. Failed construction consumes no slot.
 /// @tparam Mapped  mapped object type.
 /// @tparam IT  integral type used for indices.
 template <std::integral IT, typename Mapped> class LinearTable final {
 public:
+  static_assert(!std::same_as<IT, bool>, "linear table indices cannot be bool");
   LinearTable(size_t reserveChunkSize) : m_reserveChunkSize(reserveChunkSize) {
+    if (!reserveChunkSize)
+      throw std::invalid_argument("linear table growth chunk must be positive");
     // dummy node.
     m_map.emplace_back();
   };
@@ -30,22 +39,37 @@ public:
   /// @param args - parameters of Mapped object constructor.
   /// @return pair of slot index and reference to constructed Mapped object
   std::tuple<IT, Mapped &> emplace(auto &&...args) {
-    auto index = m_getNextIndex();
-    return {index, m_map[index].emplace(std::forward<decltype(args)>(args)...)};
+    if (!m_freeList.empty()) {
+      auto index = m_freeList.back();
+      auto &value = m_map[index].emplace(std::forward<decltype(args)>(args)...);
+      m_freeList.pop_back();
+      return {index, value};
+    }
+    auto index = m_growOnce();
+    try {
+      return {index,
+              m_map[index].emplace(std::forward<decltype(args)>(args)...)};
+    } catch (...) {
+      m_map.pop_back();
+      throw;
+    }
   }
 
   /// @brief Checks if slot with specified index is registered. For index zero
   /// always returns false.
   /// @param index to be examined.
   /// @return true if slot is registered.
-  bool contains(IT index) const { return index < m_map.size() && m_map[index]; }
+  bool contains(IT index) const {
+    return index > 0 && static_cast<size_t>(index) < m_map.size() &&
+           m_map[index];
+  }
 
   /// @brief Erased slot with specified index. Slot must be registered.
   /// @param index
   void erase(IT index) {
     assert(contains(index));
-    m_map[index].reset();
     m_freeList.push_back(index);
+    m_map[index].reset();
   }
 
   /// @brief Gets reference to object in #index slot. Slot must be registered.
@@ -67,46 +91,39 @@ public:
   /// @brief Gets range of all registered slots in order.
   /// @return range of pairs (index, reference to Mapped element)
   auto items() {
-    return std::ranges::iota_view{0u, m_map.size()} |
+    return std::ranges::iota_view{size_t{1}, m_map.size()} |
            std::views::filter(
                [this](auto &&i) -> bool { return m_map[i].has_value(); }) |
            std::views::transform([this](auto &&i) -> std::tuple<IT, Mapped &> {
-             return {i, *m_map[i]};
+             return {static_cast<IT>(i), *m_map[i]};
            });
   }
 
   /// @brief Gets range of all registered slots in order.
   /// @return range of pairs (index, constreference to Mapped element)
   auto items() const {
-    return std::ranges::iota_view{0u, m_map.size()} |
+    return std::ranges::iota_view{size_t{1}, m_map.size()} |
            std::views::filter(
                [this](auto &&i) -> bool { return m_map[i].has_value(); }) |
            std::views::transform(
                [this](auto &&i) -> std::tuple<IT, const Mapped &> {
-                 return {i, *m_map[i]};
+                 return {static_cast<IT>(i), *m_map[i]};
                });
   }
 
   void clear() {
-    m_map.clear();
+    m_map.resize(1);
     m_freeList.clear();
   }
 
 private:
-  IT m_getNextIndex() {
-    if (!m_freeList.empty()) {
-      auto index = m_freeList.back();
-      m_freeList.pop_back();
-      return index;
-    }
-    return m_growOnce();
-  }
   IT m_growOnce() {
+    if (!std::in_range<IT>(m_map.size()) || m_map.size() == m_map.max_size())
+      throw std::length_error("linear table index space exhausted");
     if (m_map.size() == m_map.capacity())
-      m_map.reserve(m_map.capacity() + m_reserveChunkSize);
-
-    assert(m_map.size() < m_map.capacity());
-    IT ret = m_map.size();
+      m_map.reserve(m_map.size() + std::min(m_reserveChunkSize,
+                                            m_map.max_size() - m_map.size()));
+    IT ret = static_cast<IT>(m_map.size());
     m_map.resize(m_map.size() + 1u);
     return ret;
   }
@@ -124,15 +141,24 @@ class Cache {};
 template <typename Key, std::movable T, std::default_initializable KeyHash>
 class Cache<Key, T, CachePolicy::LRU, KeyHash> final {
 public:
-  Cache(size_t size) : m_size(size) {}
+  Cache(size_t size) : m_size(size) {
+    if (!size)
+      throw std::invalid_argument("cache capacity must be positive");
+  }
 
   template <std::convertible_to<Key> KeyLike>
   T &get(KeyLike &&key, auto &&...args) {
     if (!m_elementTable.contains(key)) {
       auto &ret = m_elementList.emplace_front(
-          std::piecewise_construct, std::forward_as_tuple(key),
+          std::piecewise_construct,
+          std::forward_as_tuple(std::forward<KeyLike>(key)),
           std::forward_as_tuple(std::forward<decltype(args)>(args)...));
-      m_elementTable.emplace(key, m_elementList.begin());
+      try {
+        m_elementTable.emplace(ret.first, m_elementList.begin());
+      } catch (...) {
+        m_elementList.pop_front();
+        throw;
+      }
       if (m_elementTable.size() > m_size)
         m_remove_last();
       return ret.second;
