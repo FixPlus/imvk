@@ -27,6 +27,7 @@ add_imvk_graph_test(image_nodes ImageNodes.cpp)
 add_imvk_graph_test(combine_image_conversions CombineImageConversions.cpp)
 add_imvk_graph_test(compute_pass ComputePass.cpp)
 add_imvk_graph_test(half_extents HalfExtents.cpp)
+add_imvk_graph_test(blit_support BlitSupport.cpp)
 
 function(add_imvk_base_test name source)
   set(target imvk_base_${name}_tests)

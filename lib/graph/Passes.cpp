@@ -1,6 +1,7 @@
 #include "imvk/graph/Passes.hpp"
 
 #include "imvk/graph/Attributes.hpp"
+#include "imvk/graph/ImageSupport.hpp"
 #include "imvk/graph/Nodes.hpp"
 #include "imvk/graph/Types.hpp"
 
@@ -43,10 +44,13 @@ struct TypeConstrainedUse {
 };
 
 std::optional<VkFormat>
-selectFormat(std::span<const ConstrainedUse> constrainedUses) {
+selectFormat(std::span<const ConstrainedUse> constrainedUses,
+             std::optional<VkFormat> sourceFormat) {
   std::optional<VkFormat> selected;
   size_t selectedCoverage = 0;
   for (const auto format : conversionTargetFormats()) {
+    if (sourceFormat && !blitFormatsCompatible(*sourceFormat, format))
+      continue;
     const auto coverage =
         std::ranges::count_if(constrainedUses, [&](const auto &constrainedUse) {
           return constrainedUse.constraint->isCompatible(format);
@@ -168,10 +172,13 @@ bool InsertFormatConversionsPass::run(Workflow &workflow) const {
       return changed;
 
     auto &[source, incompatibleUses] = *pending;
-    const auto selectedFormat = selectFormat(incompatibleUses);
+    const auto selectedFormat =
+        selectFormat(incompatibleUses,
+                     attributes.getAttributesFor<Attributes<ImageTy>>(*source)
+                         .format.getConstant());
     if (!selectedFormat)
       throw std::runtime_error(
-          "no Vulkan image format satisfies the format "
+          "no executable Vulkan blit format satisfies the format "
           "constraint of image use '" +
           std::string(incompatibleUses.front().use->info()->name()) + "'");
 
