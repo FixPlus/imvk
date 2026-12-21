@@ -52,7 +52,7 @@ bool testAssumeCompatibleExtentsThroughFormatConversion() {
   Workflow workflow{ctx};
   WorkflowBuilder builder{workflow, workflow.end()};
   auto &image = builder
-                    .create<ImageSource>(std::optional{VK_FORMAT_D32_SFLOAT},
+                    .create<ImageSource>(std::optional{VK_FORMAT_R32_SFLOAT},
                                          VK_IMAGE_TYPE_1D)
                     ->results()
                     .front();

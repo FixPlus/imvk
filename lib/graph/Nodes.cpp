@@ -1,5 +1,6 @@
 #include "imvk/graph/Nodes.hpp"
 #include "imvk/graph/Attributes.hpp"
+#include "imvk/graph/ImageSupport.hpp"
 
 #include <algorithm>
 
@@ -818,6 +819,23 @@ static VkExtent3D mipExtent(VkExtent3D extent, uint32_t level) {
   return extent;
 }
 
+namespace {
+void requireBlitSupport(vkw::Device &device, const VkImageCreateInfo &source,
+                        const VkImageCreateInfo &destination) {
+  auto features = [&](const VkImageCreateInfo &info) {
+    VkFormatProperties properties{};
+    device.parent().core<1, 0>().vkGetPhysicalDeviceFormatProperties(
+        device.physicalDevice(), info.format, &properties);
+    return info.tiling == VK_IMAGE_TILING_LINEAR
+               ? properties.linearTilingFeatures
+               : properties.optimalTilingFeatures;
+  };
+  if (auto reason = unsupportedBlit(source, destination, features(source),
+                                    features(destination)))
+    throw std::runtime_error(std::string(*reason));
+}
+} // namespace
+
 bool ResizeImage::materialize(MaterializationContext &ctx) {
   auto &value = results().front();
   if (!ctx.startsImageChain(value))
@@ -850,12 +868,14 @@ bool ResizeImage::materialize(MaterializationContext &ctx) {
   barrier.dstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
 
   ctx.materializeNode(*this, [src = std::move(src), dst = std::move(dst),
-                              barrier](vkw::BufferRecorder &recorder,
-                                       const imvk::Frame &frame) mutable {
+                              barrier, device = &engine.context().device()](
+                                 vkw::BufferRecorder &recorder,
+                                 const imvk::Frame &frame) mutable {
     const auto srcImage = src->useImage(frame);
     const auto dstImage = dst->useImage(frame);
     const auto &srcInfo = src->info();
     const auto &dstInfo = dst->info();
+    requireBlitSupport(*device, srcInfo, dstInfo);
     barrier.image = dstImage;
     barrier.subresourceRange = completeSubresourceRange(dstInfo);
 
@@ -924,12 +944,14 @@ bool ConvertResizeImage::materialize(MaterializationContext &ctx) {
   barrier.dstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
 
   ctx.materializeNode(*this, [src = std::move(src), dst = std::move(dst),
-                              barrier](vkw::BufferRecorder &recorder,
-                                       const imvk::Frame &frame) mutable {
+                              barrier, device = &engine.context().device()](
+                                 vkw::BufferRecorder &recorder,
+                                 const imvk::Frame &frame) mutable {
     const auto srcImage = src->useImage(frame);
     const auto dstImage = dst->useImage(frame);
     const auto &srcInfo = src->info();
     const auto &dstInfo = dst->info();
+    requireBlitSupport(*device, srcInfo, dstInfo);
     barrier.image = dstImage;
     barrier.subresourceRange = completeSubresourceRange(dstInfo);
 
@@ -992,12 +1014,14 @@ bool ConvertFormat::materialize(MaterializationContext &ctx) {
   VkPipelineStageFlags dstStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
 
   ctx.materializeNode(*this, [src = std::move(src), dst = std::move(dst),
-                              barrier](vkw::BufferRecorder &recorder,
-                                       const imvk::Frame &frame) mutable {
+                              barrier, device = &engine.context().device()](
+                                 vkw::BufferRecorder &recorder,
+                                 const imvk::Frame &frame) mutable {
     const auto srcImage = src->useImage(frame);
     const auto dstImage = dst->useImage(frame);
     const auto &srcInfo = src->info();
     const auto &dstInfo = dst->info();
+    requireBlitSupport(*device, srcInfo, dstInfo);
     barrier.image = dstImage;
     barrier.subresourceRange = completeSubresourceRange(dstInfo);
 

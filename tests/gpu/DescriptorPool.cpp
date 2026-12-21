@@ -120,4 +120,3 @@ TEST_F(VulkanTest, StageSetPreservesAtLeastThreeInternalSetIndices) {
   EXPECT_EQ(stageSet.getSet(9), sets[2]);
 }
 } // namespace imvk::test
-
