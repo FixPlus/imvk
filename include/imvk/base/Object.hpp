@@ -482,9 +482,10 @@ public:
       : FOReconstructible(true, std::move(uses)), m_current(std::nullopt),
         m_deleter(parent) {}
 
-  /// @brief Replaces current object with newly constructed using args. All
-  /// users of this node are destroyed and after that replaced object is moved
-  /// to destruction queue.
+  /// @brief Waits for current object's submitted uses, then replaces it.
+  /// The returned future owns an already retired object and can be dropped or
+  /// consumed after engine destruction. Call exchange on the engine's thread;
+  /// the last frame using this object must already have been submitted.
   /// @param args passed to in-place constructor of object T.
   /// NOTE: only leaf objects may be replaced in this way.
   void replace(auto &&...args) {
@@ -519,6 +520,7 @@ public:
   [[nodiscard]] std::future<T> exchange(auto &&...args) {
     assert(std::ranges::empty(uses()) && "cannot replace non-leaf object");
     assert(!isDestroyed());
+    m_deleter.waitTill(m_current->second);
     for (auto &user : users())
       static_cast<FOReconstructible &>(user).destroy();
     auto oldObj = std::exchange(
@@ -526,12 +528,10 @@ public:
         FObject<T>(std::piecewise_construct,
                    std::forward_as_tuple(std::forward<decltype(args)>(args)...),
                    std::forward_as_tuple(FrameID{0})));
-    return std::async(
-        std::launch::deferred,
-        [oldObj = std::move(oldObj), &m_deleter = m_deleter]() mutable {
-          m_deleter.waitTill(oldObj.second);
-          return std::move(oldObj.first);
-        });
+    return std::async(std::launch::deferred,
+                      [oldObj = std::move(oldObj)]() mutable {
+                        return std::move(oldObj.first);
+                      });
   }
 
   const T &use(const Frame &frame) {

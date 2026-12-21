@@ -1,0 +1,67 @@
+#include "imvk/base/detail/Completion.hpp"
+#include <future>
+#include <gtest/gtest.h>
+#include <memory>
+#include <stdexcept>
+
+namespace {
+struct Resource {
+  bool &finished;
+  int &destroyed;
+  ~Resource() {
+    EXPECT_TRUE(finished);
+    ++destroyed;
+  }
+};
+struct Submission {
+  std::unique_ptr<Resource> resource;
+  int &waits;
+  Submission(bool &finished, int &destroyed, int &count)
+      : resource(new Resource{finished, destroyed}), waits(count) {}
+  void wait() {
+    ++waits;
+    resource->finished = true;
+  }
+};
+using Completion = imvk::detail::Completion<Submission>;
+std::future<void> submit(bool &finished, int &destroyed, int &waits) {
+  auto owner = std::make_shared<Completion>(finished, destroyed, waits);
+  auto future = std::async(std::launch::deferred, [owner] { owner->wait(); });
+  owner->arm();
+  return future;
+}
+TEST(Completion, DroppedFutureRetiresBeforeDestroyingResources) {
+  bool finished = false;
+  int destroyed = 0, waits = 0;
+  {
+    auto future = submit(finished, destroyed, waits);
+    EXPECT_EQ(destroyed, 0);
+  }
+  EXPECT_EQ(waits, 1);
+  EXPECT_EQ(destroyed, 1);
+}
+TEST(Completion, OverwrittenFutureAndExceptionUnwindingRetireResources) {
+  bool first = false, second = false;
+  int destroyed = 0, waits = 0;
+  try {
+    auto future = submit(first, destroyed, waits);
+    future = submit(second, destroyed, waits);
+    EXPECT_TRUE(first);
+    EXPECT_EQ(destroyed, 1);
+    throw std::runtime_error("unwind");
+  } catch (const std::runtime_error &) {
+  }
+  EXPECT_TRUE(second);
+  EXPECT_EQ(waits, 2);
+  EXPECT_EQ(destroyed, 2);
+}
+TEST(Completion, ExplicitWaitRetiresOnlyOnceAndNeedsNoEngine) {
+  bool finished = false;
+  int destroyed = 0, waits = 0;
+  auto future = submit(finished, destroyed, waits);
+  future.get();
+  EXPECT_TRUE(finished);
+  EXPECT_EQ(waits, 1);
+  EXPECT_EQ(destroyed, 1);
+}
+} // namespace

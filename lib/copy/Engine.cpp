@@ -13,29 +13,15 @@ CopyEngine::CopyEngine(Context &context, const CopyEngineCreateInfo &CI)
 
 std::future<void> CopyEngine::copy(std::unique_ptr<Workload> &&command) {
 
-  /// TODO: this is temporary solution.
-
-  vkw::PrimaryCommandBuffer commandBuffer{commandPool()};
-  {
-    vkw::BufferRecorder rcrd{commandBuffer,
-                             VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    auto transferPass = rcrd.beginTransferPass();
-    command->record(transferPass);
-  }
-
-  vkw::Fence fence{context().device()};
-  vkw::SubmitInfo submitInfo;
-  submitInfo.addCommands(commandBuffer);
-
-  queue().acquire().get().submit(submitInfo, fence);
-
-  return std::async(std::launch::deferred,
-                    [fence = std::move(fence),
-                     commandBuffer = std::move(commandBuffer),
-                     command = std::move(command)]() mutable {
-                      fence.wait();
-                      return;
-                    });
+  if (!command)
+    throw std::invalid_argument("CopyEngine::copy requires a workload");
+  auto retained = std::shared_ptr<Workload>(std::move(command));
+  return oneTimeSubmit(
+      [&retained](auto &recorder) {
+        auto transfer = recorder.beginTransferPass();
+        retained->record(transfer);
+      },
+      retained);
 }
 
 } // namespace imvk
