@@ -1,4 +1,7 @@
 #include "imvk/base/Pipeline.hpp"
+#include "imvk/base/detail/Layouts.hpp"
+#include <map>
+#include <unordered_set>
 
 #include <iostream>
 
@@ -21,6 +24,15 @@ findStageSet(vkw::SPIRVModuleInfo const &moduleInfo, uint32_t stageSet) {
 Stage::Stage(FramedEngine &engine, Description &&description)
     : m_engine(engine), m_stage(description.stage ? *description.stage
                                                   : VkShaderStageFlagBits{}) {
+  std::unordered_set<unsigned> declaredSets;
+  for (const auto &set : description.sets) {
+    auto number = std::visit([](const auto &s) { return s.num; }, set);
+    if (!declaredSets.insert(number).second)
+      throw std::invalid_argument("duplicate set number in stage description");
+  }
+  std::map<unsigned,
+           boost::container::small_vector<vkw::DescriptorSetLayoutBinding, 4>>
+      reflectedBindings;
   auto isExternal = [](auto &&set) {
     return std::holds_alternative<Description::ExternalSet>(set);
   };
@@ -65,18 +77,12 @@ Stage::Stage(FramedEngine &engine, Description &&description)
         // assume ok
         continue;
       };
-      boost::container::small_vector<vkw::DescriptorSetLayoutBinding, 4>
-          bindings;
-
+      auto &bindings = reflectedBindings[num];
       for (auto &&binding : setInfo->bindings())
-        bindings.emplace_back(binding.index(), binding.descriptorType(), flags);
-      m_setIds.emplace(num, counter++);
-      pools.addUse(DescriptorPool(
-          engine,
-          std::make_unique<DescriptorPoolImpl>(
-              engine.context().device(),
-              vkw::DescriptorSetLayout{engine.context().device(), bindings},
-              setsPerPool)));
+        detail::mergeBinding(bindings,
+                             vkw::DescriptorSetLayoutBinding{
+                                 binding.index(), binding.descriptorType(),
+                                 flags, binding.descriptorCount()});
     }
 
     for (auto &&pushC : reflectInfo.pushConstants()) {
@@ -85,6 +91,21 @@ Stage::Stage(FramedEngine &engine, Description &&description)
           .offset = pushC.offset(),
           .size = pushC.size()});
     }
+  }
+  for (const auto &set : description.sets) {
+    const auto *requested = std::get_if<Description::Set>(&set);
+    if (!requested)
+      continue;
+    auto found = reflectedBindings.find(requested->num);
+    if (found == reflectedBindings.end())
+      continue;
+    m_setIds.emplace(requested->num, counter++);
+    pools.addUse(DescriptorPool(
+        engine,
+        std::make_unique<DescriptorPoolImpl>(
+            engine.context().device(),
+            vkw::DescriptorSetLayout{engine.context().device(), found->second},
+            requested->setsPerPool)));
   }
   m_module.emplace(
       description.shaders.size() == 1

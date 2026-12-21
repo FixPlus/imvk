@@ -3,6 +3,7 @@
 #include "imvk/base/DescriptorSet.hpp"
 #include "imvk/base/Object.hpp"
 #include "imvk/base/Utils.hpp"
+#include "imvk/base/detail/Layouts.hpp"
 
 #include "vkw/Pipeline.hpp"
 #include "vkw/SPIRVModule.hpp"
@@ -231,15 +232,41 @@ private:
       return std::get<0>(a) < std::get<0>(b);
     });
 
+    for (size_t i = 1; i < descriptorLayouts.size();) {
+      auto &previous = descriptorLayouts[i - 1];
+      auto &current = descriptorLayouts[i];
+      if (previous.first != current.first) {
+        ++i;
+        continue;
+      }
+      if (previous.second.get().flags() != current.second.get().flags() ||
+          !std::ranges::equal(previous.second.get().bindings(),
+                              current.second.get().bindings(),
+                              [](const auto &a, const auto &b) {
+                                return detail::sameBinding(a, b);
+                              }))
+        throw std::invalid_argument(
+            "conflicting descriptor set layouts across stages");
+      descriptorLayouts.erase(descriptorLayouts.begin() + i);
+    }
     boost::container::small_vector<
         std::reference_wrapper<const vkw::DescriptorSetLayout>, 4>
         descriptorLayoutsRaw;
     unsigned expectedSetNum = 0;
     for (auto &&[setNum, set] : descriptorLayouts) {
-      while (setNum != expectedSetNum++) {
+      if (setNum >= engine.context()
+                        .device()
+                        .physicalDevice()
+                        .properties()
+                        .limits.maxBoundDescriptorSets)
+        throw std::out_of_range(
+            "descriptor set number exceeds maxBoundDescriptorSets");
+      while (expectedSetNum < setNum) {
+        ++expectedSetNum;
         descriptorLayoutsRaw.emplace_back(engine.dummyDescriptorSetLayout());
       }
       descriptorLayoutsRaw.emplace_back(set.get());
+      expectedSetNum = setNum + 1;
     }
 
     return vkw::PipelineLayout(engine.context().device(), descriptorLayoutsRaw,
