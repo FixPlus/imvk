@@ -23,6 +23,19 @@ namespace imvk {
 /// use any other queues.
 class EngineBase {
 private:
+  class QueueReservation {
+  public:
+    QueueReservation(Context &context, const QueueCapsInfo &info)
+        : m_context(context), m_queue(context.allocateQueue(info)) {}
+    QueueReservation(const QueueReservation &) = delete;
+    QueueReservation &operator=(const QueueReservation &) = delete;
+    Queue &get() const { return m_queue; }
+    ~QueueReservation() { m_context.freeQueue(m_queue); }
+
+  private:
+    Context &m_context;
+    Queue &m_queue;
+  };
   struct OneTimeSubmit {
     OneTimeSubmit(EngineBase &engine, std::shared_ptr<void> keepAlive)
         : pool{engine.m_context.get().device(),
@@ -42,7 +55,7 @@ public:
   /// @param ctx reference to context this engine will be operating within.
   /// @param queueInfo create info for engine queue.
   EngineBase(Context &ctx, const QueueCapsInfo &queueInfo)
-      : m_context(ctx), m_queue(m_context.get().allocateQueue(queueInfo)),
+      : m_context(ctx), m_queue(ctx, queueInfo),
         m_commandPool(ctx.device(),
                       VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
                       m_queue.get().acquire().get().family().index()),
@@ -79,16 +92,16 @@ public:
     return m_dummy;
   }
 
-  virtual ~EngineBase() { m_context.get().freeQueue(m_queue); }
+  virtual ~EngineBase() = default;
 
 protected:
   /// @brief Only engine implementation is expected to have access to the queue.
   /// @return queue
-  Queue &queue() const { return m_queue; }
+  Queue &queue() const { return m_queue.get(); }
 
 private:
   std::reference_wrapper<Context> m_context;
-  std::reference_wrapper<Queue> m_queue;
+  QueueReservation m_queue;
   vkw::CommandPool m_commandPool;
   vkw::DescriptorSetLayout m_dummy;
 };

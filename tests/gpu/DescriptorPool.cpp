@@ -144,3 +144,31 @@ TEST_F(VulkanTest, ConcurrentEnginesUseThreadConfinedLinkContexts) {
   workers.clear();
 }
 } // namespace imvk::test
+
+namespace imvk::test {
+TEST_F(VulkanTest, QueueReservationsReleaseTwoToOneAndOneToZero) {
+  QueueCapsInfo caps{.transfer = true};
+  auto &first = state->context.allocateQueue(caps);
+  EXPECT_FALSE(first.isSynchronized());
+  auto &second = state->context.allocateQueue(caps);
+  ASSERT_EQ(&first, &second);
+  EXPECT_TRUE(first.isSynchronized());
+  state->context.freeQueue(second);
+  EXPECT_FALSE(first.isSynchronized());
+  unsigned family, index;
+  {
+    auto handed = first.acquire();
+    family = handed.get().family().index();
+    index = handed.get().index();
+  }
+  state->context.freeQueue(first);
+  auto &reallocated = state->context.allocateQueue(caps);
+  EXPECT_FALSE(reallocated.isSynchronized());
+  {
+    auto handed = reallocated.acquire();
+    EXPECT_EQ(handed.get().family().index(), family);
+    EXPECT_EQ(handed.get().index(), index);
+  }
+  state->context.freeQueue(reallocated);
+}
+} // namespace imvk::test

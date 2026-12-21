@@ -119,20 +119,26 @@ Queue &Context::allocateQueue(const QueueCapsInfo &queueInfo) {
 }
 
 void Context::freeQueue(Queue &queue) {
-  auto handedQueue = queue.acquire();
-  auto &queueRef = handedQueue.get();
-  auto queueIndex = queueRef.index();
-  auto familyIndex = queueRef.family().index();
-  auto &queueMap = m_queueMap.at(familyIndex);
-
-  auto &[pQueue, refCount] = queueMap.at(queueIndex);
-  assert(pQueue == &queue);
-  if (refCount == 0) {
-    queueMap.erase(queueIndex);
-    m_queueStorage.erase(pQueue);
-    return;
+  unsigned queueIndex, familyIndex;
+  {
+    // Release the queue guard before destroying its mutex or the queue itself.
+    auto handedQueue = queue.acquire();
+    queueIndex = handedQueue.get().index();
+    familyIndex = handedQueue.get().family().index();
   }
+  auto &queueMap = m_queueMap.at(familyIndex);
+  auto found = queueMap.find(queueIndex);
+  if (found == queueMap.end() || found->second.first != &queue ||
+      !found->second.second)
+    throw std::logic_error("freeQueue requires an active queue reservation");
+  auto &refCount = found->second.second;
   --refCount;
+  if (refCount == 1)
+    queue.giveUpLock();
+  if (refCount == 0) {
+    queueMap.erase(found);
+    m_queueStorage.erase(&queue);
+  }
 }
 
 Queue &Context::m_allocateQueue(unsigned queueFamilyIndex,
@@ -145,11 +151,16 @@ Queue &Context::m_allocateQueue(unsigned queueFamilyIndex,
     ++refCount;
     return *pQueue;
   }
-  auto pQueue = new Queue{vkw::Queue(m_device, queueFamilyIndex, queueIndex),
-                          /* sync */ false};
-  m_queueStorage.emplace(pQueue, pQueue);
-  queueMap.emplace(std::piecewise_construct, std::make_tuple(queueIndex),
-                   std::make_tuple(pQueue, 1u));
+  auto owned = std::make_unique<Queue>(
+      vkw::Queue(m_device, queueFamilyIndex, queueIndex), false);
+  auto *pQueue = owned.get();
+  m_queueStorage.emplace(pQueue, std::move(owned));
+  try {
+    queueMap.emplace(queueIndex, std::make_pair(pQueue, 1u));
+  } catch (...) {
+    m_queueStorage.erase(pQueue);
+    throw;
+  }
   return *pQueue;
 }
 
