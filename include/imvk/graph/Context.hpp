@@ -26,7 +26,10 @@ public:
     U tmp{std::forward<decltype(args)>(args)...};
     if (m_types.contains(&tmp))
       return *static_cast<U *>(*m_types.find(&tmp));
-    auto &&[it, _] = m_types.insert(new U{std::move(tmp)});
+    auto candidate = std::make_unique<U>(std::move(tmp));
+    auto [it, inserted] = m_types.insert(candidate.get());
+    if (inserted)
+      candidate.release();
     return *static_cast<U *>(*it);
   }
   ~Table() {
@@ -78,9 +81,15 @@ public:
   auto iteratorTo(const Node *node) const {
     return m_workflow.iterator_to(*node);
   }
+  auto insert(boost::intrusive::list<Node>::iterator point,
+              std::unique_ptr<Node> node) {
+    auto *raw = node.get();
+    m_nodes.emplace_back(std::move(node));
+    return m_workflow.insert(point, *raw);
+  }
+  // Ownership transfers at entry, including on failure.
   auto insert(boost::intrusive::list<Node>::iterator point, Node *node) {
-    m_nodes.emplace_back(node);
-    return m_workflow.insert(point, *node);
+    return insert(point, std::unique_ptr<Node>{node});
   }
   void reorder(std::span<Node *const> order) {
     assert(order.size() == m_workflow.size());
@@ -120,10 +129,11 @@ public:
   WorkflowBuilder(Workflow &workflow, Node &ins)
       : m_workflow(&workflow), m_insertionPoint(workflow.iteratorTo(&ins)) {}
   template <std::derived_from<Node> T> T *create(auto &&...args) {
-    T *node =
-        new T{m_workflow->context(), std::forward<decltype(args)>(args)...};
-    m_workflow->insert(m_insertionPoint, node);
-    return node;
+    auto node = std::make_unique<T>(m_workflow->context(),
+                                    std::forward<decltype(args)>(args)...);
+    auto *raw = node.get();
+    m_workflow->insert(m_insertionPoint, std::move(node));
+    return raw;
   }
 
 private:

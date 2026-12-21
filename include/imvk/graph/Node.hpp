@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 namespace imvk::graph {
@@ -87,6 +88,11 @@ public:
 private:
   std::string m_name;
 };
+
+template <typename T> auto ownedClone(const T &object) {
+  return std::unique_ptr<std::remove_pointer_t<decltype(object.clone())>>(
+      object.clone());
+}
 
 class BasicUseInfo final : public UseInfo {
 public:
@@ -367,33 +373,42 @@ public:
   struct Use {
     Value *value;
     const Type *type;
-    UseInfo *info;
+    std::unique_ptr<UseInfo> info;
 
     Use(Value *value, UseInfo *info)
-        : value(value), type(value ? &value->type() : nullptr), info(info) {}
+        : Use(value, std::unique_ptr<UseInfo>{info}) {}
+    Use(Value *value, std::unique_ptr<UseInfo> info)
+        : value(value), type(value ? &value->type() : nullptr),
+          info(std::move(info)) {}
     Use(Value *value, const Type *type, UseInfo *info)
-        : value(value), type(type), info(info) {}
-    Use(std::nullptr_t, const Type *type, UseInfo *info)
-        : value(nullptr), type(type), info(info) {}
+        : Use(value, type, std::unique_ptr<UseInfo>{info}) {}
+    Use(Value *value, const Type *type, std::unique_ptr<UseInfo> info)
+        : value(value), type(type), info(std::move(info)) {}
   };
-  using Def = std::pair<const Type *, DefInfo *>;
+  struct Def {
+    const Type *first;
+    std::unique_ptr<DefInfo> second;
+    Def(const Type *type, DefInfo *info) : first(type), second(info) {}
+    Def(const Type *type, std::unique_ptr<DefInfo> info)
+        : first(type), second(std::move(info)) {}
+  };
   static constexpr auto EmptyUses = std::span<Use>{(Use *)nullptr, 0};
   static constexpr auto EmptyValues = std::span<Value *>{(Value **)nullptr, 0};
   static constexpr auto EmptyResults = std::span<Def>{(Def *)nullptr, 0};
   Node(Context &ctx, auto &&values, auto &&types) {
     m_uses.resize(std::ranges::size(values));
     std::ranges::transform(values, std::begin(m_uses), [this](auto &&p) {
-      return graph::Use{this, p.info, p.type};
+      return graph::Use{this, p.info.release(), p.type};
     });
     for (auto &&[use, value] : std::views::zip(m_uses, values)) {
       if (value.value)
         value.value->addUse(use);
     }
 
-    std::ranges::transform(types, std::back_inserter(m_results),
-                           [this, &ctx](auto &&type) {
-                             return Value{ctx, this, type.first, type.second};
-                           });
+    std::ranges::transform(
+        types, std::back_inserter(m_results), [this, &ctx](auto &&type) {
+          return Value{ctx, this, type.first, type.second.release()};
+        });
   }
 
   std::span<const graph::Use> uses() const { return m_uses; }

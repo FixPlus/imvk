@@ -12,7 +12,7 @@ Workflow::Workflow(const Workflow &another) : m_ctx(another.m_ctx) {
   for (auto &&node : another.m_workflow) {
     auto clonedNode = node.clone(*m_ctx);
     nodeMap.insert({&node, clonedNode.get()});
-    insert(insertionPoint, clonedNode.release());
+    insert(insertionPoint, std::move(clonedNode));
   }
   for (auto &&node : m_workflow) {
     for (auto &&use : node.uses()) {

@@ -774,20 +774,21 @@ public:
                                     info.layout = src;
                                     info.accessFlags = 0;
                                     info.stageFlags = 0;
-                                    auto ret = new ImageUseInfo{info};
+                                    auto ret =
+                                        std::make_unique<ImageUseInfo>(info);
                                     ret->passthrough = 0;
                                     ret->setName("image");
-                                    return ret;
+                                    return ret.release();
                                   }())},
              std::array{Node::Def(&image.type(), [&]() {
                ImageAccessInfo info{};
                info.layout = dst;
                info.accessFlags = 0;
                info.stageFlags = 0;
-               auto ret = new ImageDefInfo{info};
+               auto ret = std::make_unique<ImageDefInfo>(info);
                ret->passthrough = 0;
                ret->setName("image");
-               return ret;
+               return ret.release();
              }())}) {}
 
   const AttributesBase *
@@ -893,7 +894,7 @@ public:
               boost::container::small_vector<Node::Use, 4> uses;
               unsigned passIndex = 0;
               for (const auto &info : scene.attachments) {
-                auto *copyInfo = info.clone();
+                auto copyInfo = ownedClone(info);
                 switch (copyInfo->kind) {
                 case ImageAttachmentUseInfo::Kind::color:
                   copyInfo->setName("color attachment");
@@ -907,12 +908,12 @@ public:
                 }
                 if (copyInfo->kind != ImageAttachmentUseInfo::Kind::input)
                   copyInfo->passthrough = passIndex++;
-                uses.emplace_back(nullptr, &imageType, copyInfo);
+                uses.emplace_back(nullptr, &imageType, std::move(copyInfo));
               }
               for (const auto &info : scene.descriptors) {
-                auto *copyInfo = info.useInfo().clone();
+                auto copyInfo = ownedClone(info.useInfo());
                 copyInfo->setName("descriptor");
-                uses.emplace_back(nullptr, &imageType, copyInfo);
+                uses.emplace_back(nullptr, &imageType, std::move(copyInfo));
               }
               return uses;
             }(),
@@ -922,12 +923,12 @@ public:
               unsigned passIndex = 0;
               for (const auto &info : scene.attachments) {
                 if (info.kind != ImageAttachmentUseInfo::Kind::input) {
-                  auto *def = new ImageDefInfo{info.defFromThis()};
+                  auto def = std::make_unique<ImageDefInfo>(info.defFromThis());
                   def->passthrough = passIndex;
                   def->setName(info.kind == ImageAttachmentUseInfo::Kind::color
                                    ? "color attachment"
                                    : "depth attachment");
-                  defs.emplace_back(&imageType, def);
+                  defs.emplace_back(&imageType, std::move(def));
                 }
                 ++passIndex;
               }
@@ -955,7 +956,7 @@ public:
               unsigned passIndex = 0;
               for (auto &&[val, info] :
                    std::views::zip(attachments, attachmentLayout)) {
-                auto *copyInfo = info.clone();
+                auto copyInfo = ownedClone(info);
                 switch (copyInfo->kind) {
                 case ImageAttachmentUseInfo::Kind::color:
                   copyInfo->setName("color attachment");
@@ -970,7 +971,7 @@ public:
                 if (copyInfo->kind != ImageAttachmentUseInfo::Kind::input) {
                   copyInfo->passthrough = passIndex++;
                 }
-                uses.emplace_back(val, copyInfo);
+                uses.emplace_back(val, std::move(copyInfo));
               }
               auto &descriptorLayout = scene.descriptors;
               if (descriptorLayout.size() != std::ranges::size(descriptors))
@@ -978,9 +979,9 @@ public:
                     "scene has incompatible number of descriptors");
               for (auto &&[val, info] :
                    std::views::zip(descriptors, descriptorLayout)) {
-                auto *copyInfo = info.useInfo().clone();
+                auto copyInfo = ownedClone(info.useInfo());
                 copyInfo->setName("descriptor");
-                uses.emplace_back(val, copyInfo);
+                uses.emplace_back(val, std::move(copyInfo));
               }
 
               return uses;
@@ -995,12 +996,12 @@ public:
               for (auto &&[val, info] :
                    std::views::zip(attachments, attachmentLayout)) {
                 if (info.kind != ImageAttachmentUseInfo::Kind::input) {
-                  auto *def = new ImageDefInfo{info.defFromThis()};
+                  auto def = std::make_unique<ImageDefInfo>(info.defFromThis());
                   def->passthrough = passIndex;
                   def->setName(info.kind == ImageAttachmentUseInfo::Kind::color
                                    ? "color attachment"
                                    : "depth attachment");
-                  defs.emplace_back(&val->type(), def);
+                  defs.emplace_back(&val->type(), std::move(def));
                 }
                 passIndex++;
               }
@@ -1065,11 +1066,11 @@ public:
               boost::container::small_vector<Node::Use, 4> uses;
               unsigned resultIndex = 0;
               for (const auto &descriptor : computeContext.descriptors) {
-                auto *copyInfo = descriptor.useInfo().clone();
+                auto copyInfo = ownedClone(descriptor.useInfo());
                 copyInfo->setName("descriptor");
-                auto *imageInfo = dyn_cast<ImageDescriptorUseInfo>(copyInfo);
+                auto *imageInfo =
+                    dyn_cast<ImageDescriptorUseInfo>(copyInfo.get());
                 if (!imageInfo) {
-                  delete copyInfo;
                   throw std::runtime_error(
                       "compute context has an unsupported descriptor type");
                 }
@@ -1081,7 +1082,7 @@ public:
                   imageInfo->access.accessFlags |= VK_ACCESS_SHADER_WRITE_BIT;
                   imageInfo->passthrough = resultIndex++;
                 }
-                uses.emplace_back(nullptr, &imageType, imageInfo);
+                uses.emplace_back(nullptr, &imageType, std::move(copyInfo));
               }
               return uses;
             }(),
@@ -1103,8 +1104,9 @@ public:
                   auto access = imageInfo->access;
                   access.stageFlags = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
                   access.accessFlags = VK_ACCESS_SHADER_WRITE_BIT;
-                  auto *def = new ImageDefInfo{access, useIndex, "descriptor"};
-                  defs.emplace_back(&imageType, def);
+                  auto def = std::make_unique<ImageDefInfo>(access, useIndex,
+                                                            "descriptor");
+                  defs.emplace_back(&imageType, std::move(def));
                 }
                 ++useIndex;
               }
@@ -1125,11 +1127,11 @@ public:
               unsigned resultIndex = 0;
               for (auto &&[value, descriptor] :
                    std::views::zip(descriptors, computeContext.descriptors)) {
-                auto *copyInfo = descriptor.useInfo().clone();
+                auto copyInfo = ownedClone(descriptor.useInfo());
                 copyInfo->setName("descriptor");
-                auto *imageInfo = dyn_cast<ImageDescriptorUseInfo>(copyInfo);
+                auto *imageInfo =
+                    dyn_cast<ImageDescriptorUseInfo>(copyInfo.get());
                 if (!imageInfo) {
-                  delete copyInfo;
                   throw std::runtime_error(
                       "compute context has an unsupported descriptor type");
                 }
@@ -1141,7 +1143,7 @@ public:
                   imageInfo->access.accessFlags |= VK_ACCESS_SHADER_WRITE_BIT;
                   imageInfo->passthrough = resultIndex++;
                 }
-                uses.emplace_back(value, imageInfo);
+                uses.emplace_back(value, std::move(copyInfo));
               }
               return uses;
             }(),
@@ -1167,8 +1169,9 @@ public:
                   auto access = imageInfo->access;
                   access.stageFlags = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
                   access.accessFlags = VK_ACCESS_SHADER_WRITE_BIT;
-                  auto *def = new ImageDefInfo{access, useIndex, "descriptor"};
-                  defs.emplace_back(&value->type(), def);
+                  auto def = std::make_unique<ImageDefInfo>(access, useIndex,
+                                                            "descriptor");
+                  defs.emplace_back(&value->type(), std::move(def));
                 }
                 ++useIndex;
               }
