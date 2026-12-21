@@ -1,6 +1,7 @@
 #include "imvk/graph/Materialization.hpp"
 #include "imvk/graph/Nodes.hpp"
 #include "imvk/graph/Passes.hpp"
+#include "imvk/graph/detail/ImageView.hpp"
 #include <iostream>
 namespace imvk::graph {
 
@@ -117,10 +118,9 @@ public:
     assert(img);
     completeImageViewInfo(infoCopy, *img, frame);
     auto &device = engine.context().device();
-    VkImageView ret{};
-    // todo check result.
-    device.core<1, 0>().vkCreateImageView(device, &infoCopy,
-                                          vkw::HostAllocator::get(), &ret);
+    auto ret = detail::checkedCreateImageView(
+        device, infoCopy, vkw::HostAllocator::get(),
+        device.core<1, 0>().vkCreateImageView);
     return RegularImageView(device, ret);
   }
   VkImageViewCreateInfo m_info{};
@@ -177,10 +177,9 @@ public:
           VkImageViewCreateInfo infoCopy = m_info;
           completeImageViewInfo(infoCopy, *img, index);
           auto &device = engine.context().device();
-          VkImageView ret{};
-          // todo check result.
-          device.core<1, 0>().vkCreateImageView(
-              device, &infoCopy, vkw::HostAllocator::get(), &ret);
+          auto ret = detail::checkedCreateImageView(
+              device, infoCopy, vkw::HostAllocator::get(),
+              device.core<1, 0>().vkCreateImageView);
           return RegularImageView(device, ret);
         });
   }
