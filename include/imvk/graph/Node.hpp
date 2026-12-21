@@ -6,8 +6,13 @@
 #include <cassert>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <ostream>
 #include <ranges>
+#include <span>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace imvk::graph {
 
@@ -114,6 +119,7 @@ public:
   bool hasValue() const { return m_value; }
   Value &value() const { return *m_value; }
   const Type &type() const { return *m_type; }
+  const Type *typeOrNull() const { return m_type; }
 
   Node &user() const { return *m_user; }
 
@@ -237,6 +243,7 @@ public:
     return *m_node;
   }
   const Type &type() const { return *m_type; }
+  const Type *typeOrNull() const { return m_type; }
   const DefInfo &info() const { return *m_info; }
   const DefInfo *infoOrNull() const { return m_info.get(); }
   size_t index() const { return m_index; }
@@ -334,6 +341,16 @@ public:
   }
 };
 
+class NodeConstraintError final : public VerifyErrorBase {
+public:
+  explicit NodeConstraintError(std::string message)
+      : m_message(std::move(message)) {}
+  std::string_view what() const final { return m_message; }
+
+private:
+  std::string m_message;
+};
+
 struct VerifyError {
   struct Location {
     Node *node;
@@ -415,6 +432,8 @@ public:
   virtual const AttributesBase *
   getAttributes(Context &ctx, const Value &result,
                 std::span<const AttributesBase *> useAttributes) const = 0;
+  // true: supported, including aliases/no-ops. false: unsupported backend node.
+  // Failures throw MaterializationError (or a checked Vulkan/device exception).
   virtual bool materialize(MaterializationContext &ctx) = 0;
   virtual ~Node() = default;
 

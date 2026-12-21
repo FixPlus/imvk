@@ -1,5 +1,7 @@
 #include "imvk/graph/ImageSupport.hpp"
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <string_view>
 #include <vulkan/vulkan_format_traits.hpp>
 
@@ -21,6 +23,30 @@ bool depthStencil(VkFormat format) {
   return false;
 }
 } // namespace
+std::optional<std::string_view>
+invalidImageParameters(const VkImageCreateInfo &info) {
+  if (!info.extent.width || !info.extent.height || !info.extent.depth)
+    return "image extents must be positive";
+  if (info.format == VK_FORMAT_UNDEFINED || info.format == VK_FORMAT_MAX_ENUM)
+    return "image format must be defined";
+  if (!info.arrayLayers || !info.mipLevels)
+    return "image layer and mip counts must be positive";
+  if (info.mipLevels >
+      std::bit_width((std::max)(
+          {info.extent.width, info.extent.height, info.extent.depth})))
+    return "image mip count exceeds its extent chain";
+  if (info.imageType == VK_IMAGE_TYPE_1D &&
+      (info.extent.height != 1 || info.extent.depth != 1))
+    return "1D images require height and depth one";
+  if (info.imageType == VK_IMAGE_TYPE_2D && info.extent.depth != 1)
+    return "2D images require depth one";
+  if (info.imageType == VK_IMAGE_TYPE_3D && info.arrayLayers != 1)
+    return "3D images require one array layer";
+  if (info.imageType != VK_IMAGE_TYPE_1D &&
+      info.imageType != VK_IMAGE_TYPE_2D && info.imageType != VK_IMAGE_TYPE_3D)
+    return "unsupported image dimensionality";
+  return std::nullopt;
+}
 bool blitFormatsCompatible(VkFormat source, VkFormat destination) {
   if (!ordinaryFormat(source) || !ordinaryFormat(destination))
     return false;

@@ -29,6 +29,7 @@ add_imvk_graph_test(compute_pass ComputePass.cpp)
 add_imvk_graph_test(half_extents HalfExtents.cpp)
 add_imvk_graph_test(blit_support BlitSupport.cpp)
 add_imvk_graph_test(clone_lifetime CloneLifetime.cpp)
+add_imvk_graph_test(verification Verification.cpp)
 
 function(add_imvk_base_test name source)
   set(target imvk_base_${name}_tests)

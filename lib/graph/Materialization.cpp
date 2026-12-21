@@ -430,16 +430,40 @@ void MaterializationContext::materializeNode(Node &n, MatNode &&action) {
   m_nodes[&n] = std::move(action);
 }
 
+std::vector<ImageValueChain> prepareWorkflowForMaterialization(Workflow &wf) {
+  auto validate = [&] {
+    if (auto error = verifyWorkflow(wf))
+      throw MaterializationError(MaterializationError::Code::invalidWorkflow,
+                                 std::string(error->error->what()));
+  };
+  validate();
+  try {
+    InsertFormatConversionsPass{}.run(wf);
+    InsertImageTypeConversionsPass{}.run(wf);
+    CombineImageConversionsPass{}.run(wf);
+    RemoveAssumeCompatibleFormatsPass{}.run(wf);
+    RemoveAssumeCompatibleExtentsPass{}.run(wf);
+#ifndef NDEBUG
+    validate();
+#endif
+    auto chains = materializeImageValueChains(wf);
+#ifndef NDEBUG
+    validate();
+#endif
+    return chains;
+  } catch (const MaterializationError &) {
+    throw;
+  } catch (const std::exception &error) {
+    throw MaterializationError(MaterializationError::Code::unsupportedExecution,
+                               error.what());
+  }
+}
+
 MaterializationContext::MaterializationContext(
     const MaterializationEnvironment &env, Workflow &wf)
     : m_env(env) {
-  InsertFormatConversionsPass{}.run(wf);
-  InsertImageTypeConversionsPass{}.run(wf);
-  CombineImageConversionsPass{}.run(wf);
-  RemoveAssumeCompatibleFormatsPass{}.run(wf);
-  RemoveAssumeCompatibleExtentsPass{}.run(wf);
   {
-    auto imageChains = materializeImageValueChains(wf);
+    auto imageChains = prepareWorkflowForMaterialization(wf);
     for (auto &&chain : imageChains) {
       for (auto &&val : chain.chain) {
         std::cout << *val.def << " -> ";
@@ -454,7 +478,10 @@ MaterializationContext::MaterializationContext(
     imageChains.clear();
   }
   for (auto &&n : wf) {
-    n.materialize(*this);
+    if (!n.materialize(*this))
+      throw MaterializationError(
+          MaterializationError::Code::unsupportedExecution,
+          "unsupported materialization for node " + std::string(n.name()));
   }
   for (auto &&n : wf) {
     if (m_nodes.contains(&n)) {

@@ -88,12 +88,22 @@ bool Dynamic<FormatTy>::materialize(MaterializationContext &ctx) {
   return true;
 }
 
+namespace {
+const VkImageCreateInfo &checkedImageInfo(const VkImageCreateInfo &info) {
+  if (auto reason = invalidImageParameters(info))
+    throw MaterializationError(MaterializationError::Code::invalidDynamicValue,
+                               std::string(*reason));
+  return info;
+}
+} // namespace
+
 class RegularImage : public vkw::Allocation<VkImage> {
 public:
   RegularImage(vkw::DeviceAllocator &allocator,
                const vkw::AllocationCreateInfo &allocCreateInfo,
                const VkImageCreateInfo &info)
-      : vkw::Allocation<VkImage>(allocator, allocCreateInfo, info) {}
+      : vkw::Allocation<VkImage>(allocator, allocCreateInfo,
+                                 checkedImageInfo(info)) {}
 
   operator VkImage() const noexcept { return handle(); }
 };
@@ -125,6 +135,11 @@ public:
     m_info.extent = getUse<MatExtents>(0)->get();
     m_info.imageType = m_imageType.value_or(imageTypeForExtents(m_info.extent));
     m_info.format = getUse<MatFormat>(1)->get();
+    if (getUse<MatIntegerScalar>(2)->get() > UINT32_MAX ||
+        getUse<MatIntegerScalar>(3)->get() > UINT32_MAX)
+      throw MaterializationError(
+          MaterializationError::Code::invalidDynamicValue,
+          "image subresource count exceeds uint32");
     m_info.arrayLayers = getUse<MatIntegerScalar>(2)->get();
     m_info.mipLevels = getUse<MatIntegerScalar>(3)->get();
   }
@@ -769,7 +784,7 @@ bool MakeImage::materialize(MaterializationContext &ctx) {
   auto &engine = ctx.env().engine();
   auto &value = results().front();
   if (!ctx.startsImageChain(value))
-    return false;
+    return true;
   auto templ = ctx.chainImageTemplate(value);
   if (ctx.isPresentedImageChain(value)) {
     ctx.materializeImageChain(
@@ -839,7 +854,7 @@ void requireBlitSupport(vkw::Device &device, const VkImageCreateInfo &source,
 bool ResizeImage::materialize(MaterializationContext &ctx) {
   auto &value = results().front();
   if (!ctx.startsImageChain(value))
-    return false;
+    return true;
 
   auto &engine = ctx.env().engine();
   auto src = ctx.get<MatImage>(uses()[0].value());
@@ -914,7 +929,7 @@ bool ResizeImage::materialize(MaterializationContext &ctx) {
 bool ConvertResizeImage::materialize(MaterializationContext &ctx) {
   auto &value = results().front();
   if (!ctx.startsImageChain(value))
-    return false;
+    return true;
 
   auto &engine = ctx.env().engine();
   auto src = ctx.get<MatImage>(uses()[0].value());
@@ -990,7 +1005,7 @@ bool ConvertResizeImage::materialize(MaterializationContext &ctx) {
 bool ConvertFormat::materialize(MaterializationContext &ctx) {
   auto &value = results().front();
   if (!ctx.startsImageChain(value))
-    return false;
+    return true;
 
   auto &engine = ctx.env().engine();
   auto src = ctx.get<MatImage>(uses()[0].value());
@@ -1067,7 +1082,7 @@ bool Clone<ImageTy>::materialize(MaterializationContext &ctx) {
   auto &engine = ctx.env().engine();
   auto &value = results().front();
   if (!ctx.startsImageChain(value))
-    return false;
+    return true;
   auto templ = ctx.chainImageTemplate(value);
   auto src = ctx.get<MatImage>(uses().front().value());
   MatImage dst;
@@ -1165,7 +1180,7 @@ bool Barrier<ImageTy>::materialize(MaterializationContext &ctx) {
     auto transfer = recorder.beginTransferPass();
     transfer.imageMemoryBarrier(srcStage, dstStage, std::array{barrier});
   });
-  return false;
+  return true;
 }
 
 FramebufferInfoImpl::FramebufferInfoImpl(FramedEngine &ge,
@@ -1295,6 +1310,9 @@ bool RenderPass::materialize(MaterializationContext &ctx) {
     sceneInfo.descriptors.push_back(materializeImageDescriptor(ctx, use));
   }
   auto matScene = std::invoke(m_scene->materialization, ctx.env(), sceneInfo);
+  if (!matScene)
+    throw MaterializationError(MaterializationError::Code::missingCallback,
+                               "scene callback returned null");
 
   ctx.materializeNode(
       *this,
@@ -1335,7 +1353,7 @@ bool RenderPass::materialize(MaterializationContext &ctx) {
         renderPass.setScissors({&scissor, 1});
         matScene->onDraw(renderPass, frame);
       });
-  return false;
+  return true;
 }
 
 bool ComputePass::acceptsComputeContext(
@@ -1378,18 +1396,21 @@ bool ComputePass::materialize(MaterializationContext &ctx) {
 
   auto matComputeContext =
       std::invoke(m_computeContext->materialization, ctx.env(), computeInfo);
+  if (!matComputeContext)
+    throw MaterializationError(MaterializationError::Code::missingCallback,
+                               "compute callback returned null");
   ctx.materializeNode(*this, [matComputeContext = std::move(matComputeContext)](
                                  vkw::BufferRecorder &recorder,
                                  const imvk::Frame &frame) mutable {
     auto computePass = recorder.beginComputePass();
     matComputeContext->onCompute(computePass, frame);
   });
-  return false;
+  return true;
 }
 
 bool Present::materialize(MaterializationContext &ctx) {
   // nothing to materialize for now.
-  return false;
+  return true;
 }
 
 } // namespace imvk::graph
