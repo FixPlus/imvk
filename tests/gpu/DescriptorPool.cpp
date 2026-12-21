@@ -83,3 +83,41 @@ TEST_F(VulkanTest, SubmissionFutureOutlivesCopyEngineAndDroppedExchangeIsSafe) {
   engine.flush();
 }
 } // namespace imvk::test
+
+#include "imvk/base/Pipeline.hpp"
+namespace imvk::test {
+TEST_F(VulkanTest,
+       SparseOutOfOrderDescriptorBindingsUsePositionalDependencies) {
+  TestEngine engine{state->context};
+  DescriptorPool pool{
+      engine, std::make_unique<DescriptorPoolImpl>(
+                  state->device, vkw::DescriptorSetLayout{state->device}, 2)};
+  NullDescriptor first{engine}, second{engine}, replacement{engine};
+  DescriptorSet set =
+      DescriptorSetBuilder{engine, pool}.addDescriptor(first, 7).addDescriptor(
+          second, 3);
+  EXPECT_NO_THROW(set.replaceDescriptor(replacement, 7));
+  EXPECT_EQ(&set->getUseRaw(1), &*replacement);
+  EXPECT_EQ(&set->getUseRaw(2), &*second);
+  EXPECT_THROW(set.replaceDescriptor(first, 99), std::out_of_range);
+  EXPECT_EQ(&set->getUseRaw(1), &*replacement);
+}
+TEST_F(VulkanTest, StageSetPreservesAtLeastThreeInternalSetIndices) {
+  TestEngine engine{state->context};
+  Stage::Description description;
+  for (unsigned num : {3u, 7u, 9u})
+    description.sets.emplace_back(Stage::Description::ExternalSet{
+        num, vkw::DescriptorSetLayout{state->device}, 2});
+  StageLayout<Stage> stage{engine, std::move(description)};
+  EXPECT_EQ(stage.getSetId(3), 0);
+  EXPECT_EQ(stage.getSetId(7), 1);
+  EXPECT_EQ(stage.getSetId(9), 2);
+  std::array<DescriptorSet, 3> sets{
+      DescriptorSetBuilder{engine, stage.getSet(3)},
+      DescriptorSetBuilder{engine, stage.getSet(7)},
+      DescriptorSetBuilder{engine, stage.getSet(9)}};
+  StageSet<Stage> stageSet{engine, stage, sets};
+  EXPECT_EQ(stageSet.getSet(9), sets[2]);
+}
+} // namespace imvk::test
+
