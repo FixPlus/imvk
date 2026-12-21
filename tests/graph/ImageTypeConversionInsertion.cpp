@@ -111,7 +111,7 @@ bool testScreenExtentsAttributes() {
          check(isa<ExtentsTy>(&result.type()),
                "screen extents result has the wrong type") &&
          check(resultAttributes.extents.status() ==
-                   Attribute<VkExtent3D>::Status::dynamic,
+                   Attribute<VkExtent3D>::State::dynamic,
                "screen extents attribute is not dynamic") &&
          check(resultAttributes.extents.getDynamicValue() == &result,
                "screen extents dynamic attribute references another value") &&

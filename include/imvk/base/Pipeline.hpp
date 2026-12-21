@@ -108,14 +108,14 @@ public:
   }
   DescriptorPool getSet(unsigned binding) const {
     auto &obj = **this;
-    return obj.getUse<DescriptorPool>(obj.get()->getSetId(binding));
+    return obj.template getUse<DescriptorPool>(obj.get()->getSetId(binding));
   }
 
   auto sets() const {
     auto &obj = **this;
     return obj.get()->sets() | std::views::transform([&obj](auto &&p) {
              return std::tuple<unsigned, DescriptorPool>(
-                 p.first, obj.getUse<DescriptorPool>(p.second));
+                 p.first, obj.template getUse<DescriptorPool>(p.second));
            });
   }
 };
@@ -147,11 +147,14 @@ class StageSet : public FONodeView<StageSetImpl> {
 public:
   StageSet(auto &&...args)
       : FONodeView<StageSetImpl>(std::forward<decltype(args)>(args)...) {}
-  StageLayout<T> stage() const { return (*this)->getUse<StageLayout<T>>(0); }
+  StageLayout<T> stage() const {
+    return FONodeView<StageSetImpl>::operator->()->template getUse<StageLayout<T>>(0);
+  }
 
   DescriptorSet getSet(unsigned num) const {
     assert(stage().hasSet(num));
-    return (*this)->getUse<DescriptorSet>(stage().getSetId(num) + 1);
+    return FONodeView<StageSetImpl>::operator->()->template getUse<DescriptorSet>(
+        stage().getSetId(num) + 1);
   }
 
   auto sets() const {
@@ -160,7 +163,7 @@ public:
     return st.sets() | std::views::elements<0> |
            std::views::transform([st, &obj](auto &&p) mutable {
              return std::make_tuple(
-                 p, obj.getUse<DescriptorSet>(st.getSetId(p) + 1));
+                 p, obj.template getUse<DescriptorSet>(st.getSetId(p) + 1));
            });
   }
 };
@@ -294,7 +297,7 @@ public:
       : FONodeView<PipelineImpl<PipelineTraits>>(
             std::forward<decltype(args)>(args)...) {}
   PipelineLayout<PipelineTraits> layout() const {
-    return (*this)->getUse<PipelineLayout<PipelineTraits>>(0);
+    return (*this)->template getUse<PipelineLayout<PipelineTraits>>(0);
   }
 };
 

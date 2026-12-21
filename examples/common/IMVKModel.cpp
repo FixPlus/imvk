@@ -1179,23 +1179,12 @@ GLTFModel::materialize(GraphicsEngine &engine, CopyEngine &copyEngine,
 }
 
 GLTFModel::GLTFModel(std::string_view name) {
-  auto path = assetsDir() / name / "glTF" / name;
-  auto extensions = std::array{".gltf", ".glb"};
-  for (auto &&ext : extensions) {
-    auto fullPath = path;
-    fullPath += ext;
-    if (!std::filesystem::is_regular_file(fullPath))
-      continue;
-    auto dataOpt = readFile(fullPath);
-    if (dataOpt) {
-      m_init(*dataOpt, fullPath);
-      return;
-    }
+  const auto path = scenePath(name);
+  auto data = readFile(path);
+  if (!data) {
+    throw std::runtime_error("Failed to read scene: " + path.string());
   }
-  std::stringstream ss;
-  ss << "Could not find '" << name
-     << "' model file in asset directory: " << assetsDir() << std::endl;
-  throw std::runtime_error(ss.str());
+  m_init(*data, path);
 }
 void GLTFModel::m_init(std::span<const uint8_t> data,
                        const std::filesystem::path &sourcePath) {

@@ -1,18 +1,46 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(imvk)
+project(imvk VERSION 0.1.0 LANGUAGES C CXX)
 
-set(CMAKE_CXX_STANDARD 23)
+if(MSVC)
+  # clang-cl otherwise stamps every COFF object with the wall-clock time.
+  # Apply to targets in this directory tree without replacing /EHsc defaults.
+  add_compile_options(/Brepro)
+endif()
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/imvk")
 
 include(CTest)
+option(IMVK_BUILD_EXAMPLES "Build and install example applications" ON)
+option(IMVK_BUILD_SHADERS "Compile and install the linkage-enabled example shaders"
+       ${IMVK_BUILD_EXAMPLES})
+if(IMVK_BUILD_SHADERS AND NOT IMVK_BUILD_EXAMPLES)
+  message(FATAL_ERROR "IMVK_BUILD_SHADERS requires IMVK_BUILD_EXAMPLES")
+endif()
 
 find_package(vkw 0.0.4 REQUIRED)
+if(POLICY CMP0167)
+  cmake_policy(SET CMP0167 OLD)
+endif()
+find_package(Boost 1.91 REQUIRED)
 
 add_subdirectory(lib)
-set(IMVK_ASSETS_PATH ${CMAKE_CURRENT_SOURCE_DIR}/assets)
-cmake_path(ABSOLUTE_PATH IMVK_ASSETS_PATH)
-add_subdirectory(examples)
+if(IMVK_BUILD_EXAMPLES)
+  add_subdirectory(examples)
+endif()
 
 if(BUILD_TESTING)
   add_subdirectory(tests)
 endif()
+
+configure_package_config_file(
+  cmake/imvkConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/imvkConfig.cmake"
+  INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/imvk")
+write_basic_package_version_file(
+  "${CMAKE_CURRENT_BINARY_DIR}/imvkConfigVersion.cmake"
+  VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMinorVersion)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/imvkConfig.cmake"
+              "${CMAKE_CURRENT_BINARY_DIR}/imvkConfigVersion.cmake"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/imvk")

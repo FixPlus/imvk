@@ -10,12 +10,23 @@ Dear ImGui example application and CTest-based graph pass tests.
 ## Prerequisites
 
 - CMake 3.25 or newer and a C++23-capable compiler
-- CMake packages for `vkw` 0.0.4+, GLFW 3.3+, and GLM
-- Initialized Git submodules for Dear ImGui and imgui-node-editor
-- Optional: `glslangValidator` from the Vulkan SDK to compile example shaders
+- CMake packages for `vkw` 0.0.4+ and Boost 1.91
+- For examples: Python 3 (host interpreter for generated demo assets), GLFW 3.3+,
+  GLM, Vulkan-Utility-Libraries enum helper headers,
+  and initialized Dear ImGui,
+  imgui-node-editor, and tinygltf submodules
+- For generated example shaders: the pinned linkage-enabled FixPlus glslang
+  fork, not stock Vulkan SDK glslang. Set `IMVK_GLSLANG_VALIDATOR` explicitly;
+  incompatible or missing tooling fails configuration when shaders are enabled
 
 If dependencies are installed under a custom prefix, pass it through
 `-DCMAKE_PREFIX_PATH=<prefix>` or use the appropriate CMake toolchain file.
+
+Nix is the pinned dependency/build entry point on Linux and WSL (Nix 2.27+,
+`nix-command` and `flakes`). Detailed outputs, shells, Windows cross builds,
+SDK acceptance, deployment and validation commands are documented below. Keep
+migration evidence current in [nix-migration.md](nix-migration.md);
+evaluation and cross-linking do not establish native/runtime support.
 
 ## Configure, build, and test
 
@@ -32,6 +43,14 @@ Use `Release` instead of `Debug` when needed. For single-configuration
 generators, set `-DCMAKE_BUILD_TYPE=Debug` while configuring and add build
 subdirectories like `build/Debug` for different configs; the `--config` and
 `-C` arguments are harmless or may be omitted.
+
+For SDK-only builds, pass `-DIMVK_BUILD_EXAMPLES=OFF` and
+`-DIMVK_BUILD_SHADERS=OFF`; `BUILD_TESTING` remains independent. Examples install
+their default scene, texture, shader manifest, and binaries under `share/imvk`.
+Use `IMVK_ASSET_ROOT` for an explicit runtime override and
+`hello_world --check-assets` for a no-GPU data check. The ignored local `assets/` directory is
+not a package input. Rendering smoke uses `hello_world --smoke-frames 3` with an
+external timeout and requires a suitable Vulkan 1.3 driver and display.
 
 ### Windows/MSVC configuration notes
 
@@ -77,3 +96,276 @@ subdirectories like `build/Debug` for different configs; the `--config` and
 - Follow the repository's LLVM-based `.clang-format` style.
 - Do not edit third-party sources under `examples/external` unless explicitly
   updating a submodule.
+
+## Nix workflows and package validation
+
+## Nix prerequisites and source checkout
+
+Use Nix **2.27 or newer** on `x86_64-linux` or `aarch64-linux`, with
+`nix-command` and `flakes` enabled. See the [official installation guide](https://nix.dev/install-nix).
+On Windows, run Nix inside an x86-64 Linux WSL distribution. Nix does not run
+natively on Windows in this workflow. The Windows target is x64 with the MSVC
+ABI, produced by Linux-hosted `clang-cl`/`lld-link` and vkw's Microsoft SDK
+toolchain; it is not a MinGW build.
+
+Add this to `~/.config/nix/nix.conf` if the features are not already enabled:
+
+```ini
+experimental-features = nix-command flakes
+```
+
+```sh
+git clone --recurse-submodules https://github.com/FixPlus/imvk.git
+cd imvk
+# Also run this after switching to a revision with changed gitlinks:
+git submodule update --init --recursive
+nix flake show --no-write-lock-file
+nix flake check --all-systems --no-build --no-write-lock-file
+```
+
+`flake.lock` pins Nixpkgs, vkw, and the linkage-enabled glslang fork. Nix 2.27+
+fetches this flake's submodules, and the vkw input explicitly enables submodules.
+Configure/build phases do not initialize submodules or download dependencies.
+Local Git flakes include tracked changes but omit new untracked files; add new
+build inputs to Git before evaluating them. Ignored build directories and the
+old local `assets/` directory are deliberately excluded.
+
+## Native Linux packages and development
+
+```sh
+nix build .#imvk .#imvk-examples .#glslang-linkage -L --no-write-lock-file
+nix flake check -L --no-write-lock-file
+nix build .#imvk-examples --out-link result-examples
+(cd /tmp && /absolute/path/to/imvk/result-examples/bin/hello_world --check-assets)
+```
+
+The default package, also named `imvk`, installs the Release SDK without GUI or
+shader tools. `imvk-examples` installs `hello_world`, its shaders, a small default
+scene, and its checker texture. `glslang-linkage` is a native build-platform
+compiler from the pinned FixPlus fork. Checks build all seven graph tests in
+Release and Debug, installed aggregate/component consumers, and shader linkage
+fixtures. Graph and installed consumer checks do not require a GPU.
+
+Run the same CMake workflow with the packaged dependencies in the native shell:
+
+```sh
+nix develop
+cmake -S . -B build/nix-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DBUILD_TESTING=ON -DIMVK_BUILD_EXAMPLES=OFF -DIMVK_BUILD_SHADERS=OFF
+cmake --build build/nix-debug --parallel
+ctest --test-dir build/nix-debug --output-on-failure --no-tests=error
+cmake --install build/nix-debug --prefix "$PWD/build/sdk"
+cmake -S nix/tests/consumer -B build/consumer -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$PWD/build/sdk"
+cmake --build build/consumer --parallel
+ctest --test-dir build/consumer --output-on-failure --no-tests=error
+```
+
+For source-tree examples, enable examples/shaders and pass the native compiler
+path explicitly. `IMVK_DEVELOPMENT_ASSET_ROOT` is an optional development override
+for multi-configuration or custom build layouts:
+
+```sh
+nix develop --command bash -c '
+  cmake -S . -B build/nix-examples -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DIMVK_GLSLANG_VALIDATOR="$IMVK_GLSLANG_VALIDATOR" \
+    -DIMVK_DEVELOPMENT_ASSET_ROOT="$PWD/build/nix-examples/share/imvk"
+  cmake --build build/nix-examples --parallel
+'
+```
+
+No cache credentials are needed. Both Linux architectures require executable
+builders for their tests; evaluating another system with `--all-systems` does
+not execute or verify it.
+
+## Windows MSVC ABI cross packages
+
+Microsoft SDK acceptance is an explicit user decision inherited from vkw. After
+meeting that requirement, set `VKW_ACCEPT_MSVC_LICENSE=1` on the intended commands
+and use `--impure`. Neither native Linux builds nor the shells set acceptance
+on your behalf. Windows attributes are absent during pure evaluation.
+
+```sh
+VKW_ACCEPT_MSVC_LICENSE=1 nix flake show --impure
+VKW_ACCEPT_MSVC_LICENSE=1 nix build --impure -L \
+  .#imvk-windows-msvc .#imvk-examples-windows-msvc \
+  '.#imvk-windows-msvc^tests' \
+  .#imvk-windows-msvc-dist .#imvk-examples-windows-msvc-dist
+VKW_ACCEPT_MSVC_LICENSE=1 nix flake check --impure -L
+VKW_ACCEPT_MSVC_LICENSE=1 nix develop --impure .#windows-msvc
+```
+
+The cross shell exposes `IMVK_MSVC_TOOLCHAIN`, `IMVK_MSVC_CMAKE_FLAGS`, and the
+native `IMVK_GLSLANG_VALIDATOR`. The flag string contains the package's
+shell-quoted dependency paths. In that shell:
+
+```sh
+unset CC CXX CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
+eval "set -- $IMVK_MSVC_CMAKE_FLAGS"
+cmake -S . -B build/msvc -G Ninja "$@" \
+  -DIMVK_BUILD_EXAMPLES=ON -DIMVK_BUILD_SHADERS=ON -DBUILD_TESTING=ON
+cmake --build build/msvc --parallel
+# Execute the resulting tests only on Windows, using a copied test bundle.
+```
+
+The package's configure/build phases are the reference for this cross workflow.
+All target libraries use Release `/MD` (`MultiThreadedDLL`). Windows Debug,
+Windows ARM64, and the MinGW ABI are outside this migration's initial scope.
+
+The SDK output has headers, four component `.lib` archives, CMake exports, and
+`vkwrt.dll`. Its separate `tests` output contains seven graph `.exe` files,
+`vkwrt.dll`, a relative `CTestTestfile.cmake`, and `verify-windows.ps1`. Linux
+builds inspect PE/COFF/import/CRT information and cross-link an installed
+consumer; they do not execute Windows tests. Shader compilation always runs the
+Linux compiler, including during Windows builds.
+
+Build the portable archives and copy the exact artifacts to Windows:
+
+```sh
+VKW_ACCEPT_MSVC_LICENSE=1 nix build --impure .#imvk-windows-msvc-dist --out-link result-sdk-dist
+VKW_ACCEPT_MSVC_LICENSE=1 nix build --impure .#imvk-examples-windows-msvc-dist --out-link result-examples-dist
+VKW_ACCEPT_MSVC_LICENSE=1 nix build --impure '.#imvk-windows-msvc^tests' --out-link result-tests
+# Dereference the Nix symlinks when copying the tests directory to Windows:
+cp -RL result-tests /path/accessible/to/Windows/imvk-tests
+```
+
+The archive names are `imvk-sdk-windows-x64.zip` and
+`imvk-examples-windows-x64.zip`, each containing a correspondingly named root
+directory (`imvk-sdk` or `imvk-examples`). Manifests record source revisions,
+configuration, ABI, runtime requirements, and file hashes. The SDK archive merges
+the required development headers/configs and vkw import/runtime files into a
+relocatable prefix. The Microsoft SDK is a build input and is not included.
+
+Install the Visual C++ x64 Redistributable for `/MD` applications. Rendering also
+needs a suitable Vulkan 1.3 driver/loader and interactive desktop. In an **x64
+MSVC developer PowerShell** with CMake and NMake available:
+
+```powershell
+Expand-Archive .\imvk-sdk-windows-x64.zip C:\imvk-validation\sdk
+Expand-Archive .\imvk-examples-windows-x64.zip C:\imvk-validation\examples
+# imvk-tests is the copied tests output, or extracted CI test-bundle archive.
+& C:\imvk-validation\imvk-tests\verify-windows.ps1 `
+  -Sdk C:\imvk-validation\sdk\imvk-sdk `
+  -Examples C:\imvk-validation\examples\imvk-examples
+# Add -Render only on a machine with a suitable driver and display.
+```
+
+The script runs the seven cross-built graph tests, builds/runs the installed
+consumer with Microsoft's compiler in Release `/MD`, and checks example data
+from an unrelated directory. `-Render` additionally renders three frames.
+`-ConsumerBuildRoot C:\imvk-validation\build` chooses the consumer's scratch
+directory. `-TestBundle` lets the repository's verifier target a copied bundle.
+Windows execution and MSVC interoperability evidence are separate from a
+successful Linux cross-link. Wine is supplemental evidence only.
+
+## Runtime resources and rendering
+
+The installed data root is `share/imvk` relative to the executable's install
+directory. Linux packages wrap the executable with a default store data root.
+`IMVK_ASSET_ROOT` explicitly overrides that root on both platforms. Shaders,
+`shaders.manifest`, `image2.png`, and the scene all use this root;
+the process working directory is never a resource-location prerequisite.
+
+```sh
+hello_world --check-assets
+timeout 90 hello_world --smoke-frames 3
+IMVK_ASSET_ROOT=/absolute/data/root hello_world --scene Sponza
+hello_world --scene /absolute/path/to/model.gltf
+```
+
+`--scene NAME` searches `NAME/glTF/NAME.gltf` or `.glb` below the asset root;
+an explicit `.gltf`/`.glb` path can load an external scene. The default scene and
+texture are generated at build time by `examples/generate_demo_assets.py` into
+`<build>/share/imvk`; only the generator and text notices belong in source
+control. CMake requires a host Python 3 interpreter for example builds. No
+external download is needed. External scenes remain the
+user's responsibility, including their buffers, textures, and notices.
+
+`--check-assets` checks the complete shader manifest, SPIR-V headers, the PNG
+signature, and scene parsing without creating a Vulkan device or display.
+`--smoke-frames N` runs the real render path for N frames and waits for submitted
+work to complete; use an external timeout to bound driver hangs. A display or
+driver that lacks required features is an unresolved rendering gate, even when
+the graph/data checks pass. Production packages do not force a software GPU ICD.
+
+## Installed CMake SDK and retained native builds
+
+SDK consumers use C++23 transitively and do not need example dependencies:
+
+```cmake
+find_package(imvk 0.1 CONFIG REQUIRED)
+target_link_libraries(my_application PRIVATE imvk::imvk)
+```
+
+Available component targets are `imvk::base`, `imvk::graphics`, `imvk::copy`, and
+`imvk::graph`. They carry their public component, vkw, and Boost dependencies.
+Keep the SDK's dependencies discoverable through `CMAKE_PREFIX_PATH` when using
+a native install outside Nix.
+
+The native Windows CMake workflow remains supported. Use CMake 3.25+, a C++23
+compiler, vkw and Boost 1.91 packages, and matching-config dependencies. A
+library-only build needs no GLFW, GLM, example submodules, or shader compiler:
+
+```sh
+cmake -S . -B build/native-sdk -DBUILD_TESTING=ON \
+  -DIMVK_BUILD_EXAMPLES=OFF -DIMVK_BUILD_SHADERS=OFF
+cmake --build build/native-sdk --config Debug --parallel
+ctest --test-dir build/native-sdk -C Debug --output-on-failure --no-tests=error
+cmake --install build/native-sdk --config Debug --prefix /desired/sdk/prefix
+```
+
+Examples require GLFW, GLM, Vulkan-Utility-Libraries enum helper headers, all
+three example submodules, and the **pinned
+linkage-enabled FixPlus glslang fork**. Stock Vulkan SDK glslang is incompatible
+with the library fragments. Set `IMVK_GLSLANG_VALIDATOR` to the compatible native
+executable. Missing or incompatible tooling fails configuration. Explicitly
+set `IMVK_VULKAN_ENUM_HELPER_INCLUDE_DIR` if `vulkan/vk_enum_string_helper.h`
+is installed outside the dependency prefixes or Vulkan SDK include directory.
+Explicitly setting `IMVK_BUILD_SHADERS=OFF` is intended for externally supplied complete
+shader data, not a complete example package. Retain the MSVC `/EHsc`, `/FS`, and Debug/Release CRT guidance above.
+
+## CI and dependency updates
+
+`.github/workflows/nix.yml` builds and checks locked sources on native Linux
+x86-64 and AArch64 runners, exercises shell commands, and retains logs. Its
+test-only Mesa/Xvfb smoke uses the same pinned Nixpkgs revision; rendering
+failures stay visible with driver diagnostics.
+
+Windows cross CI is enabled only by the explicit repository variable
+`VKW_ACCEPT_MSVC_LICENSE=1`. Only that job sets the environment flag. It uploads
+the exact SDK/example archives and test bundle consumed by a Windows MSVC job.
+The Windows hosted runner checks graph execution, MSVC interoperability, and
+data lookup; it does not claim graphical rendering. A separate optional
+`imvk-vulkan` self-hosted Windows runner can run rendering when repository
+variable `IMVK_ENABLE_WINDOWS_RENDER=1` is set, on push/manual runs. Until that
+executes successfully, Windows rendering acceptance remains open. Disabled SDK
+jobs are reported as skipped, not passing platform evidence.
+
+To update dependencies deliberately, edit the immutable input revision URLs,
+then run `nix flake update` and review `flake.lock`. Keep
+`vkw.inputs.nixpkgs.follows = "nixpkgs"`; verify the resulting Boost/toolchain
+versions and vkw API compatibility. Change submodule gitlinks explicitly rather
+than following branches. Re-run native/cross consumers, graph/shader checks,
+runtime checks, archive relocation, and deliberate identical-input rebuild/hash
+comparisons, and record new revisions/results in `nix-migration.md`.
+
+For deliberate rebuilds (rather than cache hits), use clean locked sources:
+
+```sh
+bash nix/scripts/rebuild-compare.sh .#imvk
+VKW_ACCEPT_MSVC_LICENSE=1 bash nix/scripts/rebuild-compare.sh --impure .#imvk-windows-msvc-dist
+```
+
+For AArch64 rendering under QEMU in WSL, the migration ledger records a
+memory-capped test-only Mesa configuration (`LP_NUM_THREADS=1`,
+`GALLIVM_PERF=nopt`). Keep those settings out of production packages and remove
+any temporary binfmt handler after its validation jobs finish.
+
+The project is MIT licensed; install `LICENSE` with the SDK and keep bundled
+dependency notices intact.
+
+## Logs and temporary files
+
+If you need to create log or a temporary file (e.g. for a plan to implement and track) create and use 
+`.plan` directory which is explicitly ignored in `.gitignore`
+Do not add any temporary files into main unignored tree.

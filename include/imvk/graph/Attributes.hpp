@@ -32,49 +32,55 @@ namespace imvk::graph {
 
 template <typename T> class Attribute {
 public:
+  // Xlib defines Status as a macro. Preserve the existing enum/ABI and expose
+  // the portable State alias without changing the caller's macro environment.
+#pragma push_macro("Status")
+#undef Status
   enum class Status { undefined, constant, dynamic, overdefined };
+  using State = Status;
+#pragma pop_macro("Status")
   Attribute() = default;
 
   auto status() const { return m_status; }
 
   std::optional<T> getConstant() const {
-    if (m_status == Status::constant)
+    if (m_status == State::constant)
       return std::get<T>(m_source);
     else
       return std::nullopt;
   }
 
   const Value *getDynamicValue() const {
-    if (m_status == Status::dynamic)
+    if (m_status == State::dynamic)
       return std::get<const Value *>(m_source);
     else
       return nullptr;
   }
 
   void setConstant(T cnst) {
-    m_status = Status::constant;
+    m_status = State::constant;
     m_source = cnst;
   }
 
   void setDynamic(const Value &val) {
-    m_status = Status::dynamic;
+    m_status = State::dynamic;
     m_source = &val;
   }
   void setOverdefined() {
-    m_status = Status::overdefined;
+    m_status = State::overdefined;
     m_source = nullptr;
   }
 
   bool operator==(const Attribute &another) const = default;
-  static std::string_view statusStr(Status status) {
+  static std::string_view statusStr(State status) {
     switch (status) {
-    case Status::undefined:
+    case State::undefined:
       return "undef";
-    case Status::constant:
+    case State::constant:
       return "const";
-    case Status::dynamic:
+    case State::dynamic:
       return "dynam";
-    case Status::overdefined:
+    case State::overdefined:
       return "overd";
     }
     return "err";
@@ -89,13 +95,13 @@ public:
 
   template <typename U> operator Attribute<U>() const {
     Attribute<U> ret;
-    if (m_status == Status::undefined)
+    if (m_status == State::undefined)
       return ret;
-    if (m_status == Status::constant) {
+    if (m_status == State::constant) {
       ret.setConstant(static_cast<U>(std::get<T>(m_source)));
       return ret;
     }
-    if (m_status == Status::dynamic) {
+    if (m_status == State::dynamic) {
       ret.setDynamic(*std::get<const Value *>(m_source));
       return ret;
     }
@@ -104,7 +110,7 @@ public:
   }
 
 private:
-  Status m_status = Status::undefined;
+  State m_status = State::undefined;
   std::variant<T, const Value *> m_source{nullptr};
 };
 
@@ -128,16 +134,15 @@ template <typename T> Attribute<T> overdefined() {
 
 template <typename T>
 inline std::ostream &operator<<(std::ostream &os, const Attribute<T> &attr) {
-  using enum Attribute<T>::Status;
   os << attr.statusStr(attr.status());
   switch (attr.status()) {
-  case Attribute<T>::Status::undefined:
-  case Attribute<T>::Status::overdefined:
+  case Attribute<T>::State::undefined:
+  case Attribute<T>::State::overdefined:
     break;
-  case Attribute<T>::Status::constant:
+  case Attribute<T>::State::constant:
     os << " = " << *attr.getConstant() << " ";
     break;
-  case Attribute<T>::Status::dynamic:
+  case Attribute<T>::State::dynamic:
     os << " -> " << *attr.getDynamicValue() << " ";
   }
   return os;

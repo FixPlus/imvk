@@ -56,7 +56,8 @@ public:
 
       std::invoke(recorder, rcd);
     }
-    vkw::SubmitInfo submitInfo{submitContext.buffer};
+    vkw::SubmitInfo submitInfo;
+    submitInfo.addCommands(submitContext.buffer);
     m_queue.get().acquire().get().submit(submitInfo, submitContext.fence);
 
     return std::async(std::launch::deferred,

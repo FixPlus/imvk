@@ -12,8 +12,6 @@
 
 namespace imvk::examples {
 
-std::filesystem::path assetsDir() { return IMVK_ASSETS_PATH; }
-
 void SampledView::descriptorWrite(FrameID frame, vkw::DescriptorSet &set,
                                   FONodeBase &obj, unsigned binding) {
   auto &impl = static_cast<SampledViewImpl &>(obj);
