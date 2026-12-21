@@ -8,10 +8,27 @@
 #include <boost/compat/function_ref.hpp>
 #include <boost/compat/move_only_function.hpp>
 
+#include <stdexcept>
 #include <variant>
 #include <vkw/Image.hpp>
 
 namespace imvk::graph {
+class MaterializationError : public std::runtime_error {
+public:
+  enum class Code {
+    invalidWorkflow,
+    unsupportedExecution,
+    missingCallback,
+    invalidDynamicValue
+  };
+  MaterializationError(Code code, std::string message)
+      : std::runtime_error(std::move(message)), m_code(code) {}
+  Code code() const noexcept { return m_code; }
+
+private:
+  Code m_code;
+};
+
 class MaterializationContext;
 
 using MatNode = boost::compat::move_only_function<void(
@@ -133,6 +150,9 @@ std::optional<VkImageType> imageTypeForViewType(VkImageViewType viewType);
 bool imageViewTypeAcceptsLayers(VkImageViewType viewType, size_t layers);
 
 std::vector<ImageValueChain> materializeImageValueChains(Workflow &wf);
+// Validates before analysis, lowers the graph, and validates generated IR in
+// Debug.
+std::vector<ImageValueChain> prepareWorkflowForMaterialization(Workflow &wf);
 
 class MaterializationEnvironment {
 public:

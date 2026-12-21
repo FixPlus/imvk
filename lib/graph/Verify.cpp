@@ -1,5 +1,7 @@
 #include "imvk/graph/Attributes.hpp"
+#include "imvk/graph/ImageSupport.hpp"
 #include "imvk/graph/Nodes.hpp"
+#include <limits>
 
 #include <memory>
 #include <unordered_set>
@@ -14,6 +16,47 @@ VerifyError makeVerifyError(Node *node = nullptr, Use *use = nullptr,
   return VerifyError{{node, use, value}, std::make_unique<Error>()};
 }
 
+std::optional<VerifyError> constraintError(const Node &node,
+                                           std::string message) {
+  return VerifyError{{const_cast<Node *>(&node), nullptr, nullptr},
+                     std::make_unique<NodeConstraintError>(std::move(message))};
+}
+
+bool hasExpectedOperandTypes(const Node &node) {
+  auto typeIs = [&](size_t i, const auto *tag) {
+    using Ty = std::remove_pointer_t<decltype(tag)>;
+    return i < node.uses().size() && isa<Ty>(node.uses()[i].typeOrNull());
+  };
+  if (isa<MakeImage>(&node))
+    return node.uses().size() == 4 && typeIs(0, (ExtentsTy *)nullptr) &&
+           typeIs(1, (FormatTy *)nullptr) &&
+           typeIs(2, (IntegerScalarTy *)nullptr) &&
+           typeIs(3, (IntegerScalarTy *)nullptr);
+  if (isa<Copy<ImageTy>>(&node))
+    return node.uses().size() == 2 && typeIs(0, (ImageTy *)nullptr) &&
+           typeIs(1, (ImageTy *)nullptr);
+  if (isa<ResizeImage>(&node))
+    return node.uses().size() == 2 && typeIs(0, (ImageTy *)nullptr) &&
+           typeIs(1, (ExtentsTy *)nullptr);
+  if (isa<ConvertFormat>(&node))
+    return node.uses().size() == 2 && typeIs(0, (ImageTy *)nullptr) &&
+           typeIs(1, (FormatTy *)nullptr);
+  if (isa<ConvertResizeImage>(&node))
+    return node.uses().size() == 3 && typeIs(0, (ImageTy *)nullptr) &&
+           typeIs(1, (ExtentsTy *)nullptr) && typeIs(2, (FormatTy *)nullptr);
+  if (isa<HalfExtents>(&node))
+    return node.uses().size() == 1 && typeIs(0, (ExtentsTy *)nullptr);
+  if (isa<GetExtents>(&node) || isa<Clone<ImageTy>>(&node) ||
+      isa<Barrier<ImageTy>>(&node) || isa<AssumeCompatibleFormat>(&node) ||
+      isa<AssumeCompatibleExtents>(&node) || isa<Present>(&node))
+    return node.uses().size() == 1 && typeIs(0, (ImageTy *)nullptr);
+  if (isa<RenderPass>(&node) || isa<ComputePass>(&node))
+    return std::ranges::all_of(node.uses(), [](const auto &use) {
+      return isa<ImageTy>(use.typeOrNull());
+    });
+  return true;
+}
+
 } // namespace
 
 std::optional<VerifyError> verifyWorkflow(const Workflow &wf) {
@@ -23,6 +66,12 @@ std::optional<VerifyError> verifyWorkflow(const Workflow &wf) {
 
   std::unordered_set<const Node *> precedingNodes;
   for (auto &node : workflow) {
+    if (!hasExpectedOperandTypes(node))
+      return constraintError(node,
+                             "node operand types do not match its schema");
+    for (const auto &result : node.results())
+      if (!result.typeOrNull())
+        return constraintError(node, "result has no type");
     for (auto &use : node.uses()) {
       if (!use.hasValue())
         return makeVerifyError<MissingUseValueError>(&node, &use);
@@ -34,12 +83,21 @@ std::optional<VerifyError> verifyWorkflow(const Workflow &wf) {
       if (!precedingNodes.contains(&value.node()))
         return makeVerifyError<InvalidTopologyError>(&node, &use, &value);
 
-      if (&use.type() != &value.type())
+      if (!use.typeOrNull() || !value.typeOrNull() ||
+          &use.type() != &value.type())
         return makeVerifyError<UseTypeMismatchError>(&node, &use, &value);
     }
     precedingNodes.insert(&node);
   }
 
+  for (auto &node : workflow) {
+    if (auto *dynamic = dyn_cast<Dynamic<IntegerScalarTy>>(&node);
+        dynamic && !dynamic->producer)
+      return constraintError(node, "dynamic integer has no producer callback");
+    if (auto *dynamic = dyn_cast<Dynamic<FormatTy>>(&node);
+        dynamic && !dynamic->producer)
+      return constraintError(node, "dynamic format has no producer callback");
+  }
   AttributesAnalysis attributes{workflow};
   for (auto &node : workflow) {
     if (auto error = node.verify(workflow.context(), attributes))
@@ -60,25 +118,66 @@ std::optional<VerifyError> verifyWorkflow(const Workflow &wf) {
 
 std::optional<VerifyError>
 RenderPass::verify(Context &ctx, const AttributesAnalysis &aa) const {
-  // TODO
+  if (!scene().materialization)
+    return constraintError(*this,
+                           "render pass has no materialization callback");
+  if (scene().attachments.empty())
+    return constraintError(*this,
+                           "render pass requires at least one attachment");
   return std::nullopt;
 }
 
 std::optional<VerifyError>
 ComputePass::verify(Context &ctx, const AttributesAnalysis &aa) const {
-  // TODO
+  if (!computeContext().materialization)
+    return constraintError(*this,
+                           "compute pass has no materialization callback");
   return std::nullopt;
 }
 
 std::optional<VerifyError>
 Copy<ImageTy>::verify(Context &ctx, const AttributesAnalysis &aa) const {
-  // TODO
+  const auto &source =
+      aa.getAttributesFor<Attributes<ImageTy>>(uses()[0].value());
+  const auto &destination =
+      aa.getAttributesFor<Attributes<ImageTy>>(uses()[1].value());
+  auto differs = [](const auto &a, const auto &b) {
+    return a.getConstant() && b.getConstant() &&
+           a.getConstant() != b.getConstant();
+  };
+  if (differs(source.extents, destination.extents) ||
+      differs(source.format, destination.format) ||
+      differs(source.imageType, destination.imageType) ||
+      differs(source.layers, destination.layers) ||
+      differs(source.levels, destination.levels))
+    return constraintError(*this, "image copy requires matching extents, "
+                                  "formats, dimensionality, layers and mips");
   return std::nullopt;
 }
 
 std::optional<VerifyError>
 MakeImage::verify(Context &ctx, const AttributesAnalysis &aa) const {
-  // TODO
+  const auto &image =
+      aa.getAttributesFor<Attributes<ImageTy>>(results().front());
+  auto layers = image.layers.getConstant(), levels = image.levels.getConstant();
+  if ((layers &&
+       (!*layers || *layers > std::numeric_limits<uint32_t>::max())) ||
+      (levels && (!*levels || *levels > std::numeric_limits<uint32_t>::max())))
+    return constraintError(
+        *this, "image layer and mip counts must be positive uint32 values");
+  if (image.format.getConstant() == VK_FORMAT_UNDEFINED)
+    return constraintError(*this, "image format must be defined");
+  if (auto extent = image.extents.getConstant()) {
+    VkImageCreateInfo info{};
+    info.extent = *extent;
+    info.imageType =
+        image.imageType.getConstant().value_or(imageTypeForExtents(*extent));
+    info.format = image.format.getConstant().value_or(VK_FORMAT_R8_UNORM);
+    info.arrayLayers = layers.value_or(1);
+    info.mipLevels = levels.value_or(1);
+    if (auto reason = invalidImageParameters(info))
+      return constraintError(*this, std::string(*reason));
+  }
   return std::nullopt;
 }
 
