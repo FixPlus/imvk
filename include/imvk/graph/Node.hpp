@@ -95,6 +95,20 @@ public:
   Use(Node *user, UseInfo *info, const Type *type)
       : m_user(user), m_type(type), m_info(info){};
 
+  Use(const Use &) = delete;
+  Use &operator=(const Use &) = delete;
+  Use(Use &&another) noexcept { takeLinks(std::move(another)); }
+  Use &operator=(Use &&another) noexcept {
+    if (this != &another) {
+      replaceBy(nullptr);
+      takeLinks(std::move(another));
+    }
+    return *this;
+  }
+  ~Use() {
+    if (m_value)
+      replaceBy(nullptr);
+  }
   void replaceBy(Value *val);
 
   bool hasValue() const { return m_value; }
@@ -108,6 +122,18 @@ public:
 private:
   friend class Value;
   friend class UserIterator;
+  void takeLinks(Use &&another) noexcept {
+    m_value = std::exchange(another.m_value, nullptr);
+    m_user = another.m_user;
+    m_type = another.m_type;
+    m_info = std::move(another.m_info);
+    m_prev = std::exchange(another.m_prev, nullptr);
+    m_next = std::exchange(another.m_next, nullptr);
+    if (m_prev)
+      m_prev->m_next = this;
+    if (m_next)
+      m_next->m_prev = this;
+  }
   Use *next() const { return m_next; }
   Use *prev() const { return m_prev; }
   Value *m_value = nullptr;
@@ -189,8 +215,9 @@ class Value final {
 public:
   Value(Context &ctx, Node *node = nullptr, const Type *type = nullptr,
         DefInfo *info = nullptr);
-  Value(Value &&) = default;
-  Value &operator=(Value &&) = default;
+  Value(Value &&another) noexcept;
+  Value &operator=(Value &&another) noexcept;
+  ~Value() { replaceAllUsesWith(nullptr); }
   Value(const Value &) = delete;
   Value &operator=(const Value &) = delete;
 
@@ -254,6 +281,23 @@ inline void Use::replaceBy(Value *val) {
     assert(&val->type() == m_type);
     val->addUse(*this);
   }
+}
+
+inline Value::Value(Value &&another) noexcept
+    : m_node(another.m_node), m_type(another.m_type), m_index(another.m_index),
+      m_info(std::move(another.m_info)) {
+  another.replaceAllUsesWith(this);
+}
+inline Value &Value::operator=(Value &&another) noexcept {
+  if (this == &another)
+    return *this;
+  replaceAllUsesWith(nullptr);
+  m_node = another.m_node;
+  m_type = another.m_type;
+  m_index = another.m_index;
+  m_info = std::move(another.m_info);
+  another.replaceAllUsesWith(this);
+  return *this;
 }
 
 class Node;
@@ -358,7 +402,7 @@ public:
     std::ranges::transform(
         m_results, std::back_inserter(ret->m_results), [&](auto &&result) {
           return Value{ctx, ret.get(), &result.type(),
-                       &result.info() ? result.info().clone() : nullptr};
+                       result.infoOrNull() ? result.info().clone() : nullptr};
         });
     return ret;
   }
