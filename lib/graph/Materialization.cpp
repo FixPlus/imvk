@@ -309,13 +309,14 @@ std::vector<ImageValueChain> materializeImageValueChains(Workflow &wf) {
     };
     std::sort(uses.begin(), uses.end(), orderUses);
 
-    auto lastBoundUse = uses.end();
+    size_t lastBoundUse = uses.size();
 
-    for (auto &use : uses | std::views::reverse) {
+    for (size_t useIndex = uses.size(); useIndex-- > 0;) {
+      auto &use = uses[useIndex];
       auto &useInfo = imageUse(*use);
       if (!useInfo.passthrough)
         continue;
-      if (*std::prev(lastBoundUse) == use)
+      if (useIndex + 1 == lastBoundUse)
         continue;
       // create a copy of object just before this use and relink further uses to
       // new copy.
@@ -333,16 +334,17 @@ std::vector<ImageValueChain> materializeImageValueChains(Workflow &wf) {
       aa.insertValue(&copyImageVal, &aa.getAttributesFor(val));
       aa.insertValue(&cloneImageVal, &aa.getAttributesFor(val));
       Use *copyUse = &copyImage->uses().front();
-      for (Use *u : std::span<Use *>(&use + 1, &*lastBoundUse)) {
+      for (Use *u : std::span<Use *>{uses}.subspan(
+               useIndex + 1, lastBoundUse - useIndex - 1)) {
         u->replaceBy(&copyImageVal);
       }
-      auto nextUse = decltype(lastBoundUse){&use + 1};
-      *nextUse = copyUse;
-      std::swap(use, *nextUse);
-      lastBoundUse = std::next(nextUse);
+      const auto nextUse = useIndex + 1;
+      uses[nextUse] = copyUse;
+      std::swap(use, uses[nextUse]);
+      lastBoundUse = nextUse + 1;
     }
 
-    uses.erase(lastBoundUse, uses.end());
+    uses.resize(lastBoundUse);
 
     Value *currentValue = &val;
     chain.chain.emplace_back(currentValue);
