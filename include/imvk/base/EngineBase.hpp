@@ -3,6 +3,7 @@
 #include "imvk/base/Context.hpp"
 #include "imvk/base/Frame.hpp"
 #include "imvk/base/detail/Completion.hpp"
+#include "imvk/base/detail/FrameProgress.hpp"
 
 #include "vkw/CommandPool.hpp"
 #include "vkw/CommandRecorder.hpp"
@@ -129,13 +130,21 @@ public:
   /// @param frameRecord callback that returns submit info or null.
   void submitFrame(auto &&frameRecord) {
     auto &nextFrame = getNextFrame();
-    auto submitOpt = std::invoke(
-        std::forward<decltype(frameRecord)>(frameRecord), nextFrame.frame());
-    if (submitOpt && nextFrame.status() == FrameInfo::stat::recd) {
-      submit(*std::move(submitOpt), nextFrame);
-      postSubmit(nextFrame.frame());
-    } else {
-      nextFrame.reset();
+    try {
+      auto submitOpt = std::invoke(
+          std::forward<decltype(frameRecord)>(frameRecord), nextFrame.frame());
+      if (submitOpt && nextFrame.status() == FrameInfo::stat::recd) {
+        submit(*std::move(submitOpt), nextFrame);
+        postSubmit(nextFrame.frame());
+      } else {
+        nextFrame.reset();
+      }
+    } catch (...) {
+      // A submitted frame stays owned even if postSubmit throws. Failed or
+      // abandoned recordings are terminal and must never wait on their fence.
+      if (nextFrame.status() == FrameInfo::stat::recd)
+        nextFrame.reset();
+      throw;
     }
   }
 
@@ -146,7 +155,7 @@ public:
 
   /// @brief waits for all submitted frames with ordinal less or equal of given
   /// to retire. This call will fail if any frame with ordinal less or equal of
-  /// given is not yet submitted.
+  /// given is still recording. Cancelled recordings are terminal (no GPU work).
   /// @param ordinal to wait for.
   void waitTill(FrameID ordinal);
 
@@ -296,13 +305,12 @@ private:
     void reset() {
       if (m_status == stat::init)
         return;
+      auto &progress = m_frame.engine().m_progress;
       if (m_status == stat::subd) {
         m_fence.wait();
-        m_fence.reset();
+        progress.complete(m_frame.ordinal());
       } else {
-        // we have no direct way to set fence in signaled state
-        m_fence = vkw::Fence(m_frame.engine().context().device(),
-                             /* create signaled */ true);
+        progress.cancel(m_frame.ordinal());
       }
       m_status = stat::init;
     }
@@ -318,6 +326,7 @@ private:
       assert(m_status == stat::recd);
       queue.submit(si, m_fence);
       m_status = stat::subd;
+      m_frame.engine().m_progress.submit(m_frame.ordinal());
     }
 
     const Frame &frame() const { return m_frame; }
@@ -368,7 +377,7 @@ private:
 
     static void waitAllTill(auto &&frames, FrameID ordinal) {
       auto submitted = frames | std::views::filter([&](const FrameInfo &frame) {
-                         return frame.m_status == stat::subd ||
+                         return frame.m_status == stat::subd &&
                                 frame.m_frame.ordinal() <= ordinal;
                        });
       auto fences =
@@ -386,8 +395,10 @@ private:
     void retireIfSignaled() {
       if (m_status != stat::subd)
         return;
-      if (m_fence.signaled())
+      if (m_fence.signaled()) {
+        m_frame.engine().m_progress.complete(m_frame.ordinal());
         m_status = stat::init;
+      }
     }
     Frame m_frame;
     vkw::Fence m_fence;
@@ -401,9 +412,9 @@ private:
     if (!m_freeList.empty())
       m_gc.trySubmit(m_freeList);
   }
+  detail::FrameProgress m_progress;
   std::vector<FrameInfo> m_frames;
   FreeList m_freeList;
-  FrameID m_ordinal = 0;
   FrameID m_retiredPrivate = 0;
   std::atomic<FrameID> m_retired = 0;
   std::atomic<FrameID> m_gcWaitingFor = 0;
