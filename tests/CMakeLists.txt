@@ -45,6 +45,7 @@ add_imvk_base_test(completion Completion.cpp)
 add_imvk_base_test(frame_progress FrameProgress.cpp)
 add_imvk_base_test(object_traversal ObjectTraversal.cpp)
 add_imvk_base_test(per_thread_storage PerThreadStorage.cpp)
+add_imvk_base_test(utilities Utilities.cpp)
 
 option(IMVK_BUILD_GPU_TESTS "Build validation-enabled Vulkan integration tests" OFF)
 if(IMVK_BUILD_GPU_TESTS)
