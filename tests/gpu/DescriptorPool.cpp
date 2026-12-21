@@ -120,3 +120,27 @@ TEST_F(VulkanTest, StageSetPreservesAtLeastThreeInternalSetIndices) {
   EXPECT_EQ(stageSet.getSet(9), sets[2]);
 }
 } // namespace imvk::test
+
+namespace imvk::test {
+TEST_F(VulkanTest, ConcurrentEnginesUseThreadConfinedLinkContexts) {
+  // Queue reservation changes remain externally serialized as documented.
+  std::vector<std::unique_ptr<CopyEngine>> engines;
+  for (int i = 0; i < 8; ++i)
+    engines.push_back(
+        std::make_unique<CopyEngine>(state->context, CopyEngineCreateInfo{}));
+  std::barrier rendezvous{8};
+  std::array<vkw::SPIRVLinkContext *, 8> contexts{};
+  std::vector<std::jthread> workers;
+  for (int i = 0; i < 8; ++i)
+    workers.emplace_back([&, i] {
+      contexts[i] = &engines[i]->context().linkContext();
+      rendezvous.arrive_and_wait();
+      for (int j = 0; j < 8; ++j)
+        if (i != j)
+          EXPECT_NE(contexts[i], contexts[j]);
+      EXPECT_EQ(contexts[i], &engines[i]->context().linkContext());
+      rendezvous.arrive_and_wait();
+    });
+  workers.clear();
+}
+} // namespace imvk::test
