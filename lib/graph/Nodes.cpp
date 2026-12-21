@@ -804,9 +804,7 @@ static VkImageSubresourceLayers
 completeSubresourceRangeLayers(const VkImageCreateInfo &info) {
   VkImageSubresourceLayers ret{};
   ret.mipLevel = 0; // Initial level; callers select individual mip regions.
-  ret.aspectMask = vkw::ImageInterface::isDepthFormat(info.format)
-                       ? VK_IMAGE_ASPECT_DEPTH_BIT
-                       : VK_IMAGE_ASPECT_COLOR_BIT;
+  ret.aspectMask = imageAspectMask(info.format);
   ret.baseArrayLayer = 0;
   ret.layerCount = info.arrayLayers;
   return ret;
@@ -817,9 +815,7 @@ completeSubresourceRange(const VkImageCreateInfo &info) {
   VkImageSubresourceRange ret{};
   ret.baseMipLevel = 0;
   ret.levelCount = info.mipLevels;
-  ret.aspectMask = vkw::ImageInterface::isDepthFormat(info.format)
-                       ? VK_IMAGE_ASPECT_DEPTH_BIT
-                       : VK_IMAGE_ASPECT_COLOR_BIT;
+  ret.aspectMask = imageAspectMask(info.format);
   ret.baseArrayLayer = 0;
   ret.layerCount = info.arrayLayers;
   return ret;
