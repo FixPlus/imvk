@@ -10,7 +10,9 @@ namespace imvk::graph {
 namespace {
 bool ordinaryFormat(VkFormat format) {
   auto f = static_cast<vk::Format>(format);
-  return f != vk::Format::eUndefined && !vk::isCompressed(f) &&
+  static const auto known = vk::getAllFormats();
+  return std::ranges::find(known, f) != known.end() &&
+         f != vk::Format::eUndefined && !vk::isCompressed(f) &&
          vk::planeCount(f) == 1 &&
          vk::blockExtent(f) == std::array<uint8_t, 3>{1, 1, 1};
 }
@@ -24,12 +26,33 @@ bool depthStencil(VkFormat format) {
   return false;
 }
 } // namespace
+bool supportedImageFormat(VkFormat format) {
+  if (!ordinaryFormat(format))
+    return false;
+  auto f = static_cast<vk::Format>(format);
+  for (uint8_t i = 0; i < vk::componentCount(f); ++i)
+    if (std::string_view(vk::componentName(f, i)) == "S")
+      return false;
+  return true;
+}
+VkImageAspectFlags imageAspectMask(VkFormat format) {
+  if (!supportedImageFormat(format))
+    throw std::invalid_argument("unsupported image format/aspects");
+  return depthStencil(format) ? VK_IMAGE_ASPECT_DEPTH_BIT
+                              : VK_IMAGE_ASPECT_COLOR_BIT;
+}
 std::optional<std::string_view>
 invalidImageParameters(const VkImageCreateInfo &info) {
   if (!info.extent.width || !info.extent.height || !info.extent.depth)
     return "image extents must be positive";
-  if (info.format == VK_FORMAT_UNDEFINED || info.format == VK_FORMAT_MAX_ENUM)
-    return "image format must be defined";
+  if (!supportedImageFormat(info.format))
+    return "image format must be uncompressed single-plane color or pure depth "
+           "(stencil is unsupported)";
+  if (info.flags != 0)
+    return "special image creation flags, including cube/sparse/protected "
+           "images, are unsupported";
+  if (info.samples != VK_SAMPLE_COUNT_1_BIT)
+    return "only single-sample graph images are supported";
   if (!info.arrayLayers || !info.mipLevels)
     return "image layer and mip counts must be positive";
   if (info.mipLevels >

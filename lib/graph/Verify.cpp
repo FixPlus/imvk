@@ -22,6 +22,32 @@ std::optional<VerifyError> constraintError(const Node &node,
                      std::make_unique<NodeConstraintError>(std::move(message))};
 }
 
+std::optional<VerifyError>
+validateImageAttributes(const Node &node, const Attributes<ImageTy> &image) {
+  auto layers = image.layers.getConstant(), levels = image.levels.getConstant();
+  if ((layers &&
+       (!*layers || *layers > std::numeric_limits<uint32_t>::max())) ||
+      (levels && (!*levels || *levels > std::numeric_limits<uint32_t>::max())))
+    return constraintError(
+        node, "image layer and mip counts must be positive uint32 values");
+  if (auto format = image.format.getConstant();
+      format && !supportedImageFormat(*format))
+    return constraintError(node, "unsupported image format/aspects");
+  if (auto extent = image.extents.getConstant()) {
+    VkImageCreateInfo info{};
+    info.extent = *extent;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.imageType =
+        image.imageType.getConstant().value_or(imageTypeForExtents(*extent));
+    info.format = image.format.getConstant().value_or(VK_FORMAT_R8_UNORM);
+    info.arrayLayers = layers.value_or(1);
+    info.mipLevels = levels.value_or(1);
+    if (auto reason = invalidImageParameters(info))
+      return constraintError(node, std::string(*reason));
+  }
+  return std::nullopt;
+}
+
 bool hasExpectedOperandTypes(const Node &node) {
   auto typeIs = [&](size_t i, const auto *tag) {
     using Ty = std::remove_pointer_t<decltype(tag)>;
@@ -100,6 +126,20 @@ std::optional<VerifyError> verifyWorkflow(const Workflow &wf) {
   }
   AttributesAnalysis attributes{workflow};
   for (auto &node : workflow) {
+    for (const auto &result : node.results()) {
+      if (!isa<ImageTy>(result.typeOrNull()))
+        continue;
+      if (auto error = validateImageAttributes(
+              node, attributes.getAttributesFor<Attributes<ImageTy>>(result)))
+        return error;
+    }
+    for (const auto &use : node.uses()) {
+      const auto *info = dyn_cast<ImageUseInfo>(use.info());
+      if (info && info->viewTypeConstraint &&
+          !imageTypeForViewType(*info->viewTypeConstraint))
+        return constraintError(
+            node, "unsupported image view type (cube views are unavailable)");
+    }
     if (auto error = node.verify(workflow.context(), attributes))
       return error;
   }
@@ -157,28 +197,8 @@ Copy<ImageTy>::verify(Context &ctx, const AttributesAnalysis &aa) const {
 
 std::optional<VerifyError>
 MakeImage::verify(Context &ctx, const AttributesAnalysis &aa) const {
-  const auto &image =
-      aa.getAttributesFor<Attributes<ImageTy>>(results().front());
-  auto layers = image.layers.getConstant(), levels = image.levels.getConstant();
-  if ((layers &&
-       (!*layers || *layers > std::numeric_limits<uint32_t>::max())) ||
-      (levels && (!*levels || *levels > std::numeric_limits<uint32_t>::max())))
-    return constraintError(
-        *this, "image layer and mip counts must be positive uint32 values");
-  if (image.format.getConstant() == VK_FORMAT_UNDEFINED)
-    return constraintError(*this, "image format must be defined");
-  if (auto extent = image.extents.getConstant()) {
-    VkImageCreateInfo info{};
-    info.extent = *extent;
-    info.imageType =
-        image.imageType.getConstant().value_or(imageTypeForExtents(*extent));
-    info.format = image.format.getConstant().value_or(VK_FORMAT_R8_UNORM);
-    info.arrayLayers = layers.value_or(1);
-    info.mipLevels = levels.value_or(1);
-    if (auto reason = invalidImageParameters(info))
-      return constraintError(*this, std::string(*reason));
-  }
-  return std::nullopt;
+  return validateImageAttributes(
+      *this, aa.getAttributesFor<Attributes<ImageTy>>(results().front()));
 }
 
 } // namespace imvk::graph

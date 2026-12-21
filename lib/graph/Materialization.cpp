@@ -1,4 +1,5 @@
 #include "imvk/graph/Materialization.hpp"
+#include "imvk/graph/ImageSupport.hpp"
 #include "imvk/graph/Nodes.hpp"
 #include "imvk/graph/Passes.hpp"
 #include "imvk/graph/detail/ImageView.hpp"
@@ -85,10 +86,7 @@ static void completeImageViewInfo(VkImageViewCreateInfo &info,
   info.format = imgInfo.format;
   info.subresourceRange.layerCount = imgInfo.arrayLayers;
   info.subresourceRange.levelCount = imgInfo.mipLevels;
-  info.subresourceRange.aspectMask =
-      vkw::ImageInterface::isColorFormat(imgInfo.format)
-          ? VK_IMAGE_ASPECT_COLOR_BIT
-          : VK_IMAGE_ASPECT_DEPTH_BIT;
+  info.subresourceRange.aspectMask = imageAspectMask(imgInfo.format);
 }
 class RegularImageViewNode final
     : public FONode<RegularImageView, fon_type::swap, RegularImageViewNode>,

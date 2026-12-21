@@ -5,6 +5,9 @@
 #include <vulkan/vulkan.h>
 
 namespace imvk::graph {
+bool supportedImageFormat(VkFormat format);
+VkImageAspectFlags imageAspectMask(VkFormat format);
+
 std::optional<std::string_view>
 invalidImageParameters(const VkImageCreateInfo &info);
 

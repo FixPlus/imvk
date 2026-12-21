@@ -3,6 +3,33 @@
 #include <gtest/gtest.h>
 
 namespace imvk::graph {
+TEST(ImageSupport, UnsupportedFormatsAndSubresourcesAreRejected) {
+  for (auto format :
+       {VK_FORMAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT,
+        VK_FORMAT_BC1_RGB_UNORM_BLOCK, VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM,
+        VK_FORMAT_UNDEFINED, static_cast<VkFormat>(999999)}) {
+    EXPECT_FALSE(supportedImageFormat(format));
+    Context ctx;
+    Workflow workflow{ctx};
+    WorkflowBuilder builder{workflow, workflow.end()};
+    createImage(builder, {16, 16, 1}, format);
+    EXPECT_TRUE(verifyWorkflow(workflow));
+  }
+  EXPECT_EQ(imageAspectMask(VK_FORMAT_D32_SFLOAT), VK_IMAGE_ASPECT_DEPTH_BIT);
+  EXPECT_EQ(imageAspectMask(VK_FORMAT_R8G8B8A8_UNORM),
+            VK_IMAGE_ASPECT_COLOR_BIT);
+  VkImageCreateInfo info{};
+  info.imageType = VK_IMAGE_TYPE_2D;
+  info.format = VK_FORMAT_R8G8B8A8_UNORM;
+  info.extent = {16, 16, 1};
+  info.arrayLayers = 6;
+  info.mipLevels = 1;
+  info.samples = VK_SAMPLE_COUNT_1_BIT;
+  EXPECT_FALSE(invalidImageParameters(info));
+  info.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+  EXPECT_TRUE(invalidImageParameters(info));
+  EXPECT_FALSE(imageTypeForViewType(VK_IMAGE_VIEW_TYPE_CUBE));
+}
 TEST(BlitSupport, NumericAndDepthBoundaries) {
   EXPECT_FALSE(blitFormatsCompatible(VK_FORMAT_R8_UNORM, VK_FORMAT_R8_UINT));
   EXPECT_FALSE(blitFormatsCompatible(VK_FORMAT_R8_SINT, VK_FORMAT_R8_UINT));

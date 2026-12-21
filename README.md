@@ -12,6 +12,15 @@ backend. The reserved `imvk::ComputeEngine` is unavailable: its constructor is
 deleted and `ComputeEngine::available` is false. There is no dedicated compute
 component target or standalone compute-queue dispatch API.
 
+## Graph image support
+
+The backend supports complete single-sample 1D/2D/3D images, 1D/2D arrays,
+all mip levels, uncompressed single-plane color formats and pure depth formats.
+Stencil, combined depth/stencil, compressed, multiplane, cube, sparse and
+protected images are rejected. Conversion uses nearest-filter Vulkan blits;
+integer signedness and depth formats must be compatible, and device format
+features are checked at execution.
+
 ## Build
 
 Use Nix 2.27+ with `nix-command` and `flakes` enabled on Linux or WSL:
