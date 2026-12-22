@@ -9,6 +9,9 @@ See [lifetimes and threading](docs/lifetimes.md) for ownership, shutdown and a
 compilable SDK usage example. [Upload and queue handoff](docs/transfers.md)
 describes the supported conservative graphics upload path.
 
+See [architecture and component boundaries](docs/architecture.md) for the graph
+compilation/execution model and the retained backend boundary.
+
 ## Compute support
 
 `graph::ComputePass` is implemented through the graphics-backed materialization
