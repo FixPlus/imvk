@@ -12,6 +12,8 @@ include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/imvk")
 
+include(cmake/DeveloperChecks.cmake)
+
 include(CTest)
 option(IMVK_BUILD_EXAMPLES "Build and install example applications" ON)
 option(IMVK_BUILD_SHADERS "Compile and install the linkage-enabled example shaders"

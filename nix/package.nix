@@ -1,5 +1,5 @@
 { lib, stdenv, cmake, ninja, python3, makeWrapper, writeText, callPackage, vkw, vkwSource, boost191, gtest, glfw, glm, vulkan-utility-libraries,
-  glslang-linkage, sourceRevision ? "uncommitted-source", enableExamples ? false, buildType ? "Release" }:
+  glslang-linkage, sourceRevision ? "uncommitted-source", enableExamples ? false, buildType ? "Release", sanitizer ? "none", checkHeaders ? false }:
 let
   pname = if enableExamples then "imvk-examples" else "imvk";
   version = "0.1.0";
@@ -18,6 +18,8 @@ stdenv.mkDerivation {
     (lib.cmakeBool "IMVK_BUILD_EXAMPLES" enableExamples)
     (lib.cmakeBool "IMVK_BUILD_SHADERS" enableExamples)
     "-DCMAKE_INSTALL_LIBDIR=lib"
+    "-DIMVK_SANITIZER=${sanitizer}"
+    (lib.cmakeBool "IMVK_CHECK_PUBLIC_HEADERS" checkHeaders)
   ] ++ lib.optional enableExamples "-DIMVK_GLSLANG_VALIDATOR=${glslang-linkage}/bin/glslangValidator";
   doCheck = stdenv.buildPlatform.canExecute stdenv.hostPlatform;
   postInstall = ''
@@ -39,7 +41,7 @@ stdenv.mkDerivation {
   '';
   checkPhase = ''
     runHook preCheck
-    ctest --output-on-failure --no-tests=error
+    ctest --output-on-failure --no-tests=error ${lib.optionalString (sanitizer == "thread") "-L concurrency"}
     runHook postCheck
   '';
   postFixup = lib.optionalString enableExamples ''

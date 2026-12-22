@@ -14,6 +14,7 @@ function(add_imvk_graph_test name source)
   set(target imvk_graph_${name}_tests)
   add_executable(${target} graph/${source})
   target_link_libraries(${target} PRIVATE imvk GTest::gtest_main)
+  imvk_apply_developer_checks(${target})
   gtest_add_tests(TARGET ${target} SOURCES graph/${source}
                   TEST_PREFIX "imvk.graph." TEST_LIST cases)
   set_tests_properties(${cases} PROPERTIES LABELS "cpu;graph" TIMEOUT 30)
@@ -39,6 +40,7 @@ function(add_imvk_base_test name source)
   set(target imvk_base_${name}_tests)
   add_executable(${target} base/${source})
   target_link_libraries(${target} PRIVATE imvk GTest::gtest_main)
+  imvk_apply_developer_checks(${target})
   gtest_add_tests(TARGET ${target} SOURCES base/${source}
                   TEST_PREFIX "imvk.base." TEST_LIST cases)
   set_tests_properties(${cases} PROPERTIES LABELS "cpu;base" TIMEOUT 30)
@@ -55,8 +57,29 @@ option(IMVK_BUILD_GPU_TESTS "Build validation-enabled Vulkan integration tests" 
 if(IMVK_BUILD_GPU_TESTS)
   add_executable(imvk_gpu_tests gpu/Runtime.cpp)
   target_link_libraries(imvk_gpu_tests PRIVATE imvk GTest::gtest_main)
+  imvk_apply_developer_checks(imvk_gpu_tests)
   gtest_add_tests(TARGET imvk_gpu_tests SOURCES gpu/Runtime.cpp
                   TEST_PREFIX "imvk.gpu." TEST_LIST cases)
   set_tests_properties(${cases} PROPERTIES LABELS "gpu;validation" TIMEOUT 60
     ENVIRONMENT "VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT")
+endif()
+
+set_tests_properties(
+  imvk.base.PerThreadStorage.ForwardsNonDefaultAndMoveOnlyArguments
+  imvk.base.PerThreadStorage.ConcurrentEntriesRemainDistinctAndThreadExitIsReclaimed
+  PROPERTIES LABELS "cpu;base;concurrency")
+
+if(IMVK_CHECK_PUBLIC_HEADERS)
+  file(GLOB_RECURSE public_headers CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/include/imvk/*.hpp")
+  set(header_sources)
+  foreach(header IN LISTS public_headers)
+    file(RELATIVE_PATH relative "${PROJECT_SOURCE_DIR}/include" "${header}")
+    string(MAKE_C_IDENTIFIER "${relative}" identifier)
+    set(source "${CMAKE_CURRENT_BINARY_DIR}/header_checks/${identifier}.cpp")
+    file(GENERATE OUTPUT "${source}" CONTENT "#include <${relative}>\n")
+    list(APPEND header_sources "${source}")
+  endforeach()
+  add_library(imvk_header_checks OBJECT ${header_sources} headers/Templates.cpp)
+  target_link_libraries(imvk_header_checks PRIVATE imvk)
+  imvk_apply_developer_checks(imvk_header_checks)
 endif()
