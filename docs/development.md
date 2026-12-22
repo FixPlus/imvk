@@ -85,5 +85,5 @@ python3 nix/scripts/check-format.py
 python3 nix/scripts/check-format.py --write
 ```
 
-The `formatting` flake check verifies first-party include/lib/tests sources and
+The `formatting` flake check verifies first-party include/lib/tests/benchmarks sources and
 rejects a different formatter version. It excludes third-party sources.

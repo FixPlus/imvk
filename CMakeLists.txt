@@ -38,6 +38,11 @@ if(BUILD_TESTING)
   add_subdirectory(tests)
 endif()
 
+option(IMVK_BUILD_BENCHMARKS "Build manual graph and Vulkan streaming measurements" OFF)
+if(IMVK_BUILD_BENCHMARKS)
+  add_subdirectory(benchmarks)
+endif()
+
 configure_package_config_file(
   cmake/imvkConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/imvkConfig.cmake"
   INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/imvk")

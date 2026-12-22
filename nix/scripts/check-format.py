@@ -12,7 +12,7 @@ version = subprocess.check_output([a.formatter, "--version"], text=True)
 if "version 19.1.7" not in version:
     raise SystemExit("Formatting requires clang-format 19.1.7; got " + version.strip())
 root = pathlib.Path(__file__).resolve().parents[2]
-files = sorted(p for directory in ("include", "lib", "tests")
+files = sorted(p for directory in ("include", "lib", "tests", "benchmarks")
                for p in (root / directory).rglob("*") if p.suffix in (".hpp", ".cpp", ".h"))
 subprocess.run([a.formatter, *(["-i"] if a.write else ["--dry-run", "--Werror"]),
                 *map(str, files)], check=True)

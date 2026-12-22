@@ -64,7 +64,7 @@
             nativeBuildInputs = [ d.pkgs.python3 d.pkgs.llvmPackages_19.clang-tools ];
             src = nixpkgs.lib.fileset.toSource {
               root = ./.;
-              fileset = nixpkgs.lib.fileset.unions [ ./.clang-format ./include ./lib ./tests ./nix/scripts/check-format.py ];
+              fileset = nixpkgs.lib.fileset.unions [ ./.clang-format ./include ./lib ./tests ./benchmarks ./nix/scripts/check-format.py ];
             };
           } ''
             cp -R "$src" source
