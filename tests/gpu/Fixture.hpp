@@ -14,6 +14,9 @@ namespace imvk::test {
 class VulkanTest : public ::testing::Test {
 protected:
   struct DeviceState {
+    explicit DeviceState(bool requestTransferFamilies = false)
+        : requestTransferFamilies(requestTransferFamilies) {}
+    const bool requestTransferFamilies;
     vkw::Library library{nullptr};
     vkw::Instance instance{library, [] {
                              vkw::InstanceCreateInfo ci;
@@ -41,6 +44,10 @@ protected:
               continue;
             physical.requestApiVersion({1, 3, 0});
             found->requestQueue();
+            if (requestTransferFamilies)
+              for (auto &queue : queues)
+                if (&queue != &*found && queue.transfer())
+                  queue.requestQueue();
             return std::move(physical);
           }
           throw std::runtime_error(

@@ -6,7 +6,8 @@ graphics and copy operations, and graph-based workflows, with a GLFW/Dear ImGui
 example application.
 
 See [lifetimes and threading](docs/lifetimes.md) for ownership, shutdown and a
-compilable SDK usage example.
+compilable SDK usage example. [Upload and queue handoff](docs/transfers.md)
+describes the supported conservative graphics upload path.
 
 ## Compute support
 

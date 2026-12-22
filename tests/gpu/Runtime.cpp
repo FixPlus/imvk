@@ -530,3 +530,55 @@ TEST_F(VulkanTest, CowReplacementAfterExplicitDestructionRemainsConstructed) {
   engine.flush();
 }
 } // namespace imvk::test
+
+namespace imvk::test {
+TEST_F(VulkanTest, GraphicsQueueUploadHandoffIsSafeWithSeparateTransferFamily) {
+  state.reset();
+  state = std::make_unique<DeviceState>(true);
+  GraphicsEngine graphics{state->context, {}};
+  CopyEngine background{state->context, {}};
+  if (graphics.commandPool().queueFamilyIndex() ==
+      background.commandPool().queueFamilyIndex())
+    GTEST_SKIP() << "device exposes no separately usable transfer family";
+  auto source = hostWords(*state->allocator, 64),
+       uploaded = hostWords(*state->allocator, 64),
+       readback = hostWords(*state->allocator, 64);
+  auto backgroundSource = hostWords(*state->allocator, 64),
+       backgroundResult = hostWords(*state->allocator, 64);
+  fillWords(*source, 64, 1, 1, 37);
+  fillWords(*backgroundSource, 64, 1, 1, 91);
+  int destroyed = 0;
+  auto backgroundDone = background.copy(std::make_unique<BufferCopyWorkload>(
+      backgroundSource, backgroundResult, destroyed));
+  auto workload =
+      std::make_shared<BufferCopyWorkload>(source, uploaded, destroyed);
+  graphics.flush();
+  auto uploadedDone = graphics.oneTimeSubmit(
+      [&](auto &recorder) {
+        auto transfer = recorder.beginTransferPass();
+        workload->record(transfer);
+        VkMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
+        transfer.memoryBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                               VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                               std::array{barrier});
+      },
+      workload);
+  uploadedDone.get();
+  auto consume =
+      std::make_shared<BufferCopyWorkload>(uploaded, readback, destroyed);
+  graphics
+      .oneTimeSubmit(
+          [&](auto &recorder) {
+            auto transfer = recorder.beginTransferPass();
+            consume->record(transfer);
+          },
+          consume)
+      .get();
+  backgroundDone.get();
+  expectWords(*readback, 64, 1, 1, 37);
+  expectWords(*backgroundResult, 64, 1, 1, 91);
+}
+} // namespace imvk::test
