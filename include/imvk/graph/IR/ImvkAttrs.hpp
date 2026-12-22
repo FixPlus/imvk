@@ -1,4 +1,6 @@
 #pragma once
+#include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
+
 #include <cstdint>
 #include <mlir/IR/Attributes.h>
 #include <mlir/IR/BuiltinAttributes.h>
@@ -13,3 +15,4 @@ bool isSupportedFormat(uint32_t format);
 bool isFormatCompatible(FormatConstraintAttr constraint, uint32_t format);
 FormatConstraintAttr anyFormat(mlir::MLIRContext *context);
 } // namespace imvk::ir
+#include "imvk/graph/IR/detail/MLIRHeadersEnd.inc"

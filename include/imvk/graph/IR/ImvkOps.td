@@ -5,6 +5,8 @@ include "imvk/graph/IR/ImvkAttrs.td"
 include "imvk/graph/IR/ImvkInterfaces.td"
 include "mlir/Interfaces/SideEffectInterfaces.td"
 include "mlir/Interfaces/InferTypeOpInterface.td"
+include "mlir/Interfaces/CallInterfaces.td"
+include "mlir/IR/SymbolInterfaces.td"
 
 def Imvk_RuntimeResource : Resource<"::imvk::ir::RuntimeResource">;
 def Imvk_CommandResource : Resource<"::imvk::ir::CommandResource">;
@@ -97,4 +99,42 @@ def Imvk_PresentOp : Imvk_Op<"present", [
   let arguments = (ins Imvk_Image:$image);
   let assemblyFormat = "$image attr-dict `:` type($image)";
 }
+
+def Imvk_ExternOp : Imvk_Op<"extern", [Symbol, CallableOpInterface]> {
+  let summary = "Bodyless named workload with a complete resource contract";
+  let arguments = (ins SymbolNameAttr:$sym_name, TypeAttrOf<FunctionType>:$function_type,
+    StrAttr:$kind, ArrayAttr:$bindings, DenseI32ArrayAttr:$result_bindings,
+    OptionalAttr<DictArrayAttr>:$arg_attrs, OptionalAttr<DictArrayAttr>:$res_attrs);
+  let assemblyFormat = "$sym_name `:` $function_type attr-dict";
+  let hasVerifier = 1;
+  let extraClassDeclaration = [{
+    ::mlir::Region *getCallableRegion() { return nullptr; }
+    ::llvm::ArrayRef<::mlir::Type> getArgumentTypes() { return getFunctionType().getInputs(); }
+    ::llvm::ArrayRef<::mlir::Type> getResultTypes() { return getFunctionType().getResults(); }
+  }];
+}
+class Imvk_CallOp<string name, list<Trait> traits> : Imvk_Op<name,
+  !listconcat(traits, [CallOpInterface, DeclareOpInterfaceMethods<SymbolUserOpInterface>])> {
+  let arguments = (ins FlatSymbolRefAttr:$callee, Variadic<AnyType>:$inputs,
+    OptionalAttr<DictArrayAttr>:$arg_attrs, OptionalAttr<DictArrayAttr>:$res_attrs);
+  let results = (outs Variadic<AnyType>:$results);
+  let assemblyFormat = "$callee `(` $inputs `)` attr-dict `:` functional-type($inputs, results)";
+  let extraClassDeclaration = [{
+    ::mlir::CallInterfaceCallable getCallableForCallee() { return getCalleeAttr(); }
+    void setCalleeFromCallable(::mlir::CallInterfaceCallable callee) {
+      setCalleeAttr(::mlir::cast<::mlir::FlatSymbolRefAttr>(::mlir::cast<::mlir::SymbolRefAttr>(callee)));
+    }
+    ::mlir::Operation::operand_range getArgOperands() { return getInputs(); }
+    ::mlir::MutableOperandRange getArgOperandsMutable() { return getInputsMutable(); }
+  }];
+}
+def Imvk_HostCallOp : Imvk_CallOp<"host_call", [
+  MemoryEffects<[MemRead<Imvk_RuntimeResource>, MemWrite<Imvk_RuntimeResource>]>]>;
+class Imvk_ImageCallOp<string name> : Imvk_CallOp<name, [
+  DeclareOpInterfaceMethods<Imvk_ImageMetadataOpInterface>,
+  DeclareOpInterfaceMethods<Imvk_ImageVersionOpInterface>,
+  MemoryEffects<[MemRead<Imvk_CommandResource>, MemWrite<Imvk_CommandResource>]>]>;
+def Imvk_RenderPassOp : Imvk_ImageCallOp<"render_pass">;
+def Imvk_ComputePassOp : Imvk_ImageCallOp<"compute_pass">;
+def Imvk_CommandCallOp : Imvk_ImageCallOp<"command_call">;
 #endif

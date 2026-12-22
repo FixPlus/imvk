@@ -1,4 +1,6 @@
 #pragma once
+#include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
+
 #include <mlir/IR/OpDefinition.h>
 #include <mlir/Interfaces/SideEffectInterfaces.h>
 
@@ -16,3 +18,4 @@ struct CommandResource : mlir::SideEffects::Resource::Base<CommandResource> {
 };
 } // namespace imvk::ir
 #include "imvk/graph/IR/ImvkInterfaces.h.inc"
+#include "imvk/graph/IR/detail/MLIRHeadersEnd.inc"

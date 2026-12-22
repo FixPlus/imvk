@@ -4,6 +4,28 @@ imvk_apply_developer_checks(imvk_mlir_ir_tests)
 gtest_add_tests(TARGET imvk_mlir_ir_tests SOURCES IR.cpp
   TEST_PREFIX "imvk.mlir." TEST_LIST cases)
 set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir" TIMEOUT 30)
+foreach(name IN ITEMS frontend workloads)
+  if(name STREQUAL "frontend")
+    set(source Frontend.cpp)
+    set(component imvk_graph_ir)
+  else()
+    set(source Workloads.cpp)
+    set(component imvk_graph)
+  endif()
+  add_executable(imvk_mlir_${name}_tests ${source})
+  target_link_libraries(imvk_mlir_${name}_tests PRIVATE ${component} GTest::gtest_main)
+  imvk_apply_developer_checks(imvk_mlir_${name}_tests)
+  gtest_add_tests(TARGET imvk_mlir_${name}_tests SOURCES ${source}
+    TEST_PREFIX "imvk.mlir." TEST_LIST cases)
+  set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir" TIMEOUT 30)
+endforeach()
+
+add_executable(imvk_mlir_legacy_import_tests LegacyImport.cpp)
+target_link_libraries(imvk_mlir_legacy_import_tests PRIVATE imvk_graph GTest::gtest_main)
+imvk_apply_developer_checks(imvk_mlir_legacy_import_tests)
+gtest_add_tests(TARGET imvk_mlir_legacy_import_tests SOURCES LegacyImport.cpp
+  TEST_PREFIX "imvk.mlir." TEST_LIST cases)
+set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir" TIMEOUT 30)
 
 find_program(IMVK_FILECHECK_EXECUTABLE NAMES FileCheck HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)
 set(IMVK_LIT_SOURCE_DIR "" CACHE PATH "Optional offline llvm/utils/lit source directory")

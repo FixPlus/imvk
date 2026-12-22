@@ -32,7 +32,8 @@ target_link_libraries(imvk_graph PUBLIC imvk_graphics)
 if(IMVK_BUILD_MLIR_COMPILER)
   add_library(imvk_graph_ir STATIC
     graph/IR/ImvkDialect.cpp graph/IR/ImvkTypes.cpp graph/IR/ImvkAttrs.cpp
-    graph/IR/ImvkInterfaces.cpp graph/IR/ImvkOps.cpp)
+    graph/IR/ImvkInterfaces.cpp graph/IR/ImvkOps.cpp graph/IR/Contracts.cpp
+    graph/IR/WorkloadOps.cpp graph/IR/Builders.cpp)
   add_library(imvk::graph_ir ALIAS imvk_graph_ir)
   set_target_properties(imvk_graph_ir PROPERTIES EXPORT_NAME graph_ir)
   target_compile_features(imvk_graph_ir PUBLIC cxx_std_23)
@@ -53,6 +54,7 @@ if(IMVK_BUILD_MLIR_COMPILER)
   endif()
   imvk_apply_developer_checks(imvk_graph_ir)
   target_link_libraries(imvk_graph PUBLIC imvk_graph_ir)
+  target_sources(imvk_graph PRIVATE graph/Workloads.cpp graph/LegacyImport.cpp)
   list(APPEND IMVK_COMPONENTS graph_ir)
 endif()
 
@@ -79,7 +81,8 @@ else()
   install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/imvk"
           DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
           FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN "*.td" PATTERN "*.inc"
-          PATTERN "IR" EXCLUDE)
+          PATTERN "IR" EXCLUDE PATTERN "Workloads.hpp" EXCLUDE
+          PATTERN "LegacyImport.hpp" EXCLUDE)
 endif()
 install(EXPORT imvkTargets NAMESPACE imvk::
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/imvk")
