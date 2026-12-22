@@ -5,6 +5,9 @@
 graphics and copy operations, and graph-based workflows, with a GLFW/Dear ImGui
 example application.
 
+See [lifetimes and threading](docs/lifetimes.md) for ownership, shutdown and a
+compilable SDK usage example.
+
 ## Compute support
 
 `graph::ComputePass` is implemented through the graphics-backed materialization
