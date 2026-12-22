@@ -58,7 +58,11 @@ and [graphics upload handoff](transfers.md) for shutdown and queue-family rules.
 
 The exercised runtime baseline is Vulkan 1.3 with a graphics/compute/transfer
 queue and an allocator compatible with vkw. Offscreen graphs need no surface,
-swapchain or display; presentation needs a compatible surface and swapchain.
+swapchain or display. Graph `RenderPass` uses Vulkan 1.3 dynamic rendering:
+enable `VkPhysicalDeviceVulkan13Features::dynamicRendering` when creating a
+device for that path. Presentation additionally needs `VK_KHR_swapchain` and the
+instance surface extensions required by the window system, plus a compatible
+surface and presentation queue.
 The validation tests additionally require `VK_LAYER_KHRONOS_validation` and
 `VK_EXT_debug_utils`. Features/extensions required by application shaders or
 rendering must be enabled by the application when creating its device; imvk does
