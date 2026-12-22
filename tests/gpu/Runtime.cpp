@@ -247,3 +247,87 @@ TEST_F(VulkanTest, OffscreenGraphicsRunsCompiledGraphAndRepeatedFrames) {
   engine.flush();
 }
 } // namespace imvk::test
+
+#include "ComputeShaders.hpp"
+#include "GraphRuntime.hpp"
+namespace imvk::test {
+TEST_F(VulkanTest, MultiMipCopyAndAutomaticBranchCopiesPreserveGpuContents) {
+  GraphicsEngine engine{state->context, {}};
+  GraphTestEnvironment environment{engine};
+  graph::Context context;
+  for (uint32_t width : {9u, 17u, 33u}) {
+    const uint32_t height = 7, mips = 4;
+    const auto count = pixelCount(width, height, mips);
+    auto initial = hostWords(*state->allocator, count),
+         modified = hostWords(*state->allocator, count);
+    auto originalResult = hostWords(*state->allocator, count),
+         directResult = hostWords(*state->allocator, count),
+         modifiedResult = hostWords(*state->allocator, count);
+    fillWords(*initial, width, height, mips, 17);
+    fillWords(*modified, width, height, mips, 91);
+    graph::Workflow workflow{context};
+    graph::WorkflowBuilder builder{workflow, workflow.end()};
+    auto &image = makeImage(builder, width, height, mips);
+    auto &initialized =
+        builder.create<UploadImage>(image, initial)->results().front();
+    auto &changed =
+        builder.create<UploadImage>(initialized, modified)->results().front();
+    builder.create<DownloadImage>(initialized, originalResult);
+    auto &destination = makeImage(builder, width, height, mips);
+    auto &copied =
+        builder.create<graph::Copy<graph::ImageTy>>(initialized, destination)
+            ->results()
+            .front();
+    builder.create<DownloadImage>(copied, directResult);
+    builder.create<DownloadImage>(changed, modifiedResult);
+    graph::MaterializationContext materialization{environment, workflow};
+    EXPECT_GE(std::ranges::count_if(
+                  materialization.workflow(),
+                  [](const auto &node) {
+                    return graph::isa<graph::Copy<graph::ImageTy>>(&node);
+                  }),
+              2);
+    executeGraph(engine, environment, materialization);
+    expectWords(*originalResult, width, height, mips, 17);
+    expectWords(*directResult, width, height, mips, 17);
+    expectWords(*modifiedResult, width, height, mips, 91);
+  }
+}
+TEST_F(VulkanTest,
+       ComputeWritesAreVisibleToSampledReadsAcrossRepeatedRecompilation) {
+  GraphicsEngine engine{state->context, {}};
+  GraphTestEnvironment environment{engine};
+  graph::Context context;
+  graph::ComputeContext writer, reader;
+  writer.descriptors.emplace_back(graph::DescriptorUseInfo::storageImage(true));
+  writer.materialization = [](const auto &env, const auto &info) {
+    return std::make_unique<ImageKernel>(env, info, writeComputeSpirv);
+  };
+  reader.descriptors.emplace_back(graph::DescriptorUseInfo::sampledImage());
+  reader.descriptors.emplace_back(graph::DescriptorUseInfo::storageImage(true));
+  reader.materialization = [](const auto &env, const auto &info) {
+    return std::make_unique<ImageKernel>(env, info, readComputeSpirv);
+  };
+  for (uint32_t width : {8u, 16u, 31u}) {
+    const uint32_t height = 5;
+    auto result = hostWords(*state->allocator, size_t(width) * height);
+    graph::Workflow workflow{context};
+    graph::WorkflowBuilder builder{workflow, workflow.end()};
+    auto &source = makeImage(builder, width, height, 1);
+    auto &written =
+        builder.create<graph::ComputePass>(std::array{&source}, writer)
+            ->results()
+            .front();
+    auto &destination = makeImage(builder, width, height, 1);
+    auto &sampled = builder
+                        .create<graph::ComputePass>(
+                            std::array{&written, &destination}, reader)
+                        ->results()
+                        .front();
+    builder.create<DownloadImage>(sampled, result);
+    graph::MaterializationContext materialization{environment, workflow};
+    executeGraph(engine, environment, materialization);
+    expectWords(*result, width, height, 1, 18);
+  }
+}
+} // namespace imvk::test
