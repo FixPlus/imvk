@@ -79,7 +79,9 @@ TEST_F(VulkanTest, SubmissionFutureOutlivesCopyEngineAndDroppedExchangeIsSafe) {
     node->use(frame);
     return vkw::SubmitInfo{};
   });
-  { auto discarded = node->exchange(2); }
+  {
+    auto discarded = node->exchange(2);
+  }
   EXPECT_EQ(node->get(), 2);
   node.reset();
   engine.flush();
@@ -379,7 +381,9 @@ TEST_F(VulkanTest,
   };
   {
     CopyEngine engine{state->context, {}};
-    { auto discarded = engine.copy(workload(first)); }
+    {
+      auto discarded = engine.copy(workload(first));
+    }
     EXPECT_EQ(destroyed, 1);
     expectWords(*first, 1024, 1, 1, 73);
     auto future = engine.copy(workload(first));
@@ -652,5 +656,68 @@ TEST_F(VulkanTest, LinkageOnlyFragmentsRequireExplicitReflectionOptOut) {
   StageLayout<Stage> stage{engine, std::move(linked)};
   EXPECT_TRUE(stage.get().hasShader());
   EXPECT_TRUE(stage.hasSet(1));
+}
+} // namespace imvk::test
+
+namespace imvk::test {
+TEST_F(VulkanTest,
+       RealResizeBlitPreservesPixelsAndIllegalNumericConversionFails) {
+  GraphicsEngine engine{state->context, {}};
+  GraphTestEnvironment environment{engine};
+  graph::Context context;
+  auto initial = hostWords(*state->allocator, 64);
+  fillWords(*initial, 8, 8, 1, 17);
+  auto result = hostWords(*state->allocator, 16);
+  graph::Workflow workflow{context};
+  graph::WorkflowBuilder builder{workflow, workflow.end()};
+  auto &image = makeImage(builder, 8, 8, 1);
+  auto &initialized =
+      builder.create<UploadImage>(image, initial)->results().front();
+  auto &extent =
+      builder.create<graph::Constant<graph::ExtentsTy>>(VkExtent3D{4, 4, 1})
+          ->results()
+          .front();
+  auto &resized = builder.create<graph::ResizeImage>(initialized, extent)
+                      ->results()
+                      .front();
+  builder.create<DownloadImage>(resized, result);
+  graph::MaterializationContext materialization{environment, workflow};
+  VkFormatProperties properties{};
+  state->device.parent().core<1, 0>().vkGetPhysicalDeviceFormatProperties(
+      state->device.physicalDevice(), VK_FORMAT_R32_UINT, &properties);
+  const auto required =
+      VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+  if ((properties.optimalTilingFeatures & required) == required) {
+    executeGraph(engine, environment, materialization);
+    expectWords(*result, 4, 4, 1, 17);
+  } else {
+    EXPECT_THROW(executeGraph(engine, environment, materialization),
+                 graph::MaterializationError);
+    engine.flush();
+  }
+  graph::Workflow invalid{context};
+  graph::WorkflowBuilder invalidBuilder{invalid, invalid.end()};
+  auto &input = makeImage(invalidBuilder, 8, 8, 1);
+  auto &uploaded =
+      invalidBuilder.create<UploadImage>(input, initial)->results().front();
+  auto &format =
+      invalidBuilder
+          .create<graph::Constant<graph::FormatTy>>(VK_FORMAT_R32_SFLOAT)
+          ->results()
+          .front();
+  auto &converted =
+      invalidBuilder.create<graph::ConvertFormat>(uploaded, format)
+          ->results()
+          .front();
+  invalidBuilder.create<DownloadImage>(converted, initial);
+  graph::MaterializationContext invalidExecution{environment, invalid};
+  try {
+    executeGraph(engine, environment, invalidExecution);
+    FAIL() << "integer to float blit must fail before recording";
+  } catch (const graph::MaterializationError &error) {
+    EXPECT_EQ(error.code(),
+              graph::MaterializationError::Code::unsupportedExecution);
+  }
+  engine.flush();
 }
 } // namespace imvk::test
