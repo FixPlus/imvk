@@ -1,5 +1,6 @@
 #include "../Test.hpp"
 
+#include "ComputeShaders.hpp"
 #include "Fixture.hpp"
 #include "imvk/base/DescriptorSet.hpp"
 #include <barrier>
@@ -143,6 +144,17 @@ TEST_F(VulkanTest, ConcurrentEnginesUseThreadConfinedLinkContexts) {
         if (i != j)
           EXPECT_NE(contexts[i], contexts[j]);
       EXPECT_EQ(contexts[i], &engines[i]->context().linkContext());
+      try {
+        std::array modules{vkw::SPIRVModule{writeComputeSpirv}};
+        for (int pass = 0; pass < 8; ++pass) {
+          auto linked = contexts[i]->link(modules);
+          vkw::SPIRVModuleInfo reflection{linked};
+          EXPECT_EQ(std::ranges::distance(reflection.sets()), 1);
+          EXPECT_FALSE(linked.code().empty());
+        }
+      } catch (const std::exception &error) {
+        ADD_FAILURE() << "parallel link/reflection: " << error.what();
+      }
       rendezvous.arrive_and_wait();
     });
   workers.clear();
@@ -252,7 +264,6 @@ TEST_F(VulkanTest, OffscreenGraphicsRunsCompiledGraphAndRepeatedFrames) {
 }
 } // namespace imvk::test
 
-#include "ComputeShaders.hpp"
 #include "GraphRuntime.hpp"
 namespace imvk::test {
 TEST_F(VulkanTest, MultiMipCopyAndAutomaticBranchCopiesPreserveGpuContents) {
