@@ -97,8 +97,9 @@ mlir::LogicalResult verifyEntry(mlir::func::FuncOp entry) {
       auto requiredKind = viewKind(access.view);
       bool array = access.view == ViewType::oneDArray ||
                    access.view == ViewType::twoDArray;
-      if (requiredKind && ((kind && *kind != requiredKind) ||
-                           (layers && (!*layers || (!array && *layers != 1)))))
+      if (requiredKind &&
+          ((kind && *kind != requiredKind) ||
+           (layers && ((!array && *layers != 1) || (array && *layers <= 1)))))
         return operation.emitOpError(
             "image storage cannot satisfy its planned view");
       if (access.descriptor &&
@@ -130,6 +131,18 @@ mlir::LogicalResult verifyEntry(mlir::func::FuncOp entry) {
     }
   }
   for (const auto &storage : *resources) {
+    std::optional<uint32_t> requiredKind;
+    std::optional<bool> requiredArray;
+    for (auto view : storage.views) {
+      auto kind = viewKind(view);
+      bool array = view == ViewType::oneDArray || view == ViewType::twoDArray;
+      if ((requiredKind && *requiredKind != kind) ||
+          (requiredArray && *requiredArray != array))
+        return storage.root.getDefiningOp()->emitOpError(
+            "planned views have incompatible kind or array-layer requirements");
+      requiredKind = kind;
+      requiredArray = array;
+    }
     auto format = constantFormat(imageMetadata(storage.root).format);
     if (!format)
       continue;
