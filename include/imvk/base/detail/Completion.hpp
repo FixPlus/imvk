@@ -1,6 +1,6 @@
 #pragma once
 
-#include <exception>
+#include <type_traits>
 #include <utility>
 
 namespace imvk::detail {
@@ -9,6 +9,8 @@ namespace imvk::detail {
 // before submitting, then arm it only after successful submission. Destruction
 // cannot release pending resources, including during exception unwinding.
 template <typename T> class Completion {
+  static_assert(std::is_nothrow_destructible_v<T>);
+
 public:
   template <typename... Args>
   explicit Completion(Args &&...args) : m_value(std::forward<Args>(args)...) {}
@@ -22,15 +24,9 @@ public:
       m_pending = false;
     }
   }
-  ~Completion() noexcept {
-    try {
-      wait();
-    } catch (...) {
-      // A failed wait cannot prove it is safe to free pending GPU resources.
-      // Explicit future.get() reports the error; a failed cleanup is fatal.
-      std::terminate();
-    }
-  }
+  // Implicitly noexcept: a failed wait terminates instead of releasing pending
+  // resources. Explicit wait() still reports errors to the caller.
+  ~Completion() { wait(); }
 
 private:
   T m_value;
