@@ -43,8 +43,18 @@
             inherit sourceRevision;
           };
           winExamples = win.override { enableExamples = true; };
+          llvmMlirWindows = pkgs.callPackage ./nix/llvm-mlir-windows-msvc.nix {
+            toolchain = win.toolchain;
+          };
+          mlirProbeWindows = pkgs.callPackage ./nix/mlir-probe-windows-msvc.nix {
+            inherit llvmMlirWindows;
+          };
+          mlirProbeDist = pkgs.callPackage ./nix/mlir-probe-dist.nix {
+            inherit llvmMlirWindows;
+            probe = mlirProbeWindows;
+          };
           dist = package: kind: pkgs.callPackage ./nix/dist.nix { inherit package kind; };
-        in { inherit pkgs sdk examples glslang win winExamples dist; };
+        in { inherit pkgs sdk examples glslang win winExamples dist llvmMlirWindows mlirProbeWindows mlirProbeDist; };
     in {
       packages = each (system:
         let d = definitions system; in {
@@ -52,11 +62,15 @@
           imvk = d.sdk;
           imvk-examples = d.examples;
           glslang-linkage = d.glslang;
+          mlir-dependency-probe = d.pkgs.callPackage ./nix/mlir-probe.nix { };
         } // nixpkgs.lib.optionalAttrs (withWindows system) {
           imvk-windows-msvc = d.win;
           imvk-examples-windows-msvc = d.winExamples;
           imvk-windows-msvc-dist = d.dist d.win "sdk";
           imvk-examples-windows-msvc-dist = d.dist d.winExamples "examples";
+          llvm-mlir-windows-msvc = d.llvmMlirWindows;
+          mlir-dependency-probe-windows-msvc = d.mlirProbeWindows;
+          mlir-dependency-probe-windows-msvc-dist = d.mlirProbeDist;
         });
       checks = each (system:
         let d = definitions system; in {
@@ -74,6 +88,7 @@
             touch "$out"
           '';
           sdk = d.sdk;
+          mlir-dependency-probe = d.pkgs.callPackage ./nix/mlir-probe.nix { };
           examples = d.examples;
           graph-debug = d.sdk.override { buildType = "Debug"; };
           asan-ubsan = d.sdk.override {
@@ -83,6 +98,10 @@
           };
           gpu-validation = d.sdk.override { buildType = "Debug"; gpuTests = true; };
           installed-consumer = d.pkgs.callPackage ./nix/consumer.nix { package = d.sdk; };
+          installed-base-consumer = d.pkgs.callPackage ./nix/consumer.nix {
+            package = d.sdk;
+            baseOnly = true;
+          };
           shaders = d.pkgs.callPackage ./nix/shader-check.nix {
             src = d.examples.src;
             vkw = vkw.packages.${system}.vkw;
@@ -95,6 +114,8 @@
           windows-msvc-examples = d.winExamples;
           windows-msvc-sdk-dist = d.dist d.win "sdk";
           windows-msvc-examples-dist = d.dist d.winExamples "examples";
+          mlir-dependency-probe-windows-msvc = d.mlirProbeWindows;
+          mlir-dependency-probe-windows-msvc-dist = d.mlirProbeDist;
         });
       devShells = each (system:
         let d = definitions system; in {
