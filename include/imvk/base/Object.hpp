@@ -1,4 +1,13 @@
 #pragma once
+
+#include <concepts>
+#include <functional>
+#include <future>
+#include <iterator>
+#include <optional>
+#include <span>
+#include <utility>
+
 #include "imvk/base/EngineBase.hpp"
 
 #include <boost/compat/function_ref.hpp>
@@ -22,10 +31,15 @@ template <typename T, fon_type type, typename Derived> class FONode {};
 class FOUses {
 public:
   FOUses() = default;
-  template <typename... Args> FOUses(Args &&...args) {
+  template <typename... Args>
+    requires(std::is_convertible_v<Args, FONodeRef> && ...)
+  FOUses(Args &&...args) {
     (m_uses.push_back(std::forward<decltype(args)>(args)), ...);
   }
-  template <std::ranges::range R> FOUses(const R &rng) {
+  template <std::ranges::input_range R>
+    requires std::is_convertible_v<std::ranges::range_reference_t<const R>,
+                                  FONodeRef>
+  FOUses(const R &rng) {
     std::ranges::transform(rng, std::back_inserter(m_uses),
                            [](auto &&use) { return use; });
   }
@@ -61,8 +75,8 @@ private:
 };
 
 struct FOUse {
-  FOUse(FONodeBase *r) : ref(r){};
-  FOUse(FONodeRef r) : ref(std::move(r)){};
+  FOUse(FONodeBase *r) : ref(r) {};
+  FOUse(FONodeRef r) : ref(std::move(r)) {};
   FONodeRef ref;
   FONodeBase *user = nullptr;
   FOUse *next = nullptr;
@@ -288,7 +302,8 @@ public:
 
   void destroy(bool immediate = false) noexcept {
     users_topological_traverse<FOReconstructible>(
-        /* reverse */ true, [](auto &u, auto &v) { return !v.isDestroyed(); },
+        /* reverse */
+        true, [](auto &u, auto &v) { return !v.isDestroyed(); },
         [&](auto &&node) {
           node.onDestruct(immediate);
           node.destroyed = true;
@@ -297,7 +312,8 @@ public:
 
   void construct() {
     uses_topological_traverse(
-        /* reverse */ true,
+        /* reverse */
+        true,
         [](auto &u, auto &v) {
           auto *rec = dynamic_cast<FOReconstructible *>(&v);
           return rec && rec->isDestroyed();
@@ -706,8 +722,8 @@ public:
 
   FONodeView(std::derived_from<FramedEngine> auto &engine, auto &&...args)
       : Base(engine.template createNode<Derived>(
-            std::forward<decltype(args)>(args)...)){};
-  FONodeView(BaseNode *ptr = nullptr) : Base(ptr){};
+            std::forward<decltype(args)>(args)...)) {};
+  FONodeView(BaseNode *ptr = nullptr) : Base(ptr) {};
   using Base::operator*;
   using Base::operator->;
   using Base::operator bool;

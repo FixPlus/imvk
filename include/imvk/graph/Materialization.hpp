@@ -1,5 +1,15 @@
 #pragma once
 
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
 #include "imvk/base/Object.hpp"
 #include "imvk/graph/Attributes.hpp"
 #include "imvk/graph/Context.hpp"

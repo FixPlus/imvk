@@ -1,5 +1,14 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <ostream>
+#include <ranges>
+#include <string>
+#include <utility>
+
 #include "imvk/graph/Node.hpp"
 #include <boost/compat/move_only_function.hpp>
 #include <vkw/DescriptorSet.hpp>

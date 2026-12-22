@@ -1,5 +1,12 @@
 #pragma once
 
+#include <functional>
+#include <ranges>
+#include <stdexcept>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+
 #include "imvk/base/Object.hpp"
 
 #include "vkw/DescriptorSet.hpp"
@@ -191,7 +198,7 @@ public:
 class DescriptorSetBuilder {
 public:
   DescriptorSetBuilder(FramedEngine &engine, DescriptorPool pool)
-      : m_engine(engine), m_pool(std::move(pool)){};
+      : m_engine(engine), m_pool(std::move(pool)) {};
   template <typename T>
   DescriptorSetBuilder &addDescriptor(T &&desc, unsigned binding) & {
     descriptors.emplace_back(&*desc, &std::remove_cvref_t<T>::descriptorWrite,

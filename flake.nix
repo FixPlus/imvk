@@ -60,6 +60,19 @@
         });
       checks = each (system:
         let d = definitions system; in {
+          formatting = d.pkgs.runCommand "imvk-formatting" {
+            nativeBuildInputs = [ d.pkgs.python3 d.pkgs.llvmPackages_19.clang-tools ];
+            src = nixpkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = nixpkgs.lib.fileset.unions [ ./.clang-format ./include ./lib ./tests ./nix/scripts/check-format.py ];
+            };
+          } ''
+            cp -R "$src" source
+            chmod -R u+w source
+            cd source
+            python3 nix/scripts/check-format.py
+            touch "$out"
+          '';
           sdk = d.sdk;
           examples = d.examples;
           graph-debug = d.sdk.override { buildType = "Debug"; };
@@ -86,7 +99,7 @@
         let d = definitions system; in {
           default = d.pkgs.mkShell {
             inputsFrom = [ d.examples ];
-            packages = [ d.pkgs.clang-tools d.pkgs.git ];
+              packages = [ d.pkgs.llvmPackages_19.clang-tools d.pkgs.git ];
             IMVK_GLSLANG_VALIDATOR = "${d.glslang}/bin/glslangValidator";
           };
         } // nixpkgs.lib.optionalAttrs (withWindows system) {

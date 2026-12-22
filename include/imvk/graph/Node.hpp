@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstddef>
+#include <iterator>
+
 #include <algorithm>
 #include <boost/container/small_vector.hpp>
 #include <boost/intrusive/list.hpp>
@@ -104,7 +107,7 @@ class Use final {
 public:
   Use() = default;
   Use(Node *user, UseInfo *info, const Type *type)
-      : m_user(user), m_type(type), m_info(info){};
+      : m_user(user), m_type(type), m_info(info) {};
 
   Use(const Use &) = delete;
   Use &operator=(const Use &) = delete;

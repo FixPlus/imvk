@@ -1,5 +1,12 @@
 
 #pragma once
+
+#include <concepts>
+#include <cstddef>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+
 #include "imvk/base/Pipeline.hpp"
 #include "imvk/graphics/Engine.hpp"
 
@@ -35,7 +42,7 @@ class GraphicsPipelinePool final : public PipelinePool<Stages...> {
 public:
   GraphicsPipelinePool(GraphicsEngine &engine, size_t cacheSize,
                        VkPipelineLayoutCreateFlags flags = 0)
-      : PipelinePool<Stages...>(engine, cacheSize, flags){};
+      : PipelinePool<Stages...>(engine, cacheSize, flags) {};
 };
 
 template <std::derived_from<GraphicsPipelineStage>... Stages>
@@ -63,9 +70,9 @@ public:
                                      *set->use(m_frame), num);
       }
     };
-    auto bindDescriptorsAll = [ this, &bindDescriptors ]<size_t... Ints>(
-        auto &&layout, std::integer_sequence<std::size_t, Ints...>) {
-
+    auto bindDescriptorsAll = [this, &bindDescriptors]<size_t... Ints>(
+                                  auto &&layout,
+                                  std::integer_sequence<std::size_t, Ints...>) {
       (bindDescriptors(std::get<Ints>(m_sets), std::get<Ints>(m_boundSets),
                        layout),
        ...);

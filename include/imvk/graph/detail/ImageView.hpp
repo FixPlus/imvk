@@ -15,4 +15,3 @@ checkedCreateImageView(VkDevice device, const VkImageViewCreateInfo &info,
   return view;
 }
 } // namespace imvk::graph::detail
-

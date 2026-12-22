@@ -1,5 +1,15 @@
 #pragma once
 
+#include <functional>
+#include <memory>
+#include <optional>
+#include <ostream>
+#include <ranges>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
 #include "imvk/graph/Context.hpp"
 #include "imvk/graph/Materialization.hpp"
 #include "imvk/graph/Node.hpp"

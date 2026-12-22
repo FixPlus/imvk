@@ -1,5 +1,16 @@
 #pragma once
 
+#include <concepts>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <stdexcept>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+
 #include "imvk/base/DescriptorSet.hpp"
 #include "imvk/base/Object.hpp"
 #include "imvk/base/Utils.hpp"
@@ -319,7 +330,7 @@ public:
 
   PipelineImpl(FramedEngine &engine, PipelineLayout<PipelineTraits> layout)
       : FONode<typename PipelineTraits::HandleTy, fon_type::mut, PipelineImpl>(
-            engine, init(engine, layout), FOUses{layout}){};
+            engine, init(engine, layout), FOUses{layout}) {};
 };
 
 template <typename PipelineTraits>
