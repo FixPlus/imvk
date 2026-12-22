@@ -40,6 +40,11 @@ frame-resource wrappers retain their dependencies; retired payloads remain alive
 through their submitted frame uses. See [lifetimes](lifetimes.md) and
 [uploads](transfers.md) for the corresponding ownership and synchronization rules.
 
+Normal library operation is quiet. Call `Workflow::dump(stream)` or
+`MaterializationContext::dumpImageChains(stream)` for an explicit diagnostic dump.
+Shader reflection failure propagates to the caller as `vkw::SPIRVReflectError`;
+it is never logged and silently ignored.
+
 ## IR/backend split decision
 
 The current graph target keeps its graphics dependency. This is a deliberate
@@ -67,3 +72,9 @@ profiles, and should preserve an aggregate backend target with complete exports.
 The current boundary remains supported while correctness and resource contracts
 are established. No optimization or backend dispatch redesign is implied by this
 decision.
+
+`Stage::Description::shaders` requires successful reflection. Known linkage-only
+fragments with unresolved imports can instead be listed in `unreflectedShaders`;
+they still link, while layouts must come from reflected fragments or explicit
+external sets. The example's general vertex/fragment modules use this explicit
+policy. A malformed ordinary shader still throws `vkw::SPIRVReflectError`.

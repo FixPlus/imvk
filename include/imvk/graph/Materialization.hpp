@@ -8,6 +8,7 @@
 #include <boost/compat/function_ref.hpp>
 #include <boost/compat/move_only_function.hpp>
 
+#include <ostream>
 #include <stdexcept>
 #include <variant>
 #include <vkw/Image.hpp>
@@ -223,6 +224,7 @@ public:
       std::invoke(*sub, recorder, frame);
   }
   const MaterializationEnvironment &env() const { return m_env; }
+  void dumpImageChains(std::ostream &os) const;
 
 private:
   CompiledWorkflow m_compiled;

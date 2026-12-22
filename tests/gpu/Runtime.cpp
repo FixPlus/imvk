@@ -582,3 +582,75 @@ TEST_F(VulkanTest, GraphicsQueueUploadHandoffIsSafeWithSeparateTransferFamily) {
   expectWords(*backgroundResult, 64, 1, 1, 91);
 }
 } // namespace imvk::test
+
+#include <iostream>
+#include <sstream>
+namespace imvk::test {
+TEST_F(VulkanTest,
+       LibraryDiagnosticsAreExplicitAndReflectionFailureReachesCaller) {
+  GraphicsEngine engine{state->context, {}};
+  graph::MaterializationEnvironment environment{engine};
+  graph::Context context;
+  graph::Workflow workflow{context};
+  graph::WorkflowBuilder builder{workflow, workflow.end()};
+  makeImage(builder, 4, 4, 1);
+  std::ostringstream output, errors, dump;
+  bool reflectionFailed = false, missingStageFailed = false;
+  struct Capture {
+    std::ostream &stream;
+    std::streambuf *original;
+    Capture(std::ostream &stream, std::streambuf *destination)
+        : stream(stream), original(stream.rdbuf(destination)) {}
+    ~Capture() { stream.rdbuf(original); }
+  };
+  {
+    Capture stdoutCapture{std::cout, output.rdbuf()},
+        stderrCapture{std::cerr, errors.rdbuf()};
+    graph::MaterializationContext materialization{environment, workflow};
+    materialization.dumpImageChains(dump);
+    Stage::Description description;
+    description.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    const std::array<unsigned, 5> invalidSpirv{};
+    description.shaders.emplace_back(engine, vkw::SPIRVModule{invalidSpirv});
+    try {
+      StageLayout<Stage> invalid{engine, std::move(description)};
+    } catch (const vkw::SPIRVReflectError &) {
+      reflectionFailed = true;
+    }
+    Stage::Description missingStage;
+    missingStage.shaders.emplace_back(engine, vkw::SPIRVModule{invalidSpirv});
+    try {
+      StageLayout<Stage> invalid{engine, std::move(missingStage)};
+    } catch (const std::invalid_argument &) {
+      missingStageFailed = true;
+    }
+  }
+  EXPECT_TRUE(output.str().empty());
+  EXPECT_TRUE(errors.str().empty());
+  EXPECT_NE(dump.str().find(" -> "), std::string::npos);
+  EXPECT_TRUE(reflectionFailed);
+  EXPECT_TRUE(missingStageFailed);
+}
+} // namespace imvk::test
+
+#include "LinkageFragments.hpp"
+namespace imvk::test {
+TEST_F(VulkanTest, LinkageOnlyFragmentsRequireExplicitReflectionOptOut) {
+  GraphicsEngine engine{state->context, {}};
+  Stage::Description strict;
+  strict.stage = VK_SHADER_STAGE_VERTEX_BIT;
+  strict.shaders.emplace_back(engine, vkw::SPIRVModule{generalVertex});
+  EXPECT_THROW((StageLayout<Stage>{engine, std::move(strict)}),
+               vkw::SPIRVReflectError);
+  Stage::Description linked;
+  linked.stage = VK_SHADER_STAGE_VERTEX_BIT;
+  linked.shaders.emplace_back(engine, vkw::SPIRVModule{geometryVertex});
+  linked.unreflectedShaders.emplace_back(engine,
+                                         vkw::SPIRVModule{generalVertex});
+  linked.sets.emplace_back(
+      Stage::Description::Set{1, VK_SHADER_STAGE_VERTEX_BIT, 2});
+  StageLayout<Stage> stage{engine, std::move(linked)};
+  EXPECT_TRUE(stage.get().hasShader());
+  EXPECT_TRUE(stage.hasSet(1));
+}
+} // namespace imvk::test

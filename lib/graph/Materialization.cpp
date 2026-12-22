@@ -3,7 +3,7 @@
 #include "imvk/graph/Nodes.hpp"
 #include "imvk/graph/Passes.hpp"
 #include "imvk/graph/detail/ImageView.hpp"
-#include <iostream>
+#include <ostream>
 namespace imvk::graph {
 
 VkImageType imageTypeForExtents(VkExtent3D extents) {
@@ -489,12 +489,6 @@ MaterializationContext::MaterializationContext(
   auto &wf = m_compiled.m_workflow;
   {
     auto imageChains = std::move(m_compiled.m_chains);
-    for (auto &&chain : imageChains) {
-      for (auto &&val : chain.chain) {
-        std::cout << *val.def << " -> ";
-      }
-      std::cout << "null\n";
-    }
     for (auto &chain : imageChains) {
       if (chain.presented && !env.engine().swapchain())
         throw MaterializationError(
@@ -515,6 +509,19 @@ MaterializationContext::MaterializationContext(
   for (auto &&n : wf) {
     if (m_nodes.contains(&n)) {
       m_submissions.emplace_back(&m_nodes.at(&n));
+    }
+  }
+}
+
+void MaterializationContext::dumpImageChains(std::ostream &os) const {
+  for (const auto &node : m_compiled.workflow()) {
+    for (const auto &result : node.results()) {
+      auto found = m_chains.find(const_cast<Value *>(&result));
+      if (found == m_chains.end())
+        continue;
+      for (const auto &binding : found->second.chain)
+        os << *binding.def << " -> ";
+      os << "null\n";
     }
   }
 }
