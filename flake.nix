@@ -81,6 +81,7 @@
             sanitizer = "address-undefined";
             checkHeaders = true;
           };
+          gpu-validation = d.sdk.override { buildType = "Debug"; gpuTests = true; };
           installed-consumer = d.pkgs.callPackage ./nix/consumer.nix { package = d.sdk; };
           shaders = d.pkgs.callPackage ./nix/shader-check.nix {
             src = d.examples.src;

@@ -4,8 +4,10 @@
 
 #include "imvk/base/Context.hpp"
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 #include <vkw/Validation.hpp>
 
 namespace imvk::test {
@@ -17,6 +19,9 @@ protected:
     explicit DeviceState(bool requestTransferFamilies = false)
         : requestTransferFamilies(requestTransferFamilies) {}
     const bool requestTransferFamilies;
+    // Some ICDs also emit the deliberately injected allocation error through
+    // debug utils. Accept only that exact error during the fault scope.
+    std::atomic<bool> expectHostAllocationFailure{false};
     vkw::Library library{nullptr};
     vkw::Instance instance{library, [] {
                              vkw::InstanceCreateInfo ci;
@@ -26,7 +31,11 @@ protected:
                              return ci;
                            }()};
     vkw::debug::Validation validation{
-        instance, [](auto severity, auto, const auto &message) {
+        instance, [this](auto severity, auto, const auto &message) {
+          if (expectHostAllocationFailure.load() &&
+              std::string_view{message.what}.find(
+                  "VK_ERROR_OUT_OF_HOST_MEMORY") != std::string_view::npos)
+            return;
           if (severity >= vkw::debug::MsgSeverity::Warning)
             ADD_FAILURE() << message.name << ": " << message.what;
         }};

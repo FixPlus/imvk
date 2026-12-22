@@ -58,6 +58,10 @@ jobs:
           nix build .#imvk .#glslang-linkage --no-link --no-write-lock-file -L 2>&1 | tee ci-logs/sdk-compiler.log
           nix build .#imvk-examples --out-link ci-examples --no-write-lock-file -L 2>&1 | tee ci-logs/examples.log
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/ci-examples/bin/hello_world" --check-assets) 2>&1 | tee ci-logs/packaged-assets.log
+      - name: Assert offscreen GPU results with synchronization validation
+        run: |
+          set -euo pipefail
+          nix build ".#checks.${{ matrix.system }}.gpu-validation" --no-link --no-write-lock-file -L 2>&1 | tee ci-logs/gpu-validation.log
       - name: Run native graph, installed consumer and shader checks
         run: |
           set -euo pipefail
