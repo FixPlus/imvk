@@ -31,4 +31,18 @@ TEST(FrameProgress, OutOfOrderCompletionAndCancellationPreservePrefix) {
   EXPECT_EQ(progress.completedPrefix(), third);
   EXPECT_NO_THROW(progress.validateWait(third));
 }
+TEST(FrameProgress, OutOfOrderCompletionBeyondInlineCapacityPreservesPrefix) {
+  FrameProgress progress;
+  for (FrameID id = 1; id <= 64; ++id) {
+    EXPECT_EQ(progress.record(), id);
+    progress.submit(id);
+  }
+  for (FrameID id = 64; id > 1; --id) {
+    progress.complete(id);
+    EXPECT_EQ(progress.completedPrefix(), 0);
+  }
+  EXPECT_NO_THROW(progress.validateWait(64));
+  progress.complete(1);
+  EXPECT_EQ(progress.completedPrefix(), 64);
+}
 } // namespace imvk::detail
