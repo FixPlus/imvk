@@ -1,0 +1,205 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "sdk-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/.plan/build/${presetName}",
+      "cacheVariables": {
+        "BUILD_TESTING": "ON",
+        "IMVK_BUILD_EXAMPLES": "OFF",
+        "IMVK_BUILD_SHADERS": "OFF"
+      }
+    },
+    {
+      "name": "sdk-debug",
+      "inherits": "sdk-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "sdk-release",
+      "inherits": "sdk-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "headers",
+      "inherits": "sdk-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "IMVK_CHECK_PUBLIC_HEADERS": "ON"
+      }
+    },
+    {
+      "name": "gpu",
+      "inherits": "sdk-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "IMVK_BUILD_GPU_TESTS": "ON"
+      }
+    },
+    {
+      "name": "asan",
+      "inherits": "sdk-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "IMVK_SANITIZER": "address-undefined",
+        "IMVK_CHECK_PUBLIC_HEADERS": "ON"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
+      "name": "tsan",
+      "inherits": "sdk-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "IMVK_SANITIZER": "thread"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
+      "name": "msvc-asan",
+      "inherits": "sdk-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "IMVK_SANITIZER": "address"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "sdk-debug",
+      "configurePreset": "sdk-debug"
+    },
+    {
+      "name": "sdk-release",
+      "configurePreset": "sdk-release"
+    },
+    {
+      "name": "headers",
+      "configurePreset": "headers"
+    },
+    {
+      "name": "gpu",
+      "configurePreset": "gpu"
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan"
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan"
+    },
+    {
+      "name": "msvc-asan",
+      "configurePreset": "msvc-asan"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "sdk-debug",
+      "configurePreset": "sdk-debug",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "timeout": 60
+      }
+    },
+    {
+      "name": "sdk-release",
+      "configurePreset": "sdk-release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "timeout": 60
+      }
+    },
+    {
+      "name": "headers",
+      "configurePreset": "headers",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "timeout": 60
+      }
+    },
+    {
+      "name": "gpu",
+      "configurePreset": "gpu",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "timeout": 60
+      }
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "timeout": 60
+      }
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "timeout": 60
+      },
+      "filter": {
+        "include": {
+          "label": "concurrency"
+        }
+      }
+    },
+    {
+      "name": "msvc-asan",
+      "configurePreset": "msvc-asan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "timeout": 60
+      }
+    }
+  ]
+}

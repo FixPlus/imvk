@@ -14,8 +14,9 @@ install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/imvk")
 
 include(cmake/DeveloperChecks.cmake)
 
+option(BUILD_TESTING "Build imvk tests" ${PROJECT_IS_TOP_LEVEL})
 include(CTest)
-option(IMVK_BUILD_EXAMPLES "Build and install example applications" ON)
+option(IMVK_BUILD_EXAMPLES "Build and install example applications" ${PROJECT_IS_TOP_LEVEL})
 option(IMVK_BUILD_SHADERS "Compile and install the linkage-enabled example shaders"
        ${IMVK_BUILD_EXAMPLES})
 if(IMVK_BUILD_SHADERS AND NOT IMVK_BUILD_EXAMPLES)

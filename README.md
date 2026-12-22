@@ -31,6 +31,9 @@ protected images are rejected. Conversion uses nearest-filter Vulkan blits;
 integer signedness and depth formats must be compatible, and device format
 features are checked at execution.
 
+See [developer checks and named SDK presets](docs/development.md) for a
+lightweight CMake build and optional instrumentation.
+
 ## Build
 
 Use Nix 2.27+ with `nix-command` and `flakes` enabled on Linux or WSL:

@@ -45,3 +45,27 @@ The runtime Vulkan lane uses `IMVK_BUILD_GPU_TESTS=ON`, labels `gpu;validation`,
 bounded CTest timeouts, and synchronization validation. It asserts buffer/image
 contents and cleanup behavior, not only process exit. See the [runtime support
 and ownership contract](lifetimes.md) for GPU prerequisites and shutdown order.
+
+## Native presets
+
+With dependencies discoverable in `CMAKE_PREFIX_PATH` (or `vkw_DIR`, Boost paths
+and an installed GTest package), the lightweight SDK path is:
+
+```sh
+cmake --preset sdk-debug
+cmake --build --preset sdk-debug
+ctest --preset sdk-debug
+```
+
+`sdk-release` uses Release. `headers` compiles isolated headers, `gpu` enables
+Vulkan result/validation tests, `asan` and `tsan` select Linux instrumentation,
+and `msvc-asan` uses MSVC RelWithDebInfo with the Release runtime. Configure,
+build and test presets share their name. Each writes only under ignored
+`.plan/build`; put local dependency paths in an ignored CMakeUserPresets.json
+or pass cache options on the configure command. No preset downloads dependencies.
+
+For an offline GTest checkout pass `-DIMVK_GOOGLETEST_SOURCE_DIR=/path/to/source`.
+The GPU preset requires a Vulkan 1.3 device and validation layers; the Linux Nix
+GPU check supplies a pinned test-only Mesa ICD. Examples and tests default off
+when imvk is added as a subdirectory, unless the parent explicitly chooses them.
+The presets deliberately enable tests and disable examples/shaders.
