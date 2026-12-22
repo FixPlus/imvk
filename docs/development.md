@@ -13,7 +13,7 @@ nix build .#checks.x86_64-linux.cpu-tsan --no-link -L
 
 ASan/UBSan runs CPU tests and compiles every public header in its own translation
 unit, plus template probes for argument-taking per-thread storage, move-only
-values, table insertion and cache insertion. TSan runs the tests labelled
+values and cache insertion. TSan runs the tests labelled
 `concurrency`; GPU/driver code is deliberately kept in its separate validation
 lane. The TSan flake check is provided on x86-64 Linux. Native AArch64 has the
 ASan/UBSan/header check. Runtime availability depends on the host's supported
