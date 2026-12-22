@@ -24,6 +24,7 @@ TEST(Verification,
   Workflow workflow{ctx};
   WorkflowBuilder builder{workflow, workflow.end()};
   auto *copy = builder.create<Copy<ImageTy>>();
+  EXPECT_THROW((CompiledWorkflow{workflow}), MaterializationError);
   EXPECT_TRUE(verifyWorkflow(workflow));
   EXPECT_THROW(prepareWorkflowForMaterialization(workflow),
                MaterializationError);

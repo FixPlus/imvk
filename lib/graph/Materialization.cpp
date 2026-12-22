@@ -458,11 +458,29 @@ std::vector<ImageValueChain> prepareWorkflowForMaterialization(Workflow &wf) {
   }
 }
 
+namespace {
+Workflow validatedCompilationCopy(const Workflow &source) {
+  if (auto error = verifyWorkflow(source))
+    throw MaterializationError(MaterializationError::Code::invalidWorkflow,
+                               std::string(error->error->what()));
+  return Workflow{source};
+}
+} // namespace
+
+CompiledWorkflow::CompiledWorkflow(const Workflow &source)
+    : m_workflow(validatedCompilationCopy(source)),
+      m_chains(prepareWorkflowForMaterialization(m_workflow)) {}
+
 MaterializationContext::MaterializationContext(
-    const MaterializationEnvironment &env, Workflow &wf)
-    : m_env(env) {
+    const MaterializationEnvironment &env, const Workflow &source)
+    : MaterializationContext(env, CompiledWorkflow{source}) {}
+
+MaterializationContext::MaterializationContext(
+    const MaterializationEnvironment &env, CompiledWorkflow &&compiled)
+    : m_compiled(std::move(compiled)), m_env(env) {
+  auto &wf = m_compiled.m_workflow;
   {
-    auto imageChains = prepareWorkflowForMaterialization(wf);
+    auto imageChains = std::move(m_compiled.m_chains);
     for (auto &&chain : imageChains) {
       for (auto &&val : chain.chain) {
         std::cout << *val.def << " -> ";

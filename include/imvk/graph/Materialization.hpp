@@ -154,6 +154,26 @@ std::vector<ImageValueChain> materializeImageValueChains(Workflow &wf);
 // Debug.
 std::vector<ImageValueChain> prepareWorkflowForMaterialization(Workflow &wf);
 
+// Owns lowered IR and its image plan. The source remains editable and may be
+// destroyed; its graph Context and borrowed Scene/ComputeContext/callback state
+// must outlive the compiled plan. Compilation is repeatable and thread
+// confined.
+class CompiledWorkflow {
+public:
+  explicit CompiledWorkflow(const Workflow &source);
+  CompiledWorkflow(const CompiledWorkflow &) = delete;
+  CompiledWorkflow &operator=(const CompiledWorkflow &) = delete;
+  CompiledWorkflow(CompiledWorkflow &&) noexcept = default;
+  CompiledWorkflow &operator=(CompiledWorkflow &&) noexcept = default;
+  const Workflow &workflow() const { return m_workflow; }
+  std::span<const ImageValueChain> imageChains() const { return m_chains; }
+
+private:
+  friend class MaterializationContext;
+  Workflow m_workflow;
+  std::vector<ImageValueChain> m_chains;
+};
+
 class MaterializationEnvironment {
 public:
   MaterializationEnvironment(GraphicsEngine &ge) : m_ge(ge) {}
@@ -168,7 +188,17 @@ private:
 
 class MaterializationContext {
 public:
-  MaterializationContext(const MaterializationEnvironment &env, Workflow &wf);
+  // Owns the compiled plan and runtime objects; env and its engine must outlive
+  // this context. Release frame-object handles before destroying the engine.
+  MaterializationContext(const MaterializationEnvironment &env,
+                         const Workflow &source);
+  MaterializationContext(const MaterializationEnvironment &env,
+                         CompiledWorkflow &&compiled);
+  MaterializationContext(const MaterializationContext &) = delete;
+  MaterializationContext &operator=(const MaterializationContext &) = delete;
+  MaterializationContext(MaterializationContext &&) noexcept = default;
+  MaterializationContext &operator=(MaterializationContext &&) = delete;
+  const Workflow &workflow() const { return m_compiled.workflow(); }
   template <typename T> using MatMap = std::unordered_map<Value *, T>;
 
   bool startsImageChain(Value &val);
@@ -177,11 +207,11 @@ public:
   void materializeImageChain(Value &val, const MatImage &image);
   void materializeNode(Node &n, MatNode &&action);
 
-  template <typename T> const T &get(Value &v) const {
-    return std::get<MatMap<T>>(m_mats).at(&v);
+  template <typename T> const T &get(const Value &v) const {
+    return std::get<MatMap<T>>(m_mats).at(const_cast<Value *>(&v));
   }
-  template <typename T> bool has(Value &v) const {
-    return std::get<MatMap<T>>(m_mats).contains(&v);
+  template <typename T> bool has(const Value &v) const {
+    return std::get<MatMap<T>>(m_mats).contains(const_cast<Value *>(&v));
   }
   template <typename T> void materialize(Value &v, T &&obj) {
     std::get<MatMap<std::remove_reference_t<T>>>(m_mats).insert(
@@ -195,6 +225,7 @@ public:
   const MaterializationEnvironment &env() const { return m_env; }
 
 private:
+  CompiledWorkflow m_compiled;
   const MaterializationEnvironment &m_env;
   std::tuple<MatMap<MatImage>, MatMap<MatImageView>, MatMap<MatIntegerScalar>,
              MatMap<MatFormat>, MatMap<MatExtents>>

@@ -33,6 +33,7 @@ add_imvk_graph_test(verification Verification.cpp)
 add_imvk_graph_test(image_chains ImageChains.cpp)
 add_imvk_graph_test(image_views ImageViews.cpp)
 add_imvk_graph_test(ownership Ownership.cpp)
+add_imvk_graph_test(compilation Compilation.cpp)
 
 function(add_imvk_base_test name source)
   set(target imvk_base_${name}_tests)
