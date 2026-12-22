@@ -797,5 +797,25 @@ TEST_F(VulkanTest, DroppedExchangeDuringRecordingUsesEngineRetirement) {
   engine.flush();
   EXPECT_EQ(replacementDestroyed, 1);
 }
-
+TEST_F(VulkanTest, PostSubmitFailureKeepsSubmittedFrameOwned) {
+  struct ThrowingEngine : TestEngine {
+    using TestEngine::TestEngine;
+    bool fail = true;
+    void postSubmit(const Frame &) override {
+      if (fail)
+        throw std::runtime_error("postSubmit failure");
+    }
+  } engine{state->context};
+  FrameID submitted = 0;
+  EXPECT_THROW(engine.submitFrame([&](const Frame &frame) {
+    submitted = frame.ordinal();
+    return std::optional{vkw::SubmitInfo{}};
+  }),
+               std::runtime_error);
+  EXPECT_NO_THROW(engine.waitTill(submitted));
+  engine.fail = false;
+  EXPECT_NO_THROW(engine.submitFrame(
+      [](const Frame &) { return std::optional{vkw::SubmitInfo{}}; }));
+  engine.flush();
+}
 } // namespace imvk::test

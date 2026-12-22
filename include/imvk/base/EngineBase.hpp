@@ -24,6 +24,8 @@
 #include "imvk/base/detail/Completion.hpp"
 #include "imvk/base/detail/FrameProgress.hpp"
 
+#include <boost/scope/scope_exit.hpp>
+
 #include "vkw/CommandPool.hpp"
 #include "vkw/CommandRecorder.hpp"
 #include "vkw/DescriptorSet.hpp"
@@ -165,21 +167,16 @@ public:
   /// @param frameRecord callback that returns submit info or null.
   void submitFrame(auto &&frameRecord) {
     auto &nextFrame = getNextFrame();
-    try {
-      auto submitOpt = std::invoke(
-          std::forward<decltype(frameRecord)>(frameRecord), nextFrame.frame());
-      if (submitOpt && nextFrame.status() == FrameInfo::stat::recd) {
-        submit(*std::move(submitOpt), nextFrame);
-        postSubmit(nextFrame.frame());
-      } else {
-        nextFrame.reset();
-      }
-    } catch (...) {
-      // A submitted frame stays owned even if postSubmit throws. Failed or
-      // abandoned recordings are terminal and must never wait on their fence.
+    boost::scope::scope_exit resetRecording{[&nextFrame] {
+      // A submitted frame stays owned, including when postSubmit throws.
       if (nextFrame.status() == FrameInfo::stat::recd)
         nextFrame.reset();
-      throw;
+    }};
+    auto submitOpt = std::invoke(
+        std::forward<decltype(frameRecord)>(frameRecord), nextFrame.frame());
+    if (submitOpt && nextFrame.status() == FrameInfo::stat::recd) {
+      submit(*std::move(submitOpt), nextFrame);
+      postSubmit(nextFrame.frame());
     }
   }
 
