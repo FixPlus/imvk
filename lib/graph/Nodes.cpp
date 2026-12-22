@@ -66,7 +66,7 @@ bool HalfExtents::materialize(MaterializationContext &ctx) {
 
 bool Dynamic<IntegerScalarTy>::materialize(MaterializationContext &ctx) {
 
-  auto dynVal = MatIntegerScalar(ctx.env().engine());
+  auto dynVal = MatIntegerScalar(ctx.env().engine(), size_t{0});
   ctx.materialize(results().front(), dynVal);
   ctx.materializeNode(
       *this, [dynVal = std::move(dynVal), this](vkw::BufferRecorder &recorder,
@@ -79,7 +79,7 @@ bool Dynamic<IntegerScalarTy>::materialize(MaterializationContext &ctx) {
 }
 
 bool Dynamic<FormatTy>::materialize(MaterializationContext &ctx) {
-  auto dynVal = MatFormat(ctx.env().engine());
+  auto dynVal = MatFormat(ctx.env().engine(), VK_FORMAT_UNDEFINED);
   ctx.materialize(results().front(), dynVal);
   ctx.materializeNode(
       *this, [dynVal = std::move(dynVal), this](vkw::BufferRecorder &recorder,
@@ -421,15 +421,11 @@ public:
       FONode<vkw::Sampler, fon_type::cow, CombinedImageSamplerAdaptorImpl>;
   CombinedImageSamplerAdaptorImpl(FramedEngine &engine,
                                   const MatImageView &view)
-      : Base(engine, vkw::Sampler(m_createSampler(engine)),
-             FOUses{&view->node()}) {
+      : Base(engine, FOUses{&view->node()}) {
     if (view->type() == fon_type::ext) {
       throw std::runtime_error(
           "Cannot create descriptor adaptor for external object");
     }
-    auto &node = view->node();
-    if (node.isDestroyed())
-      node.construct();
   }
 
   static vkw::Sampler m_createSampler(FramedEngine &engine) {
@@ -472,14 +468,11 @@ class ImageSampledAdaptorImpl
 public:
   using Base = FONode<char, fon_type::cow, ImageSampledAdaptorImpl>;
   ImageSampledAdaptorImpl(FramedEngine &engine, const MatImageView &view)
-      : Base(engine, char(0), FOUses{&view->node()}) {
+      : Base(engine, FOUses{&view->node()}) {
     if (view->type() == fon_type::ext) {
       throw std::runtime_error(
           "Cannot create descriptor adaptor for external object");
     }
-    auto &node = view->node();
-    if (node.isDestroyed())
-      node.construct();
   }
   char constructNew(FramedEngine &engine) { return 0; }
 };
@@ -506,14 +499,11 @@ class ImageStorageAdaptorImpl
 public:
   using Base = FONode<char, fon_type::cow, ImageStorageAdaptorImpl>;
   ImageStorageAdaptorImpl(FramedEngine &engine, const MatImageView &view)
-      : Base(engine, char(0), FOUses{&view->node()}) {
+      : Base(engine, FOUses{&view->node()}) {
     if (view->type() == fon_type::ext) {
       throw std::runtime_error(
           "Cannot create descriptor adaptor for external object");
     }
-    auto &node = view->node();
-    if (node.isDestroyed())
-      node.construct();
   }
   char constructNew(FramedEngine &engine) { return 0; }
 };
@@ -539,8 +529,6 @@ materializeImageDescriptor(MaterializationContext &ctx, const Use &use) {
   const auto &info = static_cast<const ImageDescriptorUseInfo &>(*use.info());
   auto view = ctx.get<MatImageView>(use.value());
   auto image = ctx.get<MatImage>(use.value());
-  if (image->node().isDestroyed())
-    image->node().construct();
 
   Descriptor descriptor = [&]() -> Descriptor {
     switch (info.type()) {

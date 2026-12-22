@@ -149,8 +149,7 @@ public:
   template <typename Descriptor>
   DescriptorImpl(FramedEngine &engine, Descriptor &&desc)
       : FONode<DescriptorSetImpl::DescriptorFun, fon_type::cow, DescriptorImpl>(
-            engine, &std::remove_cvref_t<Descriptor>::descriptorWrite,
-            FOUses{desc}),
+            engine, FOUses{desc}),
         m_fun(&std::remove_cvref_t<Descriptor>::descriptorWrite) {}
 
   DescriptorSetImpl::DescriptorFun constructNew(FramedEngine &engine) {

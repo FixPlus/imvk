@@ -311,6 +311,7 @@ public:
   bool isDestroyed() const { return destroyed; }
 
 protected:
+  void markConstructed() noexcept { destroyed = false; }
   virtual void onConstruct() = 0;
   virtual void onDestruct(bool immediate) = 0;
 
@@ -482,10 +483,8 @@ public:
       : FOReconstructible(true, std::move(uses)), m_current(std::nullopt),
         m_deleter(parent) {}
 
-  /// @brief Waits for current object's submitted uses, then replaces it.
-  /// The returned future owns an already retired object and can be dropped or
-  /// consumed after engine destruction. Call exchange on the engine's thread;
-  /// the last frame using this object must already have been submitted.
+  /// @brief Replaces current storage and retires any old storage through the
+  /// engine. Replacement invalidates dependent objects for reconstruction.
   /// @param args passed to in-place constructor of object T.
   /// NOTE: only leaf objects may be replaced in this way.
   void replace(auto &&...args) {
@@ -497,6 +496,7 @@ public:
           std::piecewise_construct,
           std::forward_as_tuple(std::forward<decltype(args)>(args)...),
           std::forward_as_tuple(FrameID{0}));
+      markConstructed();
       return;
     }
     m_deleter.destroyObject(std::exchange(
@@ -506,14 +506,9 @@ public:
                    std::forward_as_tuple(FrameID{0}))));
   }
 
-  /// @brief Replaces current object with newly constructed using args. In
-  /// contrast to replace() method it does not move object to destruction queue,
-  /// but instead wraps it in future object that waits for all frames this
-  /// object is used in to retire. Received object handle from specified future
-  /// is allowed to be used freely as it is not associated with any engine
-  /// state any more. Notice that future wait operation must be externally
-  /// synchronized with any other engine operation. Also this future should not
-  /// be called before last frame this object was used in is submitted.
+  /// @brief Waits for current object's submitted uses, then replaces it.
+  /// The future owns an already retired object and can outlive the engine.
+  /// Call exchange on the engine's thread after submitting its last use.
   /// @param args passed to in-place constructor of object T.
   /// @return future for T object that was replaced.
   /// NOTE: only leaf objects may be replaced in this way.
