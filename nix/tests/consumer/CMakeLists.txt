@@ -16,3 +16,8 @@ foreach(component IN ITEMS imvk base graphics copy graph)
     "IMVK_CONSUMER_${component_upper}=1")
   add_test(NAME consumer.${component} COMMAND consumer_${component})
 endforeach()
+
+add_executable(consumer_usage usage.cpp)
+target_link_libraries(consumer_usage PRIVATE imvk::imvk)
+add_test(NAME consumer.usage COMMAND consumer_usage)
+set_tests_properties(consumer.usage PROPERTIES TIMEOUT 30)
