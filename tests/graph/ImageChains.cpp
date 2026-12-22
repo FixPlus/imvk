@@ -1,6 +1,7 @@
+#include "../Test.hpp"
+
 #include "GraphTestUtils.hpp"
 #include "imvk/graph/ImageSupport.hpp"
-#include <gtest/gtest.h>
 namespace imvk::graph {
 TEST(ImageChains, CopyRegionsCoverEveryMipAndArrayLayer) {
   VkImageCreateInfo image{};

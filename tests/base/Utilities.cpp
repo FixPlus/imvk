@@ -1,6 +1,7 @@
+#include "../Test.hpp"
+
 #include "imvk/base/Utils.hpp"
 #include <cstdint>
-#include <gtest/gtest.h>
 #include <string>
 namespace imvk {
 TEST(LinearTable, ClearReuseGrowthAndIntegralOverflowRespectReservedZero) {

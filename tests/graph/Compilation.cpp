@@ -1,5 +1,6 @@
+#include "../Test.hpp"
+
 #include "GraphTestUtils.hpp"
-#include <gtest/gtest.h>
 #include <sstream>
 namespace imvk::graph {
 static_assert(requires(const MaterializationContext &context,

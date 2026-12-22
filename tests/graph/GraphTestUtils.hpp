@@ -1,6 +1,6 @@
-#include <gtest/gtest.h>
-
 #pragma once
+
+#include "../Test.hpp"
 
 #include "imvk/graph/Attributes.hpp"
 #include "imvk/graph/Nodes.hpp"

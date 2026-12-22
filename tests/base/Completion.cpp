@@ -1,8 +1,9 @@
+#include "../Test.hpp"
+
 #include "imvk/base/detail/Completion.hpp"
 #include <cstdlib>
 #include <exception>
 #include <future>
-#include <gtest/gtest.h>
 #include <memory>
 #include <stdexcept>
 

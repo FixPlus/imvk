@@ -1,4 +1,7 @@
 #pragma once
+
+#include "../Test.hpp"
+
 #include "imvk/base/Pipeline.hpp"
 #include "imvk/graph/ImageSupport.hpp"
 #include "imvk/graph/Nodes.hpp"

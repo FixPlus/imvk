@@ -1,7 +1,8 @@
+#include "../Test.hpp"
+
 #include "imvk/graph/Nodes.hpp"
 #include <atomic>
 #include <cstdlib>
-#include <gtest/gtest.h>
 #include <new>
 
 namespace {

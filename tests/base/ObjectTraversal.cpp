@@ -1,5 +1,6 @@
+#include "../Test.hpp"
+
 #include "imvk/base/Object.hpp"
-#include <gtest/gtest.h>
 #include <unordered_map>
 #include <vector>
 

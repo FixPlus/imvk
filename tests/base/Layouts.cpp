@@ -1,5 +1,6 @@
+#include "../Test.hpp"
+
 #include "imvk/base/detail/Layouts.hpp"
-#include <gtest/gtest.h>
 #include <vector>
 #include <vulkan/vulkan.h>
 namespace imvk::detail {

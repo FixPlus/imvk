@@ -1,5 +1,6 @@
+#include "../Test.hpp"
+
 #include "GraphTestUtils.hpp"
-#include <gtest/gtest.h>
 namespace imvk::graph {
 TEST(Verification, InvalidImageParametersAreRejectedBeforeLowering) {
   for (int bad = 0; bad < 5; ++bad) {
