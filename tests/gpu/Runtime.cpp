@@ -442,3 +442,89 @@ TEST_F(VulkanTest, FailedEnginePoolCreationReleasesQueueReservation) {
   state->context.freeQueue(queue);
 }
 } // namespace imvk::test
+
+namespace imvk::test {
+TEST_F(VulkanTest,
+       DynamicValuesInitializeBeforeLazyDescriptorImagesAndRejectInvalidInput) {
+  GraphicsEngine engine{state->context, {}};
+  GraphTestEnvironment environment{engine};
+  graph::Context context;
+  graph::ComputeContext writer;
+  writer.descriptors.emplace_back(graph::DescriptorUseInfo::storageImage(true));
+  writer.materialization = [](const auto &env, const auto &info) {
+    return std::make_unique<ImageKernel>(env, info, writeComputeSpirv);
+  };
+  VkFormat current = VK_FORMAT_R32_UINT;
+  graph::Workflow workflow{context};
+  graph::WorkflowBuilder builder{workflow, workflow.end()};
+  auto &extent =
+      builder.create<graph::Constant<graph::ExtentsTy>>(VkExtent3D{8, 5, 1})
+          ->results()
+          .front();
+  auto &format =
+      builder.create<graph::Dynamic<graph::FormatTy>>([&] { return current; })
+          ->results()
+          .front();
+  auto &one = builder.create<graph::Constant<graph::IntegerScalarTy>>(1)
+                  ->results()
+                  .front();
+  auto &image = builder.create<graph::MakeImage>(extent, format, one, one)
+                    ->results()
+                    .front();
+  auto &written =
+      builder.create<graph::ComputePass>(std::array{&image}, writer)
+          ->results()
+          .front();
+  auto result = hostWords(*state->allocator, 40);
+  builder.create<DownloadImage>(written, result);
+  graph::MaterializationContext materialization{environment, workflow};
+  executeGraph(engine, environment, materialization);
+  expectWords(*result, 8, 5, 1, 17);
+  current = VK_FORMAT_UNDEFINED;
+  try {
+    executeGraph(engine, environment, materialization);
+    FAIL() << "invalid dynamic image accepted";
+  } catch (const graph::MaterializationError &error) {
+    EXPECT_EQ(error.code(),
+              graph::MaterializationError::Code::invalidDynamicValue);
+  }
+  engine.flush();
+}
+TEST_F(VulkanTest,
+       MissingCallbackResultsFailDuringMaterializationAndAllowRecovery) {
+  GraphicsEngine engine{state->context, {}};
+  graph::MaterializationEnvironment environment{engine};
+  graph::Context context;
+  graph::ComputeContext compute;
+  compute.materialization = [](const auto &, const auto &) {
+    return std::unique_ptr<graph::MatComputeContext>{};
+  };
+  graph::Workflow workflow{context};
+  graph::WorkflowBuilder builder{workflow, workflow.end()};
+  builder.create<graph::ComputePass>(compute);
+  try {
+    graph::MaterializationContext materialization{environment, workflow};
+    FAIL();
+  } catch (const graph::MaterializationError &error) {
+    EXPECT_EQ(error.code(), graph::MaterializationError::Code::missingCallback);
+  }
+  engine.flush();
+}
+TEST_F(VulkanTest, CowReplacementAfterExplicitDestructionRemainsConstructed) {
+  TestEngine engine{state->context};
+  struct Leaf : FONode<int, fon_type::cow, Leaf> {
+    explicit Leaf(FramedEngine &engine) : FONode(engine, 17) {}
+    int constructNew(FramedEngine &) { return 17; }
+  };
+  auto leaf = engine.createNode<Leaf>();
+  leaf->destroy();
+  leaf->replace(99);
+  EXPECT_FALSE(leaf->isDestroyed());
+  EXPECT_EQ(leaf->get(), 99);
+  engine.submitFrame([&](const Frame &frame) -> std::optional<vkw::SubmitInfo> {
+    EXPECT_EQ(leaf->use(frame), 99);
+    return vkw::SubmitInfo{};
+  });
+  engine.flush();
+}
+} // namespace imvk::test
