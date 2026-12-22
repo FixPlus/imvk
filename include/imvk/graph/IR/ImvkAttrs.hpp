@@ -1,0 +1,15 @@
+#pragma once
+#include <cstdint>
+#include <mlir/IR/Attributes.h>
+#include <mlir/IR/BuiltinAttributes.h>
+#include <optional>
+
+#include "imvk/graph/IR/ImvkEnums.h.inc"
+#define GET_ATTRDEF_CLASSES
+#include "imvk/graph/IR/ImvkAttrs.h.inc"
+
+namespace imvk::ir {
+bool isSupportedFormat(uint32_t format);
+bool isFormatCompatible(FormatConstraintAttr constraint, uint32_t format);
+FormatConstraintAttr anyFormat(mlir::MLIRContext *context);
+} // namespace imvk::ir

@@ -61,6 +61,7 @@
           default = d.sdk;
           imvk = d.sdk;
           imvk-examples = d.examples;
+          imvk-mlir = d.sdk.override { enableMLIR = true; };
           glslang-linkage = d.glslang;
           mlir-dependency-probe = d.pkgs.callPackage ./nix/mlir-probe.nix { };
         } // nixpkgs.lib.optionalAttrs (withWindows system) {
@@ -78,7 +79,7 @@
             nativeBuildInputs = [ d.pkgs.python3 d.pkgs.llvmPackages_19.clang-tools ];
             src = nixpkgs.lib.fileset.toSource {
               root = ./.;
-              fileset = nixpkgs.lib.fileset.unions [ ./.clang-format ./include ./lib ./tests ./benchmarks ./nix/scripts/check-format.py ];
+              fileset = nixpkgs.lib.fileset.unions [ ./.clang-format ./include ./lib ./tests ./benchmarks ./tools ./nix/scripts/check-format.py ];
             };
           } ''
             cp -R "$src" source
@@ -88,6 +89,7 @@
             touch "$out"
           '';
           sdk = d.sdk;
+          mlir-ir = d.sdk.override { enableMLIR = true; checkHeaders = true; };
           mlir-dependency-probe = d.pkgs.callPackage ./nix/mlir-probe.nix { };
           examples = d.examples;
           graph-debug = d.sdk.override { buildType = "Debug"; };
@@ -101,6 +103,10 @@
           installed-base-consumer = d.pkgs.callPackage ./nix/consumer.nix {
             package = d.sdk;
             baseOnly = true;
+          };
+          installed-mlir-consumer = d.pkgs.callPackage ./nix/consumer.nix {
+            package = d.sdk.override { enableMLIR = true; checkHeaders = true; };
+            graphIROnly = true;
           };
           shaders = d.pkgs.callPackage ./nix/shader-check.nix {
             src = d.examples.src;

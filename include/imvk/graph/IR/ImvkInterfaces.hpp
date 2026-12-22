@@ -1,0 +1,18 @@
+#pragma once
+#include <mlir/IR/OpDefinition.h>
+#include <mlir/Interfaces/SideEffectInterfaces.h>
+
+namespace imvk::ir {
+struct ImageMetadata {
+  mlir::Value extent, kind, format, layers, mips;
+};
+ImageMetadata imageMetadata(mlir::Value image);
+
+struct RuntimeResource : mlir::SideEffects::Resource::Base<RuntimeResource> {
+  llvm::StringRef getName() final { return "imvk.runtime"; }
+};
+struct CommandResource : mlir::SideEffects::Resource::Base<CommandResource> {
+  llvm::StringRef getName() final { return "imvk.commands"; }
+};
+} // namespace imvk::ir
+#include "imvk/graph/IR/ImvkInterfaces.h.inc"

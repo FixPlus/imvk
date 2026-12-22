@@ -85,5 +85,8 @@ python3 nix/scripts/check-format.py
 python3 nix/scripts/check-format.py --write
 ```
 
-The `formatting` flake check verifies first-party include/lib/tests/benchmarks sources and
+The `formatting` flake check verifies first-party include/lib/tests/benchmarks/tools sources and
 rejects a different formatter version. It excludes third-party sources.
+
+The opt-in [MLIR compiler](mlir.md) adds dialect tests, an offline lit/FileCheck
+suite, generated-public-header checks, and compiler-only installed consumers.

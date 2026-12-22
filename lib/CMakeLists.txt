@@ -29,6 +29,33 @@ target_link_libraries(imvk_graphics PUBLIC imvk_base)
 target_link_libraries(imvk_copy PUBLIC imvk_base)
 target_link_libraries(imvk_graph PUBLIC imvk_graphics)
 
+if(IMVK_BUILD_MLIR_COMPILER)
+  add_library(imvk_graph_ir STATIC
+    graph/IR/ImvkDialect.cpp graph/IR/ImvkTypes.cpp graph/IR/ImvkAttrs.cpp
+    graph/IR/ImvkInterfaces.cpp graph/IR/ImvkOps.cpp)
+  add_library(imvk::graph_ir ALIAS imvk_graph_ir)
+  set_target_properties(imvk_graph_ir PROPERTIES EXPORT_NAME graph_ir)
+  target_compile_features(imvk_graph_ir PUBLIC cxx_std_23)
+  target_include_directories(imvk_graph_ir PUBLIC
+    "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
+    "$<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+  foreach(directory IN LISTS LLVM_INCLUDE_DIRS MLIR_INCLUDE_DIRS)
+    target_include_directories(imvk_graph_ir SYSTEM PUBLIC "$<BUILD_INTERFACE:${directory}>")
+  endforeach()
+  target_include_directories(imvk_graph_ir SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS})
+  target_link_libraries(imvk_graph_ir PUBLIC
+    MLIRIR MLIRParser MLIRPass MLIRTransforms MLIRArithDialect MLIRFuncDialect
+    MLIRCallInterfaces MLIRSideEffectInterfaces)
+  add_dependencies(imvk_graph_ir ImvkIRIncGen)
+  if(MSVC)
+    target_compile_options(imvk_graph_ir PRIVATE /EHsc /GR /FS)
+  endif()
+  imvk_apply_developer_checks(imvk_graph_ir)
+  target_link_libraries(imvk_graph PUBLIC imvk_graph_ir)
+  list(APPEND IMVK_COMPONENTS graph_ir)
+endif()
+
 add_library(imvk INTERFACE)
 add_library(imvk::imvk ALIAS imvk)
 target_compile_features(imvk INTERFACE cxx_std_23)
@@ -44,7 +71,15 @@ foreach(COMPONENT ${IMVK_COMPONENTS})
           DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/imvk")
 endforeach()
 install(TARGETS imvk EXPORT imvkTargets)
-install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/imvk"
-        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+if(IMVK_BUILD_MLIR_COMPILER)
+  install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/imvk"
+          DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+          FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN "*.td" PATTERN "*.inc")
+else()
+  install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/imvk"
+          DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+          FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN "*.td" PATTERN "*.inc"
+          PATTERN "IR" EXCLUDE)
+endif()
 install(EXPORT imvkTargets NAMESPACE imvk::
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/imvk")
