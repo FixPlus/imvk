@@ -1,4 +1,6 @@
 #include "imvk/base/detail/Completion.hpp"
+#include <cstdlib>
+#include <exception>
 #include <future>
 #include <gtest/gtest.h>
 #include <memory>
@@ -64,4 +66,19 @@ TEST(Completion, ExplicitWaitRetiresOnlyOnceAndNeedsNoEngine) {
   EXPECT_EQ(waits, 1);
   EXPECT_EQ(destroyed, 1);
 }
+#if GTEST_HAS_DEATH_TEST
+TEST(Completion, FailedCleanupTerminatesBeforeReleasingPendingPayload) {
+  EXPECT_EXIT(
+      {
+        std::set_terminate([] { std::_Exit(42); });
+        struct FailedWait {
+          void wait() { throw std::runtime_error("device wait failure"); }
+          ~FailedWait() { std::_Exit(43); }
+        };
+        imvk::detail::Completion<FailedWait> completion;
+        completion.arm();
+      },
+      ::testing::ExitedWithCode(42), "");
+}
+#endif
 } // namespace
