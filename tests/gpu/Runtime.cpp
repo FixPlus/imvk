@@ -430,9 +430,14 @@ TEST_F(VulkanTest, FailedEnginePoolCreationReleasesQueueReservation) {
     int &calls;
   };
   struct RestoreAllocator {
-    ~RestoreAllocator() { vkw::HostAllocator::set(nullptr); }
-  } restore;
+    DeviceState &state;
+    ~RestoreAllocator() {
+      vkw::HostAllocator::set(nullptr);
+      state.expectHostAllocationFailure = false;
+    }
+  } restore{*state};
   int calls = 0;
+  state->expectHostAllocationFailure = true;
   vkw::HostAllocator::set(std::make_unique<FailingAllocator>(calls));
   bool failed = false;
   try {
@@ -441,6 +446,7 @@ TEST_F(VulkanTest, FailedEnginePoolCreationReleasesQueueReservation) {
     failed = true;
   }
   vkw::HostAllocator::set(nullptr);
+  state->expectHostAllocationFailure = false;
   ASSERT_GT(calls, 0);
   EXPECT_TRUE(failed);
   auto &queue = state->context.allocateQueue({.transfer = true});
