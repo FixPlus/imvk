@@ -37,9 +37,13 @@ foreach(COMPONENT ${IMVK_COMPONENTS})
   target_link_libraries(imvk INTERFACE imvk_${COMPONENT})
 endforeach()
 
-install(TARGETS imvk imvk_base imvk_graphics imvk_copy imvk_graph
-        EXPORT imvkTargets
-        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+foreach(COMPONENT ${IMVK_COMPONENTS})
+  install(TARGETS imvk_${COMPONENT} EXPORT imvk_${COMPONENT}Targets
+          ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+  install(EXPORT imvk_${COMPONENT}Targets NAMESPACE imvk::
+          DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/imvk")
+endforeach()
+install(TARGETS imvk EXPORT imvkTargets)
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/imvk"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(EXPORT imvkTargets NAMESPACE imvk::

@@ -1,8 +1,8 @@
-{ stdenv, cmake, ninja, package }:
+{ stdenv, cmake, ninja, package, baseOnly ? false }:
 stdenv.mkDerivation {
-  pname = "imvk-installed-consumer";
+  pname = if baseOnly then "imvk-installed-base-consumer" else "imvk-installed-consumer";
   inherit (package) version;
-  src = ./tests/consumer;
+  src = if baseOnly then ./tests/component-consumer else ./tests/consumer;
   nativeBuildInputs = [ cmake ninja ];
   buildInputs = [ package ];
   doCheck = true;
