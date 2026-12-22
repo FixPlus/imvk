@@ -1,7 +1,5 @@
 function(imvk_add_component NAME)
-  file(GLOB_RECURSE COMPONENT_SOURCES CONFIGURE_DEPENDS
-       "${NAME}/*.cpp" "${NAME}/*.h" "${NAME}/*.hpp")
-  add_library(imvk_${NAME} STATIC ${COMPONENT_SOURCES})
+  add_library(imvk_${NAME} STATIC ${ARGN})
   add_library(imvk::${NAME} ALIAS imvk_${NAME})
   set_target_properties(imvk_${NAME} PROPERTIES EXPORT_NAME ${NAME})
   target_compile_features(imvk_${NAME} PUBLIC cxx_std_23)
@@ -14,9 +12,16 @@ endfunction()
 
 set(IMVK_COMPONENTS base graphics copy graph)
 
-foreach(COMPONENT ${IMVK_COMPONENTS})
-  imvk_add_component(${COMPONENT})
-endforeach()
+imvk_add_component(base
+  base/Context.cpp base/EngineBase.cpp base/DescriptorSet.cpp
+  base/Frame.cpp base/Pipeline.cpp)
+imvk_add_component(graphics
+  graphics/Engine.cpp graphics/Pipeline.cpp graphics/Swapchain.cpp)
+imvk_add_component(copy copy/Engine.cpp)
+imvk_add_component(graph
+  graph/Attributes.cpp graph/Context.cpp graph/ImageSupport.cpp
+  graph/Materialization.cpp graph/Nodes.cpp graph/Passes.cpp
+  graph/Types.cpp graph/Verify.cpp)
 
 # Materialization and graph node public APIs use graphics resources. Each
 # component carries its own closure so consumers can link individual targets.
