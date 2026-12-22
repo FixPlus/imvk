@@ -26,8 +26,7 @@ If dependencies are installed under a custom prefix, pass it through
 
 Nix is the pinned dependency/build entry point on Linux and WSL (Nix 2.27+,
 `nix-command` and `flakes`). Detailed outputs, shells, Windows cross builds,
-SDK acceptance, deployment and validation commands are documented below. Keep
-migration evidence current in [nix-migration.md](nix-migration.md);
+SDK acceptance, deployment and validation commands are documented below. See [runtime support](docs/support.md) and keep validation evidence in CI logs;
 evaluation and cross-linking do not establish native/runtime support.
 
 ## Configure, build, and test
@@ -144,7 +143,7 @@ nix build .#imvk-examples --out-link result-examples
 The default package, also named `imvk`, installs the Release SDK without GUI or
 shader tools. `imvk-examples` installs `hello_world`, its shaders, a small default
 scene, and its checker texture. `glslang-linkage` is a native build-platform
-compiler from the pinned FixPlus fork. Checks build all seven graph tests in
+compiler from the pinned FixPlus fork. Checks build the individual CPU graph/base cases in
 Release and Debug, installed aggregate/component consumers, and shader linkage
 fixtures. Graph and installed consumer checks do not require a GPU.
 
@@ -215,7 +214,7 @@ All target libraries use Release `/MD` (`MultiThreadedDLL`). Windows Debug,
 Windows ARM64, and the MinGW ABI are outside this migration's initial scope.
 
 The SDK output has headers, four component `.lib` archives, CMake exports, and
-`vkwrt.dll`. Its separate `tests` output contains seven graph `.exe` files,
+`vkwrt.dll`. Its separate `tests` output contains the graph/base test executables,
 `vkwrt.dll`, a relative `CTestTestfile.cmake`, and `verify-windows.ps1`. Linux
 builds inspect PE/COFF/import/CRT information and cross-link an installed
 consumer; they do not execute Windows tests. Shader compilation always runs the
@@ -252,7 +251,7 @@ Expand-Archive .\imvk-examples-windows-x64.zip C:\imvk-validation\examples
 # Add -Render only on a machine with a suitable driver and display.
 ```
 
-The script runs the seven cross-built graph tests, builds/runs the installed
+The script runs the cross-built CPU graph/base tests, builds/runs the installed
 consumer with Microsoft's compiler in Release `/MD`, and checks example data
 from an unrelated directory. `-Render` additionally renders three frames.
 `-ConsumerBuildRoot C:\imvk-validation\build` chooses the consumer's scratch
@@ -349,7 +348,7 @@ then run `nix flake update` and review `flake.lock`. Keep
 versions and vkw API compatibility. Change submodule gitlinks explicitly rather
 than following branches. Re-run native/cross consumers, graph/shader checks,
 runtime checks, archive relocation, and deliberate identical-input rebuild/hash
-comparisons, and record new revisions/results in `nix-migration.md`.
+comparisons, and record new revisions/results in the validation logs.
 
 For deliberate rebuilds (rather than cache hits), use clean locked sources:
 

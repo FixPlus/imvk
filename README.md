@@ -12,6 +12,9 @@ describes the supported conservative graphics upload path.
 See [architecture and component boundaries](docs/architecture.md) for the graph
 compilation/execution model and the retained backend boundary.
 
+See [supported use and a compute graph example](docs/support.md) for runtime
+requirements, image restrictions and executable examples.
+
 ## Compute support
 
 `graph::ComputePass` is implemented through the graphics-backed materialization
