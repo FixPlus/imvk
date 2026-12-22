@@ -1,3 +1,5 @@
+#include "../Test.hpp"
+
 #include "Fixture.hpp"
 #include "imvk/base/DescriptorSet.hpp"
 #include <barrier>

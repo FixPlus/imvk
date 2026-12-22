@@ -1,7 +1,8 @@
+#include "../Test.hpp"
+
 #include "imvk/base/Utils.hpp"
 #include <atomic>
 #include <barrier>
-#include <gtest/gtest.h>
 #include <memory>
 #include <string>
 #include <thread>

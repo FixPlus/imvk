@@ -1,4 +1,4 @@
-#include <gtest/gtest.h>
+#include "../Test.hpp"
 
 #include "imvk/graph/Attributes.hpp"
 #include "imvk/graph/Nodes.hpp"

@@ -1,5 +1,6 @@
+#include "../Test.hpp"
+
 #include "imvk/base/detail/FrameProgress.hpp"
-#include <gtest/gtest.h>
 
 namespace imvk::detail {
 TEST(FrameProgress, LatestSubmittedCompletedAndFlushedOrdinals) {

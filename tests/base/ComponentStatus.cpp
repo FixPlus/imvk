@@ -1,6 +1,7 @@
+#include "../Test.hpp"
+
 #include "imvk/compute/Engine.hpp"
 #include "imvk/graph/Nodes.hpp"
-#include <gtest/gtest.h>
 #include <type_traits>
 namespace imvk {
 static_assert(!ComputeEngine::available);

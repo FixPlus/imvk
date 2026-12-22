@@ -1,5 +1,6 @@
+#include "../Test.hpp"
+
 #include "GraphTestUtils.hpp"
-#include <gtest/gtest.h>
 #include <stdexcept>
 
 namespace imvk::graph {

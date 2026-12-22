@@ -1,6 +1,7 @@
+#include "../Test.hpp"
+
 #include "imvk/graph/detail/ImageView.hpp"
 #include <cstdint>
-#include <gtest/gtest.h>
 
 namespace imvk::graph {
 namespace {

@@ -1,7 +1,9 @@
 #pragma once
+
+#include "../Test.hpp"
+
 #include "imvk/base/Context.hpp"
 #include <algorithm>
-#include <gtest/gtest.h>
 #include <memory>
 #include <stdexcept>
 #include <vkw/Validation.hpp>
