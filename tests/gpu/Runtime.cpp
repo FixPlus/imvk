@@ -331,3 +331,114 @@ TEST_F(VulkanTest,
   }
 }
 } // namespace imvk::test
+
+namespace imvk::test {
+class BufferCopyWorkload final : public CopyEngine::Workload {
+public:
+  BufferCopyWorkload(std::shared_ptr<HostWords> source,
+                     std::shared_ptr<HostWords> destination, int &destroyed,
+                     bool failRecording = false)
+      : source(std::move(source)), destination(std::move(destination)),
+        destroyed(destroyed), failRecording(failRecording) {}
+  ~BufferCopyWorkload() override { ++destroyed; }
+  void record(vkw::TransferPassRecorder &commands) const override {
+    if (failRecording)
+      throw std::runtime_error("recording failure");
+    VkBufferCopy region{0, 0, source->size() * sizeof(uint32_t)};
+    commands.copyBufferToBuffer(*source, *destination, std::array{region});
+    VkBufferMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex =
+        VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = *destination;
+    barrier.size = VK_WHOLE_SIZE;
+    commands.bufferMemoryBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 VK_PIPELINE_STAGE_HOST_BIT,
+                                 std::array{barrier});
+  }
+
+private:
+  std::shared_ptr<HostWords> source, destination;
+  int &destroyed;
+  bool failRecording;
+};
+TEST_F(VulkanTest,
+       CopyWorkloadsRetireOnDiscardOverwriteUnwindAndEngineDestruction) {
+  auto source = hostWords(*state->allocator, 1024),
+       first = hostWords(*state->allocator, 1024),
+       second = hostWords(*state->allocator, 1024);
+  fillWords(*source, 1024, 1, 1, 73);
+  int destroyed = 0;
+  auto workload = [&](auto destination, bool fail = false) {
+    return std::make_unique<BufferCopyWorkload>(source, destination, destroyed,
+                                                fail);
+  };
+  {
+    CopyEngine engine{state->context, {}};
+    { auto discarded = engine.copy(workload(first)); }
+    EXPECT_EQ(destroyed, 1);
+    expectWords(*first, 1024, 1, 1, 73);
+    auto future = engine.copy(workload(first));
+    future = engine.copy(workload(second));
+    EXPECT_EQ(destroyed, 2);
+    expectWords(*first, 1024, 1, 1, 73);
+    future.get();
+    EXPECT_EQ(destroyed, 3);
+    expectWords(*second, 1024, 1, 1, 73);
+    try {
+      auto unwind = engine.copy(workload(first));
+      throw std::runtime_error("unwind");
+    } catch (const std::runtime_error &) {
+    }
+    EXPECT_EQ(destroyed, 4);
+    expectWords(*first, 1024, 1, 1, 73);
+    EXPECT_THROW(engine.copy(workload(first, true)), std::runtime_error);
+    EXPECT_EQ(destroyed, 5);
+  }
+  std::future<void> outstanding;
+  {
+    CopyEngine engine{state->context, {}};
+    outstanding = engine.copy(workload(second));
+  }
+  outstanding.get();
+  EXPECT_EQ(destroyed, 6);
+  expectWords(*second, 1024, 1, 1, 73);
+}
+TEST_F(VulkanTest, FailedEnginePoolCreationReleasesQueueReservation) {
+  class FailingAllocator : public vkw::HostAllocator {
+  public:
+    explicit FailingAllocator(int &calls) : calls(calls) {}
+
+  private:
+    void *allocate(size_t, size_t, VkSystemAllocationScope) noexcept override {
+      ++calls;
+      return nullptr;
+    }
+    void *reallocate(void *, size_t, size_t,
+                     VkSystemAllocationScope) noexcept override {
+      ++calls;
+      return nullptr;
+    }
+    int &calls;
+  };
+  struct RestoreAllocator {
+    ~RestoreAllocator() { vkw::HostAllocator::set(nullptr); }
+  } restore;
+  int calls = 0;
+  vkw::HostAllocator::set(std::make_unique<FailingAllocator>(calls));
+  bool failed = false;
+  try {
+    CopyEngine engine{state->context, {}};
+  } catch (const vkw::VulkanError &) {
+    failed = true;
+  }
+  vkw::HostAllocator::set(nullptr);
+  ASSERT_GT(calls, 0);
+  EXPECT_TRUE(failed);
+  auto &queue = state->context.allocateQueue({.transfer = true});
+  EXPECT_FALSE(queue.isSynchronized());
+  state->context.freeQueue(queue);
+}
+} // namespace imvk::test
