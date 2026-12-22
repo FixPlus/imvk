@@ -138,3 +138,25 @@ module. Supply explicit scene, compute and dynamic-source name tables through
 factories. It retains no legacy graph pointers, and unknown custom nodes require
 explicit adapters that emit registered MLIR operations. This is a temporary
 one-way API; no MLIR-to-Workflow execution path is provided.
+
+## Metadata and conversion passes
+
+`ImageMetadataAnalysis` records each image's extent, kind, format, layer count
+and mip count independently, as constant, symbolic SSA expression or unknown.
+It is an ordinary MLIR analysis and must be recomputed after structural changes.
+Unknown metadata is independent of undefined pixel contents.
+
+The compiler-only target registers these `imvk-opt` passes:
+
+- `imvk-insert-format-conversions` chooses deterministic shared blit targets.
+- `imvk-insert-image-kind-conversions` resolves view kinds and checks array layers.
+- `imvk-combine-image-conversions` folds undefined fresh storage and fuses both
+  conversion orders while retaining shared consumers and explicit kind guards.
+- `imvk-resolve-assumptions` removes compatibility markers after repair.
+- `imvk-lower-half-extent` folds static extents or emits unsigned vector
+  `arith.divui` and `arith.maxui` while preserving the independent kind value.
+
+Run the passes in that order. They require logical input and reject frozen
+storage annotations. They do not invoke callbacks or require a Vulkan device.
+Storage planning, synchronization and device validation are subsequent stages;
+conversion output alone is not an executable runtime plan.

@@ -78,7 +78,7 @@ set_tests_properties(
 if(IMVK_CHECK_PUBLIC_HEADERS)
   file(GLOB_RECURSE public_headers CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/include/imvk/*.hpp")
   if(NOT IMVK_BUILD_MLIR_COMPILER)
-    list(FILTER public_headers EXCLUDE REGEX "/graph/IR/|/graph/(Workloads|LegacyImport)\\.hpp$")
+    list(FILTER public_headers EXCLUDE REGEX "/graph/(IR|Transforms)/|/graph/(Workloads|LegacyImport)\\.hpp$")
   endif()
   set(header_sources)
   foreach(header IN LISTS public_headers)
