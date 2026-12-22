@@ -1,0 +1,4 @@
+config.imvk_opt = r"$<TARGET_FILE:imvk-opt>"
+config.filecheck = r"@IMVK_FILECHECK_EXECUTABLE@"
+config.test_exec_root = r"@CMAKE_CURRENT_BINARY_DIR@/$<CONFIG>"
+lit_config.load_config(config, r"@CMAKE_CURRENT_SOURCE_DIR@/lit.cfg.py")

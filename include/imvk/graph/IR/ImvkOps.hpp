@@ -1,0 +1,10 @@
+#pragma once
+#include "imvk/graph/IR/ImvkAttrs.hpp"
+#include "imvk/graph/IR/ImvkInterfaces.hpp"
+#include "imvk/graph/IR/ImvkTypes.hpp"
+#include <mlir/Bytecode/BytecodeOpInterface.h>
+#include <mlir/IR/OpDefinition.h>
+#include <mlir/Interfaces/InferTypeOpInterface.h>
+#include <mlir/Interfaces/SideEffectInterfaces.h>
+#define GET_OP_CLASSES
+#include "imvk/graph/IR/ImvkOps.h.inc"

@@ -1,0 +1,25 @@
+add_executable(imvk_mlir_ir_tests IR.cpp)
+target_link_libraries(imvk_mlir_ir_tests PRIVATE imvk_graph_ir GTest::gtest_main)
+imvk_apply_developer_checks(imvk_mlir_ir_tests)
+gtest_add_tests(TARGET imvk_mlir_ir_tests SOURCES IR.cpp
+  TEST_PREFIX "imvk.mlir." TEST_LIST cases)
+set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir" TIMEOUT 30)
+
+find_program(IMVK_FILECHECK_EXECUTABLE NAMES FileCheck HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)
+set(IMVK_LIT_SOURCE_DIR "" CACHE PATH "Optional offline llvm/utils/lit source directory")
+if(IMVK_LIT_SOURCE_DIR)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  if(NOT EXISTS "${IMVK_LIT_SOURCE_DIR}/lit.py")
+    message(FATAL_ERROR "IMVK_LIT_SOURCE_DIR must contain lit.py")
+  endif()
+  set(lit_command "${Python3_EXECUTABLE}" "${IMVK_LIT_SOURCE_DIR}/lit.py")
+else()
+  find_program(IMVK_LIT_EXECUTABLE NAMES llvm-lit lit REQUIRED)
+  set(lit_command "${IMVK_LIT_EXECUTABLE}")
+endif()
+configure_file(lit.site.cfg.py.in lit.site.cfg.py.in @ONLY)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/lit.site.cfg.py"
+  INPUT "${CMAKE_CURRENT_BINARY_DIR}/lit.site.cfg.py.in")
+add_test(NAME imvk.mlir.text COMMAND ${lit_command} -v
+  "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
+set_tests_properties(imvk.mlir.text PROPERTIES LABELS "cpu;mlir;text" TIMEOUT 120)

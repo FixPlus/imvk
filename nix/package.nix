@@ -1,5 +1,5 @@
-{ lib, stdenv, cmake, ninja, python3, makeWrapper, writeText, callPackage, vkw, vkwSource, boost191, gtest, glfw, glm, vulkan-utility-libraries, mesa, vulkan-validation-layers,
-  glslang-linkage, sourceRevision ? "uncommitted-source", enableExamples ? false, buildType ? "Release", sanitizer ? "none", checkHeaders ? false, gpuTests ? false }:
+{ lib, stdenv, cmake, ninja, python3, makeWrapper, writeText, callPackage, vkw, vkwSource, boost191, gtest, glfw, glm, vulkan-utility-libraries, mesa, vulkan-validation-layers, llvmPackages_21,
+  glslang-linkage, sourceRevision ? "uncommitted-source", enableExamples ? false, enableMLIR ? false, buildType ? "Release", sanitizer ? "none", checkHeaders ? false, gpuTests ? false }:
 let
   pname = if enableExamples then "imvk-examples" else "imvk";
   version = "0.1.0";
@@ -9,8 +9,9 @@ stdenv.mkDerivation {
   inherit pname version;
   src = import ./source.nix { inherit lib enableExamples; };
   strictDeps = true;
-  nativeBuildInputs = [ cmake ninja python3 ] ++ lib.optionals enableExamples [ glslang-linkage makeWrapper ];
-  propagatedBuildInputs = [ vkw boost191 ];
+  nativeBuildInputs = [ cmake ninja python3 ] ++ lib.optionals enableExamples [ glslang-linkage makeWrapper ]
+    ++ lib.optionals enableMLIR [ llvmPackages_21.tblgen llvmPackages_21.llvm ];
+  propagatedBuildInputs = [ vkw boost191 ] ++ lib.optionals enableMLIR [ llvmPackages_21.mlir llvmPackages_21.llvm ];
   buildInputs = [ gtest ] ++ lib.optionals enableExamples [ glfw glm vulkan-utility-libraries ];
   cmakeBuildType = buildType;
   cmakeFlags = [
@@ -21,12 +22,23 @@ stdenv.mkDerivation {
     "-DIMVK_SANITIZER=${sanitizer}"
     (lib.cmakeBool "IMVK_CHECK_PUBLIC_HEADERS" checkHeaders)
     (lib.cmakeBool "IMVK_BUILD_GPU_TESTS" gpuTests)
-  ] ++ lib.optional enableExamples "-DIMVK_GLSLANG_VALIDATOR=${glslang-linkage}/bin/glslangValidator";
+    (lib.cmakeBool "IMVK_BUILD_MLIR_COMPILER" enableMLIR)
+  ] ++ lib.optional enableExamples "-DIMVK_GLSLANG_VALIDATOR=${glslang-linkage}/bin/glslangValidator"
+    ++ lib.optionals enableMLIR [
+      "-DMLIR_TABLEGEN_EXE=${llvmPackages_21.tblgen}/bin/mlir-tblgen"
+      "-DLLVM_TABLEGEN_EXE=${llvmPackages_21.tblgen}/bin/llvm-tblgen"
+      "-DIMVK_FILECHECK_EXECUTABLE=${llvmPackages_21.llvm}/bin/FileCheck"
+      "-DIMVK_LIT_SOURCE_DIR=${llvmPackages_21.llvm.src}/llvm/utils/lit"
+    ];
   doCheck = stdenv.buildPlatform.canExecute stdenv.hostPlatform;
   postInstall = ''
     mkdir -p "$out/share/imvk/notices"
     cp -R ${notices}/. "$out/share/imvk/notices/"
-    install -Dm644 ${writeText "imvk-source.json" (builtins.toJSON {
+    ${lib.optionalString enableMLIR ''
+      install -Dm644 ${llvmPackages_21.llvm.src}/llvm/LICENSE.TXT "$out/share/imvk/notices/LLVM/LICENSE.TXT"
+      install -Dm644 ${llvmPackages_21.mlir.src}/mlir/LICENSE.TXT "$out/share/imvk/notices/MLIR/LICENSE.TXT"
+    ''}
+    install -Dm644 ${writeText "imvk-source.json" (builtins.toJSON ({
       imvk = sourceRevision;
       inherit pname version;
       system = stdenv.hostPlatform.system;
@@ -38,7 +50,11 @@ stdenv.mkDerivation {
       compiler = stdenv.cc.version;
       cmake = cmake.version;
       boost = boost191.version;
-    })} "$out/share/imvk/build-info/source.json"
+    } // lib.optionalAttrs enableMLIR {
+      llvm = llvmPackages_21.mlir.version;
+      llvmRevision = "2078da43e25a4623cab2d0d60decddf709aaea28";
+      imvkIrVersion = 1;
+    }))} "$out/share/imvk/build-info/source.json"
   '';
   checkPhase = ''
     runHook preCheck
