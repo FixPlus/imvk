@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cassert>
+#include <cstddef>
+#include <tuple>
+
 #include <concepts>
 #include <functional>
 #include <future>

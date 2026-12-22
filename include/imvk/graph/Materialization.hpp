@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cassert>
+#include <cstddef>
+
 #include <functional>
 #include <optional>
 #include <span>

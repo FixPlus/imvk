@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <cstddef>
 #include <optional>
 #include <string>
