@@ -43,9 +43,30 @@ void copyCompletionExample(
   completed.get(); // Context, allocator and all workload resource owners live
 }
 
+// Conservative upload path for buffers consumed by this graphics engine.
+void uploadOnGraphicsQueue(imvk::GraphicsEngine &graphics,
+                           std::shared_ptr<imvk::CopyEngine::Workload> upload) {
+  graphics.flush();
+  auto completed = graphics.oneTimeSubmit(
+      [&](auto &recorder) {
+        auto transfer = recorder.beginTransferPass();
+        upload->record(transfer);
+        VkMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
+        transfer.memoryBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                               VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                               std::array{barrier});
+      },
+      upload);
+  completed.get();
+}
+
 int main() {
   // Link/compile acceptance only. GPU execution is covered by the runtime lane.
   auto volatile graph = &graphLifetimeExample;
   auto volatile copy = &copyCompletionExample;
-  return graph && copy ? 0 : 1;
+  auto volatile upload = &uploadOnGraphicsQueue;
+  return graph && copy && upload ? 0 : 1;
 }

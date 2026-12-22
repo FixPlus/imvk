@@ -11,9 +11,10 @@ struct CopyEngineCreateInfo {
   // TODO
 };
 
-/// @brief Copy engine is used for data transfer. It is suitable for
-/// background data streaming operations asynchronous to graphics pipeline
-/// operations.
+/// @brief Transfers on a Context-selected queue. Completion retains the
+/// workload; it does not supply cross-queue dependencies or ownership transfer.
+/// Use GraphicsEngine::oneTimeSubmit for graphics-owned uploads as described in
+/// docs/transfers.md. Independent background transfers may use CopyEngine.
 class CopyEngine : public EngineBase {
 public:
   struct Workload {
