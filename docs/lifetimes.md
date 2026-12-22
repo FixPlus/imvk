@@ -55,14 +55,12 @@ is terminal and does not wait on its unsignaled fence. Waiting on an actively
 recording or future ordinal is an error.
 
 `replace()` invalidates dependent resources and retires old storage after its
-last frame use. It does not synchronously wait. `exchange()` also replaces
-immediately; its deferred future waits for the old storage's frame uses only
-when consumed. Submit or cancel the last use before waiting on that future,
-and serialize the wait with other engine operations. Discarding the future
-queues the old storage for ordinary engine retirement, including when discarded
-while its last frame is still being recorded. Keep the engine alive until the
-future is completed or discarded. The value obtained from the future is no
-longer associated with engine state.
+last frame use. It does not synchronously wait. `exchange()` replaces immediately
+and captures the old storage in a deferred future instead of queuing it for
+engine retirement. Consume that future after the old object's last frame has
+been submitted, serialize its wait with other engine operations, and keep the
+engine alive through that wait. The value obtained from the future is no longer
+associated with engine state.
 
 The policies are: `cow` for replaceable immutable storage, `swap` for
 reconstructible per-slot storage, `swap_mut` for mutable per-slot objects, `ext`

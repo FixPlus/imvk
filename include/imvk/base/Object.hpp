@@ -527,33 +527,33 @@ public:
                    std::forward_as_tuple(FrameID{0}))));
   }
 
-  /// @brief Replaces current storage immediately and returns a deferred future.
-  /// Consuming the future waits for the old object's frame uses to retire.
-  /// Discarding it instead queues the old storage for engine retirement.
-  /// Complete or discard the future before destroying the engine. Future waits
-  /// must be externally synchronized with engine operations and occur only
-  /// after the old object's last frame has been submitted or cancelled.
+  /// @brief Replaces current object with newly constructed using args. In
+  /// contrast to replace() method it does not move object to destruction queue,
+  /// but instead wraps it in future object that waits for all frames this
+  /// object is used in to retire. Received object handle from specified future
+  /// is allowed to be used freely as it is not associated with any engine
+  /// state any more. Notice that future wait operation must be externally
+  /// synchronized with any other engine operation. Also this future should not
+  /// be called before last frame this object was used in is submitted.
   /// @param args passed to in-place constructor of object T.
   /// @return future for T object that was replaced.
   /// NOTE: only leaf objects may be replaced in this way.
   [[nodiscard]] std::future<T> exchange(auto &&...args) {
     assert(std::ranges::empty(uses()) && "cannot replace non-leaf object");
     assert(!isDestroyed());
-    auto retired = std::make_unique<ExchangedObject>(m_deleter);
-    auto *state = retired.get();
-    // Allocate the future before detaching storage from its current owner.
-    auto result = std::async(
-        std::launch::deferred,
-        [retired = std::move(retired)]() mutable { return retired->take(); });
-    FObject<T> replacement(
-        std::piecewise_construct,
-        std::forward_as_tuple(std::forward<decltype(args)>(args)...),
-        std::forward_as_tuple(FrameID{0}));
     for (auto &user : users())
       static_cast<FOReconstructible &>(user).destroy();
-    state->object.emplace(std::move(*m_current));
-    *m_current = std::move(replacement);
-    return result;
+    auto oldObj = std::exchange(
+        *m_current,
+        FObject<T>(std::piecewise_construct,
+                   std::forward_as_tuple(std::forward<decltype(args)>(args)...),
+                   std::forward_as_tuple(FrameID{0})));
+    return std::async(
+        std::launch::deferred,
+        [oldObj = std::move(oldObj), &m_deleter = m_deleter]() mutable {
+          m_deleter.waitTill(oldObj.second);
+          return std::move(oldObj.first);
+        });
   }
 
   const T &use(const Frame &frame) {
@@ -593,22 +593,6 @@ protected:
   }
 
 private:
-  struct ExchangedObject {
-    explicit ExchangedObject(FramedEngine &engine) : engine(engine) {}
-    ~ExchangedObject() {
-      if (object)
-        engine.destroyObject(std::move(*object));
-    }
-    T take() {
-      engine.waitTill(object->second);
-      T result = std::move(object->first);
-      object.reset();
-      return result;
-    }
-    FramedEngine &engine;
-    std::optional<FObject<T>> object;
-  };
-
   void onDestruct(bool immediate) final {
     if (immediate)
       m_current.reset();
