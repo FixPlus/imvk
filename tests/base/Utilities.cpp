@@ -30,4 +30,41 @@ TEST(Cache, EvictionIsLeastRecentlyUsedAndConstructionFailurePreservesEntries) {
   EXPECT_EQ(cache.get(2, 22).value, 22);
   EXPECT_EQ(cache.size(), 2);
 }
+namespace {
+struct InsertionHash {
+  inline static bool fail = false;
+  size_t operator()(int key) const {
+    if (fail)
+      throw std::runtime_error("table insertion hash");
+    return std::hash<int>{}(key);
+  }
+};
+struct InsertionPayload {
+  inline static int alive = 0;
+  int value;
+  InsertionPayload(int value, bool failInsertion) : value(value) {
+    ++alive;
+    InsertionHash::fail = failInsertion;
+  }
+  InsertionPayload(InsertionPayload &&other) noexcept : value(other.value) {
+    ++alive;
+  }
+  InsertionPayload &operator=(InsertionPayload &&) = default;
+  ~InsertionPayload() { --alive; }
+};
+} // namespace
+TEST(Cache, FailedTableInsertionReclaimsPayloadAndPreservesExistingEntries) {
+  {
+    Cache<int, InsertionPayload, CachePolicy::LRU, InsertionHash> cache{2};
+    cache.get(1, 11, false);
+    EXPECT_THROW(cache.get(2, 22, true), std::runtime_error);
+    InsertionHash::fail = false;
+    EXPECT_EQ(InsertionPayload::alive, 1);
+    EXPECT_EQ(cache.size(), 1);
+    EXPECT_EQ(cache.get(1, 99, false).value, 11);
+    EXPECT_EQ(cache.get(2, 22, false).value, 22);
+    EXPECT_EQ(cache.size(), 2);
+  }
+  EXPECT_EQ(InsertionPayload::alive, 0);
+}
 } // namespace imvk
