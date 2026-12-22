@@ -834,7 +834,8 @@ void requireBlitSupport(vkw::Device &device, const VkImageCreateInfo &source,
   };
   if (auto reason = unsupportedBlit(source, destination, features(source),
                                     features(destination)))
-    throw std::runtime_error(std::string(*reason));
+    throw MaterializationError(MaterializationError::Code::unsupportedExecution,
+                               std::string(*reason));
 }
 } // namespace
 
