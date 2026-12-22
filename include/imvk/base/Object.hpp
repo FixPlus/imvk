@@ -503,8 +503,9 @@ public:
       : FOReconstructible(true, std::move(uses)), m_current(std::nullopt),
         m_deleter(parent) {}
 
-  /// @brief Replaces current storage and retires any old storage through the
-  /// engine. Replacement invalidates dependent objects for reconstruction.
+  /// @brief Replaces current storage without waiting for submitted uses.
+  /// Dependent objects are invalidated for reconstruction, and any old storage
+  /// is moved to the engine's destruction queue.
   /// @param args passed to in-place constructor of object T.
   /// NOTE: only leaf objects may be replaced in this way.
   void replace(auto &&...args) {
