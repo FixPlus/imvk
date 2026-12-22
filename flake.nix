@@ -63,12 +63,19 @@
           sdk = d.sdk;
           examples = d.examples;
           graph-debug = d.sdk.override { buildType = "Debug"; };
+          asan-ubsan = d.sdk.override {
+            buildType = "Debug";
+            sanitizer = "address-undefined";
+            checkHeaders = true;
+          };
           installed-consumer = d.pkgs.callPackage ./nix/consumer.nix { package = d.sdk; };
           shaders = d.pkgs.callPackage ./nix/shader-check.nix {
             src = d.examples.src;
             vkw = vkw.packages.${system}.vkw;
             glslang-linkage = d.glslang;
           };
+        } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          cpu-tsan = d.sdk.override { buildType = "Debug"; sanitizer = "thread"; };
         } // nixpkgs.lib.optionalAttrs (withWindows system) {
           windows-msvc = d.win;
           windows-msvc-examples = d.winExamples;

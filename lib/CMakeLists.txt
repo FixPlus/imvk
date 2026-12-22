@@ -9,6 +9,7 @@ function(imvk_add_component NAME)
     "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
   target_link_libraries(imvk_${NAME} PUBLIC vkw::vkwrt Boost::headers)
+  imvk_apply_developer_checks(imvk_${NAME})
 endfunction()
 
 set(IMVK_COMPONENTS base graphics copy graph)

@@ -18,6 +18,30 @@ void *operator new(std::size_t size) {
 void operator delete(void *memory) noexcept { std::free(memory); }
 void operator delete(void *memory, std::size_t) noexcept { std::free(memory); }
 
+// Match the complete ordinary/nothrow allocation family. Shared GoogleTest may
+// allocate with nothrow new and destroy with our interposed ordinary delete.
+void *operator new(std::size_t size, const std::nothrow_t &) noexcept {
+  try {
+    return ::operator new(size);
+  } catch (...) {
+    return nullptr;
+  }
+}
+void operator delete(void *memory, const std::nothrow_t &) noexcept {
+  ::operator delete(memory);
+}
+void *operator new[](std::size_t size) { return ::operator new(size); }
+void *operator new[](std::size_t size, const std::nothrow_t &tag) noexcept {
+  return ::operator new(size, tag);
+}
+void operator delete[](void *memory) noexcept { ::operator delete(memory); }
+void operator delete[](void *memory, std::size_t) noexcept {
+  ::operator delete(memory);
+}
+void operator delete[](void *memory, const std::nothrow_t &) noexcept {
+  ::operator delete(memory);
+}
+
 namespace imvk::graph {
 namespace {
 struct Interned {

@@ -1,0 +1,47 @@
+# Developer checks
+
+Normal SDK builds do not enable developer instrumentation. Tests require an
+installed GTest package, or an offline source tree passed as
+`IMVK_GOOGLETEST_SOURCE_DIR`. No configure/build step downloads GoogleTest.
+
+The locked native Nix checks provide separate ASan/UBSan and TSan builds:
+
+```sh
+nix build .#checks.x86_64-linux.asan-ubsan --no-link -L
+nix build .#checks.x86_64-linux.cpu-tsan --no-link -L
+```
+
+ASan/UBSan runs CPU tests and compiles every public header in its own translation
+unit, plus template probes for argument-taking per-thread storage, move-only
+values, table insertion and cache insertion. TSan runs the tests labelled
+`concurrency`; GPU/driver code is deliberately kept in its separate validation
+lane. The TSan flake check is provided on x86-64 Linux. Native AArch64 has the
+ASan/UBSan/header check. Runtime availability depends on the host's supported
+sanitizer toolchain and address-space environment.
+
+The equivalent CMake configuration in a native dependency shell is:
+
+```sh
+cmake -S . -B .plan/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DBUILD_TESTING=ON -DIMVK_BUILD_EXAMPLES=OFF -DIMVK_BUILD_SHADERS=OFF \
+  -DIMVK_SANITIZER=address-undefined -DIMVK_CHECK_PUBLIC_HEADERS=ON
+cmake --build .plan/asan --parallel
+ctest --test-dir .plan/asan -L cpu --output-on-failure --no-tests=error
+```
+
+Supported IMVK_SANITIZER values are `none`, `address`, `undefined`,
+`address-undefined`, and `thread`. Use separate build directories for ASan and
+TSan. GNU/Clang sanitizer flags apply to first-party targets and tests; dependencies
+and installed consumer flags are not globally replaced. Instrumented SDK builds
+are for development rather than distribution.
+
+For MSVC use `address` with a single-configuration RelWithDebInfo build and
+matching Release-runtime dependencies. ASan conflicts with MSVC `/RTC` runtime
+checks; a Debug configuration must explicitly omit `/RTC` while preserving the
+normal `/EHsc` flag. UBSan and TSan require a supported Linux compiler. A plain
+`IMVK_CHECK_PUBLIC_HEADERS=ON` Debug build is also supported on MSVC.
+
+The runtime Vulkan lane uses `IMVK_BUILD_GPU_TESTS=ON`, labels `gpu;validation`,
+bounded CTest timeouts, and synchronization validation. It asserts buffer/image
+contents and cleanup behavior, not only process exit. See the [runtime support
+and ownership contract](lifetimes.md) for GPU prerequisites and shutdown order.
