@@ -61,6 +61,9 @@ VKW_ACCEPT_MSVC_LICENSE=1 nix build --impure \
 See [AGENTS.MD](AGENTS.MD) for development, CMake, configuration, and validation
 instructions.
 
+[Manual performance measurements](docs/performance.md) cover graph sizes and
+actual streaming submissions before algorithm or allocator optimization.
+
 ## License
 
 [MIT](LICENSE). Bundled dependencies retain their own licenses.

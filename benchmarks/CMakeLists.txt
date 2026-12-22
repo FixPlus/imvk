@@ -1,0 +1,6 @@
+add_executable(imvk_graph_cost GraphCost.cpp)
+target_link_libraries(imvk_graph_cost PRIVATE imvk::graph)
+imvk_apply_developer_checks(imvk_graph_cost)
+add_executable(imvk_streaming_cost StreamingCost.cpp)
+target_link_libraries(imvk_streaming_cost PRIVATE imvk::copy)
+imvk_apply_developer_checks(imvk_streaming_cost)

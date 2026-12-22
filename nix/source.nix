@@ -2,7 +2,7 @@
 lib.fileset.toSource {
   root = ../.;
   fileset = lib.fileset.unions ([
-    ../CMakeLists.txt ../LICENSE ../cmake ../include ../lib ../tests
+    ../CMakeLists.txt ../LICENSE ../cmake ../include ../lib ../tests ../benchmarks
   ] ++ lib.optionals enableExamples [
     ../examples/CMakeLists.txt ../examples/common ../examples/hello_world
     ../examples/shaders ../examples/generate_demo_assets.py
