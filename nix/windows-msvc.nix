@@ -61,6 +61,8 @@ in stdenvNoCC.mkDerivation {
     mkdir -p "$out/share/imvk/notices" "$tests/share/imvk/notices"
     cp -R ${notices}/. "$out/share/imvk/notices/"
     cp -R ${notices}/. "$tests/share/imvk/notices/"
+    mkdir -p "$tests/share/imvk/notices/GoogleTest"
+    cp ${gtest.src}/LICENSE "$tests/share/imvk/notices/GoogleTest/LICENSE"
     install -Dm644 ${writeText "imvk-source.json" (builtins.toJSON {
       imvk = sourceRevision;
       vkw = "abd326e2bf37783e767713b513c90dc729f3742f";

@@ -9,5 +9,6 @@ if not tests:
 with (root / "CTestTestfile.cmake").open("w", newline="\n") as out:
     for test in tests:
         out.write(f'add_test({test.stem} "${{CMAKE_CURRENT_LIST_DIR}}/bin/{test.name}")\n')
-        out.write(f'set_tests_properties({test.stem} PROPERTIES TIMEOUT 60)\n')
-        out.write(f'set_tests_properties({test.stem} PROPERTIES TIMEOUT 60)\n')
+        labels = "gpu;validation" if test.stem == "imvk_gpu_tests" else (
+            "cpu;base" if test.stem.startswith("imvk_base_") else "cpu;graph")
+        out.write(f'set_tests_properties({test.stem} PROPERTIES TIMEOUT 60 LABELS "{labels}")\n')
