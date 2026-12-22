@@ -322,7 +322,7 @@ TEST(Storage, CompatibleRepeatedReadOnlyViewsShareOneStorage) {
   auto first = sampledImage(VK_SHADER_STAGE_COMPUTE_BIT);
   auto second = first;
   first.view = ViewType::twoD;
-  second.view = ViewType::twoDArray;
+  second.view = ViewType::twoD;
   auto declaration = graph.declareWorkload(
       "read.views", {WorkloadKind::compute, {}, {first, second}, {}});
   ASSERT_TRUE(mlir::succeeded(declaration));
@@ -332,7 +332,24 @@ TEST(Storage, CompatibleRepeatedReadOnlyViewsShareOneStorage) {
   ASSERT_TRUE(mlir::succeeded(resources));
   ASSERT_EQ(resources->size(), 1u);
   EXPECT_EQ((*resources)[0].views,
-            (llvm::SmallVector<ViewType>{ViewType::twoD, ViewType::twoDArray}));
+            (llvm::SmallVector<ViewType>{ViewType::twoD}));
+}
+
+TEST(Storage, SingleLayerArrayViewsRetainTheLegacyRestriction) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = fresh(graph);
+  auto binding = sampledImage(VK_SHADER_STAGE_COMPUTE_BIT);
+  binding.view = ViewType::twoDArray;
+  auto declaration = graph.declareWorkload(
+      "array", {WorkloadKind::compute, {}, {binding}, {}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(graph.call(*declaration, image)));
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  mlir::PassManager manager(&context);
+  buildCompilationPipeline(manager);
+  EXPECT_TRUE(mlir::failed(manager.run(graph.module())));
 }
 
 TEST(Storage, ConflictingReadOnlyLayoutsAreRejected) {

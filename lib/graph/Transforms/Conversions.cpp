@@ -242,7 +242,8 @@ struct InsertKinds : LogicalPass<InsertKinds> {
           auto required = viewKind(view);
           bool array =
               view == ViewType::oneDArray || view == ViewType::twoDArray;
-          if (!required || (layers && (!*layers || (!array && *layers != 1)))) {
+          if (!required || (layers && ((!array && *layers != 1) ||
+                                       (array && *layers <= 1)))) {
             use->getOwner()->emitOpError(
                 "image layers cannot satisfy the supported view constraint");
             return signalPassFailure();
