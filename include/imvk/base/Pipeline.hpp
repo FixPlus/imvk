@@ -48,6 +48,10 @@ public:
       unsigned setsPerPool;
     };
     boost::container::small_vector<std::variant<Set, ExternalSet>, 2> sets;
+    // Explicitly omit known linkage-only fragments from layout inference. They
+    // still participate in linking. Supply their layouts through reflected
+    // fragments or ExternalSet; reflection errors in shaders always propagate.
+    boost::container::small_vector<ShaderFragment, 2> unreflectedShaders;
   };
 
   Stage(FramedEngine &engine, Description &&description);

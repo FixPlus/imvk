@@ -3,8 +3,6 @@
 #include <map>
 #include <unordered_set>
 
-#include <iostream>
-
 namespace imvk {
 
 namespace {
@@ -48,21 +46,16 @@ Stage::Stage(FramedEngine &engine, Description &&description)
                                             engine.context().device(),
                                             std::move(layout), setsPerPool)));
   }
+  const auto reflectedCount = description.shaders.size();
+  for (auto &shader : description.unreflectedShaders)
+    description.shaders.emplace_back(std::move(shader));
   if (description.shaders.empty())
     return;
-  assert(description.stage);
+  if (!description.stage)
+    throw std::invalid_argument("shader stage is required for reflection");
 
-  for (auto &shader : description.shaders) {
-    std::optional<vkw::SPIRVModuleInfo> reflectInfoOpt;
-    try {
-      reflectInfoOpt.emplace(shader->get());
-    } catch (vkw::SPIRVReflectError &e) {
-      std::cerr << "warning: failed to parse spirv module:" << std::endl;
-      std::cerr << e.what() << std::endl;
-    }
-    if (!reflectInfoOpt)
-      continue;
-    auto &reflectInfo = *reflectInfoOpt;
+  for (auto &shader : description.shaders | std::views::take(reflectedCount)) {
+    vkw::SPIRVModuleInfo reflectInfo{shader->get()};
     auto isReflected = [](auto &&set) {
       return std::holds_alternative<Description::Set>(set);
     };

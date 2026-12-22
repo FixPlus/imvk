@@ -7,19 +7,19 @@ GeometryStage::GeometryStage(
     FramedEngine &engine, ShaderLoader &shaderFactory,
     std::string_view shaderName,
     std::unique_ptr<vkw::VertexInputStateCreateInfoBase> vertexState)
-    : GraphicsPipelineStage(
-          engine,
-          [&]() {
-            Stage::Description desc{};
-            desc.stage = VK_SHADER_STAGE_VERTEX_BIT;
-            desc.shaders.emplace_back(shaderFactory.getModule(
-                std::string(shaderName).append(".gm.vert")));
-            desc.shaders.emplace_back(shaderFactory.getModule("general.vert"));
-            desc.sets.emplace_back(
-                Stage::Description::Set{/* set*/ 1, VK_SHADER_STAGE_VERTEX_BIT,
-                                        /* sets per pool*/ 10u});
-            return desc;
-          }()),
+    : GraphicsPipelineStage(engine,
+                            [&]() {
+                              Stage::Description desc{};
+                              desc.stage = VK_SHADER_STAGE_VERTEX_BIT;
+                              desc.shaders.emplace_back(shaderFactory.getModule(
+                                  std::string(shaderName).append(".gm.vert")));
+                              desc.unreflectedShaders.emplace_back(
+                                  shaderFactory.getModule("general.vert"));
+                              desc.sets.emplace_back(Stage::Description::Set{
+                                  /* set*/ 1, VK_SHADER_STAGE_VERTEX_BIT,
+                                  /* sets per pool*/ 10u});
+                              return desc;
+                            }()),
       m_vertexState(std::move(vertexState)) {}
 
 void GeometryStage::amendCreateInfo(
@@ -54,7 +54,7 @@ MaterialStage::MaterialStage(
                               desc.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
                               desc.shaders.emplace_back(shaderFactory.getModule(
                                   std::string(shaderName).append(".mt.frag")));
-                              desc.shaders.emplace_back(
+                              desc.unreflectedShaders.emplace_back(
                                   shaderFactory.getModule("general.frag"));
                               desc.sets.emplace_back(Stage::Description::Set{
                                   /* set*/ 3, VK_SHADER_STAGE_FRAGMENT_BIT,
