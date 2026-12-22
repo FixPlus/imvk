@@ -38,7 +38,7 @@ public:
   }
   template <std::ranges::input_range R>
     requires std::is_convertible_v<std::ranges::range_reference_t<const R>,
-                                  FONodeRef>
+                                   FONodeRef>
   FOUses(const R &rng) {
     std::ranges::transform(rng, std::back_inserter(m_uses),
                            [](auto &&use) { return use; });
