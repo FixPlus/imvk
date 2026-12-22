@@ -527,27 +527,33 @@ public:
                    std::forward_as_tuple(FrameID{0}))));
   }
 
-  /// @brief Waits for current object's submitted uses, then replaces it.
-  /// The future owns an already retired object and can outlive the engine.
-  /// Call exchange on the engine's thread after submitting its last use.
+  /// @brief Replaces current storage immediately and returns a deferred future.
+  /// Consuming the future waits for the old object's frame uses to retire.
+  /// Discarding it instead queues the old storage for engine retirement.
+  /// Complete or discard the future before destroying the engine. Future waits
+  /// must be externally synchronized with engine operations and occur only
+  /// after the old object's last frame has been submitted or cancelled.
   /// @param args passed to in-place constructor of object T.
   /// @return future for T object that was replaced.
   /// NOTE: only leaf objects may be replaced in this way.
   [[nodiscard]] std::future<T> exchange(auto &&...args) {
     assert(std::ranges::empty(uses()) && "cannot replace non-leaf object");
     assert(!isDestroyed());
-    m_deleter.waitTill(m_current->second);
+    auto retired = std::make_unique<ExchangedObject>(m_deleter);
+    auto *state = retired.get();
+    // Allocate the future before detaching storage from its current owner.
+    auto result = std::async(
+        std::launch::deferred,
+        [retired = std::move(retired)]() mutable { return retired->take(); });
+    FObject<T> replacement(
+        std::piecewise_construct,
+        std::forward_as_tuple(std::forward<decltype(args)>(args)...),
+        std::forward_as_tuple(FrameID{0}));
     for (auto &user : users())
       static_cast<FOReconstructible &>(user).destroy();
-    auto oldObj = std::exchange(
-        *m_current,
-        FObject<T>(std::piecewise_construct,
-                   std::forward_as_tuple(std::forward<decltype(args)>(args)...),
-                   std::forward_as_tuple(FrameID{0})));
-    return std::async(std::launch::deferred,
-                      [oldObj = std::move(oldObj)]() mutable {
-                        return std::move(oldObj.first);
-                      });
+    state->object.emplace(std::move(*m_current));
+    *m_current = std::move(replacement);
+    return result;
   }
 
   const T &use(const Frame &frame) {
@@ -587,6 +593,22 @@ protected:
   }
 
 private:
+  struct ExchangedObject {
+    explicit ExchangedObject(FramedEngine &engine) : engine(engine) {}
+    ~ExchangedObject() {
+      if (object)
+        engine.destroyObject(std::move(*object));
+    }
+    T take() {
+      engine.waitTill(object->second);
+      T result = std::move(object->first);
+      object.reset();
+      return result;
+    }
+    FramedEngine &engine;
+    std::optional<FObject<T>> object;
+  };
+
   void onDestruct(bool immediate) final {
     if (immediate)
       m_current.reset();

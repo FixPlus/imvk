@@ -4,6 +4,7 @@
 #include "Fixture.hpp"
 #include "imvk/base/DescriptorSet.hpp"
 #include <barrier>
+#include <chrono>
 #include <thread>
 #include <vector>
 
@@ -737,4 +738,64 @@ TEST_F(VulkanTest,
   }
   engine.flush();
 }
+} // namespace imvk::test
+
+namespace imvk::test {
+TEST_F(VulkanTest, ExchangeReplacesDuringRecordingAndDefersItsWait) {
+  TestEngine engine{state->context};
+  struct Leaf : FONode<std::unique_ptr<int>, fon_type::cow, Leaf> {
+    explicit Leaf(FramedEngine &engine)
+        : FONode(engine, std::make_unique<int>(17)) {}
+    std::unique_ptr<int> constructNew(FramedEngine &) {
+      return std::make_unique<int>(17);
+    }
+  };
+  auto node = engine.createNode<Leaf>();
+  std::future<std::unique_ptr<int>> previous;
+  engine.submitFrame([&](const Frame &frame) -> std::optional<vkw::SubmitInfo> {
+    EXPECT_EQ(*node->use(frame), 17);
+    previous = node->exchange(std::make_unique<int>(29));
+    EXPECT_EQ(*node->get(), 29);
+    EXPECT_EQ(previous.wait_for(std::chrono::seconds{0}),
+              std::future_status::deferred);
+    return vkw::SubmitInfo{};
+  });
+  auto old = previous.get();
+  ASSERT_NE(old, nullptr);
+  EXPECT_EQ(*old, 17);
+  EXPECT_EQ(*node->get(), 29);
+  node.reset();
+  engine.flush();
+}
+TEST_F(VulkanTest, DroppedExchangeDuringRecordingUsesEngineRetirement) {
+  TestEngine engine{state->context};
+  struct Resource {
+    int &destroyed;
+    explicit Resource(int &destroyed) : destroyed(destroyed) {}
+    ~Resource() { ++destroyed; }
+  };
+  struct Leaf : FONode<std::unique_ptr<Resource>, fon_type::cow, Leaf> {
+    Leaf(FramedEngine &engine, std::unique_ptr<Resource> resource)
+        : FONode(engine, std::move(resource)) {}
+    std::unique_ptr<Resource> constructNew(FramedEngine &) { return {}; }
+  };
+  int oldDestroyed = 0, replacementDestroyed = 0;
+  auto node = engine.createNode<Leaf>(std::make_unique<Resource>(oldDestroyed));
+  engine.submitFrame([&](const Frame &frame) -> std::optional<vkw::SubmitInfo> {
+    node->use(frame);
+    {
+      auto discarded =
+          node->exchange(std::make_unique<Resource>(replacementDestroyed));
+    }
+    EXPECT_EQ(oldDestroyed, 0);
+    return vkw::SubmitInfo{};
+  });
+  engine.flush();
+  EXPECT_EQ(oldDestroyed, 1);
+  EXPECT_EQ(replacementDestroyed, 0);
+  node.reset();
+  engine.flush();
+  EXPECT_EQ(replacementDestroyed, 1);
+}
+
 } // namespace imvk::test
