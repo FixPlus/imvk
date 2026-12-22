@@ -4,6 +4,7 @@
 #include <functional>
 #include <iterator>
 
+#include <boost/scope/scope_fail.hpp>
 #include <cassert>
 #include <concepts>
 #include <list>
@@ -38,11 +39,10 @@ public:
           std::piecewise_construct,
           std::forward_as_tuple(std::forward<KeyLike>(key)),
           std::forward_as_tuple(std::forward<decltype(args)>(args)...));
-      try {
+      {
+        boost::scope::scope_fail rollback{
+            [this] { m_elementList.pop_front(); }};
         m_elementTable.emplace(ret.first, m_elementList.begin());
-      } catch (...) {
-        m_elementList.pop_front();
-        throw;
       }
       if (m_elementTable.size() > m_size)
         m_remove_last();
