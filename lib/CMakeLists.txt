@@ -33,8 +33,10 @@ if(IMVK_BUILD_MLIR_COMPILER)
   add_library(imvk_graph_ir STATIC
     graph/IR/ImvkDialect.cpp graph/IR/ImvkTypes.cpp graph/IR/ImvkAttrs.cpp
     graph/IR/ImvkInterfaces.cpp graph/IR/ImvkOps.cpp graph/IR/Contracts.cpp
-    graph/IR/WorkloadOps.cpp graph/IR/Builders.cpp
-    graph/Transforms/Metadata.cpp graph/Transforms/Conversions.cpp)
+    graph/IR/WorkloadOps.cpp graph/IR/Builders.cpp graph/IR/ImvkEffects.cpp
+    graph/Transforms/Metadata.cpp graph/Transforms/Conversions.cpp
+    graph/Transforms/StorageAccess.cpp graph/Transforms/StoragePlanning.cpp
+    graph/Transforms/Barriers.cpp graph/Transforms/VerifyMaterializable.cpp)
   add_library(imvk::graph_ir ALIAS imvk_graph_ir)
   set_target_properties(imvk_graph_ir PROPERTIES EXPORT_NAME graph_ir)
   target_compile_features(imvk_graph_ir PUBLIC cxx_std_23)

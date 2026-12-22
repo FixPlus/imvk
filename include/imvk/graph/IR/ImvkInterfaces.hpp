@@ -16,6 +16,10 @@ struct RuntimeResource : mlir::SideEffects::Resource::Base<RuntimeResource> {
 struct CommandResource : mlir::SideEffects::Resource::Base<CommandResource> {
   llvm::StringRef getName() final { return "imvk.commands"; }
 };
+struct ImageStorageResource
+    : mlir::SideEffects::Resource::Base<ImageStorageResource> {
+  llvm::StringRef getName() final { return "imvk.image_storage"; }
+};
 } // namespace imvk::ir
 #include "imvk/graph/IR/ImvkInterfaces.h.inc"
 #include "imvk/graph/IR/detail/MLIRHeadersEnd.inc"

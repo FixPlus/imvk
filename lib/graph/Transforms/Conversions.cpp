@@ -16,25 +16,7 @@
 namespace imvk::ir {
 namespace {
 bool blitCompatible(uint32_t source, uint32_t destination) {
-  if (!isSupportedFormat(source) || !isSupportedFormat(destination))
-    return false;
-  auto depth = [](uint32_t value) {
-    auto format = static_cast<vk::Format>(value);
-    for (uint8_t i = 0; i != vk::componentCount(format); ++i)
-      if (std::string_view(vk::componentName(format, i)) == "D")
-        return true;
-    return false;
-  };
-  if (depth(source) || depth(destination))
-    return source == destination;
-  auto numeric = [](uint32_t value) {
-    return std::string_view(
-        vk::componentNumericFormat(static_cast<vk::Format>(value), 0));
-  };
-  for (auto category : {"UINT", "SINT"})
-    if ((numeric(source) == category) != (numeric(destination) == category))
-      return false;
-  return true;
+  return areBlitFormatsCompatible(source, destination);
 }
 const std::vector<uint32_t> &conversionFormats() {
   static const auto formats = [] {
@@ -134,6 +116,9 @@ struct LogicalPass
     bool planned = false;
     this->getOperation()->walk([&](mlir::Operation *operation) {
       planned |= operation->hasAttr("imvk.storage_ids") ||
+                 operation->hasAttr("imvk.storage_roots") ||
+                 operation->hasAttr("imvk.plan_stage") ||
+                 operation->hasAttr("imvk.planned_version") ||
                  operation->hasAttr("imvk.resource_plan");
     });
     if (planned) {
@@ -482,11 +467,17 @@ std::unique_ptr<mlir::Pass> createResolveAssumptionsPass() {
 std::unique_ptr<mlir::Pass> createLowerHalfExtentPass() {
   return std::make_unique<LowerHalfExtent>();
 }
+void registerStoragePasses();
+void registerBarrierPasses();
+void registerMaterializationPasses();
 void registerImvkPasses() {
   mlir::registerPass(createInsertFormatConversionsPass);
   mlir::registerPass(createInsertImageKindConversionsPass);
   mlir::registerPass(createCombineImageConversionsPass);
   mlir::registerPass(createResolveAssumptionsPass);
   mlir::registerPass(createLowerHalfExtentPass);
+  registerStoragePasses();
+  registerBarrierPasses();
+  registerMaterializationPasses();
 }
 } // namespace imvk::ir

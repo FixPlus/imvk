@@ -122,6 +122,9 @@ ImageMetadata ConvertResizeImageOp::getImageMetadata(unsigned) {
 ImageMetadata CopyImageOp::getImageMetadata(unsigned) {
   return imageMetadata(getDestination());
 }
+ImageMetadata BlitImageOp::getImageMetadata(unsigned) {
+  return imageMetadata(getDestination());
+}
 #define IMVK_FORWARD(OP)                                                       \
   ImageMetadata OP::getImageMetadata(unsigned) {                               \
     return imageMetadata(getImage());                                          \
@@ -139,6 +142,7 @@ IMVK_VERSION(ConvertFormatOp, -1)
 IMVK_VERSION(ConvertResizeImageOp, -1)
 IMVK_VERSION(CloneImageOp, -1)
 IMVK_VERSION(CopyImageOp, 1)
+IMVK_VERSION(BlitImageOp, 1)
 IMVK_VERSION(AssumeCompatibleFormatOp, 0)
 IMVK_VERSION(AssumeCompatibleExtentsOp, 0)
 IMVK_VERSION(BarrierOp, 0)
@@ -177,5 +181,16 @@ mlir::LogicalResult BarrierOp::verify() {
        getDestinationScope()->getLayout() != getNewLayout()))
     return emitOpError("barrier access scopes disagree with requested layouts");
   return mlir::success();
+}
+mlir::LogicalResult BlitImageOp::verify() {
+  auto source = imageMetadata(getSource()),
+       destination = imageMetadata(getDestination());
+  for (auto [a, b] : {std::pair{source.layers, destination.layers},
+                      std::pair{source.mips, destination.mips}}) {
+    auto left = integer(a), right = integer(b);
+    if (left && right && left != right)
+      return emitOpError("blit requires matching layer and mip counts");
+  }
+  return verifyImage(*this, destination);
 }
 } // namespace imvk::ir

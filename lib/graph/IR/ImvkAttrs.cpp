@@ -35,6 +35,28 @@ bool isSupportedFormat(uint32_t value) {
   return true;
 }
 
+bool areBlitFormatsCompatible(uint32_t source, uint32_t destination) {
+  if (!isSupportedFormat(source) || !isSupportedFormat(destination))
+    return false;
+  auto depth = [](uint32_t value) {
+    auto format = static_cast<vk::Format>(value);
+    for (uint8_t i = 0; i != vk::componentCount(format); ++i)
+      if (std::string_view(vk::componentName(format, i)) == "D")
+        return true;
+    return false;
+  };
+  if (depth(source) || depth(destination))
+    return source == destination;
+  auto numeric = [](uint32_t value) {
+    return std::string_view(
+        vk::componentNumericFormat(static_cast<vk::Format>(value), 0));
+  };
+  for (auto category : {"UINT", "SINT"})
+    if ((numeric(source) == category) != (numeric(destination) == category))
+      return false;
+  return true;
+}
+
 mlir::LogicalResult
 FormatAttr::verify(llvm::function_ref<mlir::InFlightDiagnostic()> emitError,
                    uint32_t value) {

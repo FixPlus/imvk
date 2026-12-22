@@ -160,3 +160,38 @@ Run the passes in that order. They require logical input and reject frozen
 storage annotations. They do not invoke callbacks or require a Vulkan device.
 Storage planning, synchronization and device validation are subsequent stages;
 conversion output alone is not an executable runtime plan.
+
+## Storage and synchronization plans
+
+`imvk-compile` runs the conversion passes, storage planning, barrier planning and
+final materializability verification. The resulting entry has
+`imvk.plan_stage = "materializable"` and `imvk.planned_version = 1 : i32`.
+`imvk.resource_plan` records allocation IDs, usage, required views and presented
+storage. Per-result `imvk.storage_ids` and `imvk.storage_roots` arrays use -1 for
+non-images and non-roots. Dynamic metadata remains in ordinary SSA operands.
+
+A destructive writer receives separate storage when an older version remains
+readable or exported. Defined contents are preserved with a complete image copy;
+fresh undefined storage needs no pixel copy. Unused writer results retain the
+call's observable effects. Presentation escapes through the end of recording.
+Descriptor consumers remain on regular offscreen storage; a dedicated copy to
+presented storage is inserted when needed.
+
+Fresh conversions become a separate `make_image` allocation and a planned
+`blit_image(source, destination)` update. This lets both image values dominate
+their explicit barriers. Blits retain nearest filtering and complete mip/layer
+coverage. They are backend commands, not shader compilation or LLVM lowering.
+
+`imvk-plan-image-barriers` resolves whole-image transitions over allocation
+aliases. Source scopes accumulate actual readers/writers. Destination scopes
+conservatively cover all command and host stages with memory read/write access;
+this keeps the existing stage/access model without claiming minimal barriers.
+Explicit user transitions remain in the plan. Memory effects additionally name
+the allocation root through the `imvk.image_storage` resource.
+
+Storage and barrier passes verify and reuse intact planned input. They reject
+partial mappings, changed scopes, lost dependencies, conflicting aliases and
+stale usage/view information. Final verification accepts only the implemented
+host arithmetic and image operations, diagnoses input attachments and invalid
+blits/views/presentation metadata, and retains dynamic/device checks for runtime.
+These compiler checks do not establish GPU execution support by themselves.

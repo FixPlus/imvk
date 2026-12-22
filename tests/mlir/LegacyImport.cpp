@@ -4,8 +4,11 @@
 
 #include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
 
+#include "imvk/graph/Transforms/Passes.hpp"
+#include "imvk/graph/Transforms/Storage.hpp"
 #include <mlir/IR/Verifier.h>
 #include <mlir/Parser/Parser.h>
+#include <mlir/Pass/PassManager.h>
 
 namespace imvk::graph {
 namespace {
@@ -100,6 +103,17 @@ TEST(LegacyImport,
   auto parsed = mlir::parseSourceString<mlir::ModuleOp>(text, &context);
   ASSERT_TRUE(parsed);
   EXPECT_TRUE(mlir::succeeded(mlir::verify(*parsed)));
+  mlir::PassManager manager(&context);
+  ir::buildCompilationPipeline(manager);
+  ASSERT_TRUE(mlir::succeeded(manager.run(*parsed)));
+  auto planned =
+      ir::readResourcePlan(parsed->lookupSymbol<mlir::func::FuncOp>("frame"));
+  ASSERT_TRUE(mlir::succeeded(planned));
+  EXPECT_EQ(planned->size(), 3u);
+  EXPECT_EQ(
+      llvm::count_if(*planned,
+                     [](const auto &storage) { return storage.presented; }),
+      1);
 }
 
 TEST(LegacyImport, NamedDynamicSourcesAreNotInvokedDuringImport) {
