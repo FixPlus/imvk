@@ -488,6 +488,10 @@ MaterializationContext::MaterializationContext(
       std::cout << "null\n";
     }
     for (auto &chain : imageChains) {
+      if (chain.presented && !env.engine().swapchain())
+        throw MaterializationError(
+            MaterializationError::Code::unsupportedExecution,
+            "present requires a swapchain");
       assert(!chain.chain.empty());
       auto *def = chain.chain.front().def;
       m_chains[def] = std::move(chain);
