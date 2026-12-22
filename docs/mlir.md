@@ -92,3 +92,49 @@ after a frozen physical plan without recomputing that plan.
 
 The initial persistence contract is versioned text. MLIR's bytecode container
 does not establish compatibility of future imvk dialect semantics.
+
+## Builders and named workloads
+
+`imvk/graph/IR/Builders.hpp` provides `imvk::ir::GraphBuilder`, an owning module
+builder backed directly by MLIR operations. `ExtentValue` pairs components with
+their independent image-kind SSA value. `takeModule()` transfers operation
+ownership while retaining the caller's context lifetime requirement.
+
+```cpp
+mlir::MLIRContext context;
+imvk::ir::GraphBuilder graph(context);
+imvk::ir::WorkloadContract contract{
+    imvk::ir::WorkloadKind::compute, std::nullopt,
+    {imvk::ir::storageImage(true)}, {0}};
+auto declaration = graph.declareWorkload("compute.writer", contract);
+if (mlir::failed(declaration))
+  return;
+auto image = graph.makeImage(graph.extent({16, 16, 1}), graph.format(37));
+auto results = graph.call(*declaration, image);
+if (mlir::failed(results) ||
+    mlir::failed(graph.setOutputs({{"color", results->front()}})))
+  return;
+auto module = graph.takeModule();
+```
+
+Bodyless `imvk.extern` declarations carry the full resource contract. Host,
+render, compute and command calls reference them through MLIR symbol attributes.
+Result mappings name updated operand positions, including sparse descriptor
+positions. Repeated read-only operands are allowed; writable aliases of the same
+logical value are rejected. Host calls remain ordered runtime sources.
+
+`imvk/graph/Workloads.hpp` supplies the runtime `WorkloadRegistry`. Its records
+own context-independent contract descriptions and callback objects. `setScene`
+and `setCompute` adapt existing factories; command factories provide an explicit
+extension path. `snapshot(entry)` resolves and validates every referenced
+factory before invocation or resource creation. A snapshot retains immutable
+records across registry replacement and destruction of the source MLIR context.
+Shared callback captures remain owned; borrowed captures keep their usual caller
+lifetime. A command callback's span is call-local.
+
+During migration, `LegacyImport.hpp` translates a `Workflow` into an owned MLIR
+module. Supply explicit scene, compute and dynamic-source name tables through
+`LegacyImportOptions`. The importer neither invokes nor requires runtime
+factories. It retains no legacy graph pointers, and unknown custom nodes require
+explicit adapters that emit registered MLIR operations. This is a temporary
+one-way API; no MLIR-to-Workflow execution path is provided.
