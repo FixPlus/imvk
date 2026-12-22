@@ -112,12 +112,18 @@ std::optional<std::string> invalidContract(const WorkloadContract &contract) {
         return "invalid channel constraint";
     }
     auto definition = bindingDefinition(binding);
+    constexpr uint32_t writeAccess =
+        VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+        VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT |
+        VK_ACCESS_MEMORY_WRITE_BIT;
     if (bindingWrites(binding)) {
       if (!definition.stages || !definition.access || !definition.usage ||
-          !definition.layout)
+          !definition.layout || !(definition.access & writeAccess))
         return "writable bindings require a complete definition access scope";
-    } else if (definition != ImageAccess{})
-      return "read-only bindings cannot declare a definition scope";
+    } else if (definition != ImageAccess{} ||
+               (bindingUse(binding).access & writeAccess))
+      return "read-only bindings cannot declare writes or a definition scope";
   }
   if (contract.kind == WorkloadKind::render && !attachment)
     return "render workloads require at least one attachment";

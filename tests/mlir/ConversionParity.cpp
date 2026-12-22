@@ -8,6 +8,7 @@
 
 #include "imvk/graph/Transforms/Metadata.hpp"
 #include "imvk/graph/Transforms/Passes.hpp"
+#include "imvk/graph/Transforms/Storage.hpp"
 #include <mlir/Pass/PassManager.h>
 
 namespace imvk::graph {
@@ -108,6 +109,86 @@ TEST(ConversionParity,
     EXPECT_EQ(oldConversions, newConversions);
     EXPECT_EQ(oldSummary, newSummary);
     EXPECT_EQ(newConversions, 1u);
+    auto oldChains = materializeImageValueChains(workflow);
+    mlir::PassManager storageManager(&context);
+    storageManager.addPass(ir::createPlanImageStoragePass());
+    storageManager.addPass(ir::createPlanImageBarriersPass());
+    storageManager.addPass(ir::createVerifyMaterializablePass());
+    ASSERT_TRUE(mlir::succeeded(storageManager.run(**imported)));
+    auto resources = ir::readResourcePlan(entry);
+    ASSERT_TRUE(mlir::succeeded(resources));
+    EXPECT_EQ(oldChains.size(), resources->size());
+    oldSummary.clear();
+    newSummary.clear();
+    for (const auto &chain : oldChains) {
+      const auto &image = chain.imageInfo;
+      oldSummary.push_back(
+          {static_cast<uint32_t>(image.format),
+           static_cast<uint32_t>(image.imageType) + 1,
+           {image.extent.width, image.extent.height, image.extent.depth},
+           image.arrayLayers,
+           image.mipLevels});
+    }
+    for (const auto &resource : *resources) {
+      auto metadata = ir::imageMetadata(resource.root);
+      newSummary.push_back(
+          {*ir::constantFormat(metadata.format),
+           static_cast<uint32_t>(*ir::constantUnsigned(metadata.kind)),
+           *ir::constantExtent(metadata.extent),
+           *ir::constantUnsigned(metadata.layers),
+           *ir::constantUnsigned(metadata.mips)});
+    }
+    EXPECT_EQ(oldSummary, newSummary);
+  }
+}
+
+TEST(ConversionParity,
+     DefinedBranchPreservationMatchesStorageAndFullCopyCounts) {
+  Context legacy;
+  Workflow workflow(legacy);
+  WorkflowBuilder builder(workflow, workflow.end());
+  auto &extent =
+      builder.create<Constant<ExtentsTy>>(VkExtent3D{16, 16, 1})->results()[0];
+  auto &format = builder.create<Constant<FormatTy>>(VK_FORMAT_R8G8B8A8_UNORM)
+                     ->results()[0];
+  auto &layers = builder.create<Constant<IntegerScalarTy>>(3)->results()[0];
+  auto &mips = builder.create<Constant<IntegerScalarTy>>(5)->results()[0];
+  auto &image =
+      builder.create<MakeImage>(extent, format, layers, mips)->results()[0];
+  ComputeContext writer, reader;
+  writer.descriptors.push_back(DescriptorUseInfo::storageImage(true));
+  reader.descriptors.push_back(DescriptorUseInfo::sampledImage());
+  auto &defined =
+      builder.create<ComputePass>(std::array{&image}, writer)->results()[0];
+  auto &updated =
+      builder.create<ComputePass>(std::array{&defined}, writer)->results()[0];
+  builder.create<ComputePass>(std::array{&defined}, reader);
+  builder.create<ComputePass>(std::array{&updated}, reader);
+  LegacyImportOptions options;
+  options.compute = {{&writer, "writer"}, {&reader, "reader"}};
+  mlir::MLIRContext context;
+  auto imported = importWorkflow(workflow, context, options);
+  ASSERT_TRUE(mlir::succeeded(imported));
+  auto oldChains = materializeImageValueChains(workflow);
+  mlir::PassManager manager(&context);
+  ir::buildCompilationPipeline(manager);
+  ASSERT_TRUE(mlir::succeeded(manager.run(**imported)));
+  auto entry = (*imported)->lookupSymbol<mlir::func::FuncOp>("frame");
+  auto resources = ir::readResourcePlan(entry);
+  ASSERT_TRUE(mlir::succeeded(resources));
+  EXPECT_EQ(oldChains.size(), resources->size());
+  size_t oldCopies = 0;
+  for (const auto &node : workflow)
+    oldCopies += isa<Copy<ImageTy>>(&node);
+  auto copies = entry.getOps<ir::CopyImageOp>();
+  EXPECT_EQ(oldCopies,
+            static_cast<size_t>(std::distance(copies.begin(), copies.end())));
+  EXPECT_EQ(oldCopies, 1u);
+  EXPECT_EQ(resources->size(), 2u);
+  for (auto copy : copies) {
+    auto metadata = ir::imageMetadata(copy.getResult());
+    EXPECT_EQ(ir::constantUnsigned(metadata.layers), 3u);
+    EXPECT_EQ(ir::constantUnsigned(metadata.mips), 5u);
   }
 }
 } // namespace

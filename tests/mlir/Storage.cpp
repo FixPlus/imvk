@@ -1,0 +1,418 @@
+#include "imvk/graph/Transforms/Storage.hpp"
+#include "imvk/graph/IR/Builders.hpp"
+#include "imvk/graph/Transforms/Metadata.hpp"
+#include "imvk/graph/Transforms/Passes.hpp"
+#include <gtest/gtest.h>
+#include <mlir/Dialect/Arith/IR/Arith.h>
+#include <mlir/IR/Verifier.h>
+#include <mlir/Parser/Parser.h>
+#include <mlir/Pass/PassManager.h>
+#include <vulkan/vulkan_core.h>
+
+namespace imvk::ir {
+namespace {
+mlir::LogicalResult plan(GraphBuilder &graph, bool barriers = true,
+                         bool final = true) {
+  mlir::PassManager manager(graph.module().getContext());
+  manager.enableVerifier(true);
+  manager.addPass(createPlanImageStoragePass());
+  if (barriers)
+    manager.addPass(createPlanImageBarriersPass());
+  if (barriers && final)
+    manager.addPass(createVerifyMaterializablePass());
+  return manager.run(graph.module());
+}
+mlir::Value fresh(GraphBuilder &graph, uint64_t layers = 1, uint64_t mips = 1) {
+  return graph.makeImage(graph.extent({16, 16, 1}), graph.format(37),
+                         graph.integer(layers), graph.integer(mips));
+}
+mlir::Value write(GraphBuilder &graph, mlir::Value image) {
+  auto declaration = graph.declareWorkload(
+      "writer", {WorkloadKind::compute, {}, {storageImage(true)}, {0}});
+  EXPECT_TRUE(mlir::succeeded(declaration));
+  auto result = graph.call(*declaration, image);
+  EXPECT_TRUE(mlir::succeeded(result));
+  return result->front();
+}
+void read(GraphBuilder &graph, mlir::Value image) {
+  CommandContract binding;
+  binding.use = {VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
+  auto declaration = graph.declareWorkload(
+      "reader", {WorkloadKind::command, {}, {binding}, {}});
+  EXPECT_TRUE(mlir::succeeded(declaration));
+  EXPECT_TRUE(mlir::succeeded(graph.call(*declaration, image)));
+}
+template <typename Op> size_t count(GraphBuilder &graph) {
+  auto operations = graph.entry().getOps<Op>();
+  return static_cast<size_t>(
+      std::distance(operations.begin(), operations.end()));
+}
+std::string text(mlir::ModuleOp module) {
+  std::string result;
+  llvm::raw_string_ostream stream(result);
+  module.print(stream);
+  return result;
+}
+
+TEST(Storage, UndefinedOldVersionEscapesWithoutAPixelCopy) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto original = fresh(graph);
+  auto updated = write(graph, original);
+  ASSERT_TRUE(
+      mlir::succeeded(graph.setOutputs({{"old", original}, {"new", updated}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  EXPECT_NE(*storageId(original), *storageId(updated));
+  EXPECT_EQ(count<CloneImageOp>(graph), 1u);
+  EXPECT_EQ(count<CopyImageOp>(graph), 0u);
+  EXPECT_EQ(readResourcePlan(graph.entry())->size(), 2u);
+}
+
+TEST(Storage, DefinedOldVersionEscapesWithACompleteMipAndLayerCopy) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto original = write(graph, fresh(graph, 3, 5));
+  auto updated = write(graph, original);
+  ASSERT_TRUE(
+      mlir::succeeded(graph.setOutputs({{"old", original}, {"new", updated}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  EXPECT_NE(*storageId(original), *storageId(updated));
+  ASSERT_EQ(count<CopyImageOp>(graph), 1u);
+  auto copy = *graph.entry().getOps<CopyImageOp>().begin();
+  auto metadata = imageMetadata(copy.getResult());
+  EXPECT_EQ(constantUnsigned(metadata.layers), 3u);
+  EXPECT_EQ(constantUnsigned(metadata.mips), 5u);
+  EXPECT_EQ(*storageId(copy.getResult()), *storageId(updated));
+  EXPECT_TRUE(mlir::succeeded(verifyStoragePlan(graph.entry())));
+  EXPECT_TRUE(mlir::succeeded(verifyBarrierPlan(graph.entry())));
+}
+
+TEST(Storage, InterleavedReadersWritersAndExportsPreserveIndependentVersions) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto first = write(graph, fresh(graph));
+  read(graph, first);
+  auto second = write(graph, first);
+  auto third = write(graph, second);
+  read(graph, first);
+  read(graph, second);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs(
+      {{"first", first}, {"second", second}, {"third", third}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  EXPECT_NE(*storageId(first), *storageId(second));
+  EXPECT_NE(*storageId(first), *storageId(third));
+  EXPECT_NE(*storageId(second), *storageId(third));
+  EXPECT_EQ(count<CloneImageOp>(graph), 2u);
+  EXPECT_EQ(count<CopyImageOp>(graph), 2u);
+}
+
+TEST(Storage, IgnoredWriterResultsStillExecuteAndPreserveOlderReaders) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto original = write(graph, fresh(graph));
+  write(graph, original);
+  read(graph, original);
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  EXPECT_EQ(count<ComputePassOp>(graph), 2u);
+  EXPECT_EQ(count<CloneImageOp>(graph), 1u);
+  EXPECT_EQ(count<CopyImageOp>(graph), 1u);
+}
+
+TEST(Storage, SparseReorderedResultsBindTheirOwnUpdatedInputs) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto a = write(graph, fresh(graph)), b = write(graph, fresh(graph));
+  auto readOnly = fresh(graph);
+  auto declaration = graph.declareWorkload(
+      "multi", {WorkloadKind::compute,
+                {},
+                {storageImage(true), sampledImage(VK_SHADER_STAGE_COMPUTE_BIT),
+                 storageImage(true)},
+                {2, 0}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  auto results = graph.call(*declaration, {a, readOnly, b});
+  ASSERT_TRUE(mlir::succeeded(results));
+  ASSERT_TRUE(
+      mlir::succeeded(graph.setOutputs({{"a", a},
+                                        {"b", b},
+                                        {"updated_b", (*results)[0]},
+                                        {"updated_a", (*results)[1]}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto call = mlir::cast<ComputePassOp>((*results)[0].getDefiningOp());
+  EXPECT_EQ(*storageId((*results)[0]), *storageId(call.getInputs()[2]));
+  EXPECT_EQ(*storageId((*results)[1]), *storageId(call.getInputs()[0]));
+  EXPECT_NE(*storageId(a), *storageId((*results)[1]));
+  EXPECT_NE(*storageId(b), *storageId((*results)[0]));
+  EXPECT_EQ(count<CopyImageOp>(graph), 2u);
+}
+
+TEST(Storage, FreshConversionLowersToAllocationAndAnExplicitDestinationBlit) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto source = write(graph, fresh(graph, 2, 3));
+  auto converted = graph.convertResizeImage(source, graph.extent({8, 8, 1}),
+                                            graph.format(97));
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"color", converted}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  ASSERT_EQ(count<BlitImageOp>(graph), 1u);
+  EXPECT_EQ(count<ConvertResizeImageOp>(graph), 0u);
+  auto blit = *graph.entry().getOps<BlitImageOp>().begin();
+  EXPECT_EQ(*storageId(blit.getResult()), *storageId(blit.getDestination()));
+  EXPECT_NE(*storageId(blit.getSource()), *storageId(blit.getDestination()));
+  auto metadata = imageMetadata(blit.getResult());
+  EXPECT_EQ(constantFormat(metadata.format), 97u);
+  EXPECT_EQ(constantExtent(metadata.extent),
+            (std::array<uint32_t, 3>{8, 8, 1}));
+  EXPECT_EQ(constantUnsigned(metadata.layers), 2u);
+  EXPECT_EQ(constantUnsigned(metadata.mips), 3u);
+}
+
+TEST(Storage, DescriptorConsumersStayOffscreenBeforePresentation) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = write(graph, fresh(graph));
+  graph.present(image);
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  EXPECT_EQ(count<CopyImageOp>(graph), 1u);
+  auto resources = readResourcePlan(graph.entry());
+  ASSERT_TRUE(mlir::succeeded(resources));
+  ASSERT_EQ(resources->size(), 2u);
+  EXPECT_FALSE((*resources)[*storageId(image)].presented);
+  auto present = *graph.entry().getOps<PresentOp>().begin();
+  EXPECT_TRUE((*resources)[*storageId(present.getImage())].presented);
+  EXPECT_NE(*storageId(image), *storageId(present.getImage()));
+}
+
+TEST(Storage, PresentationEscapesThroughTheEndOfRecording) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto original = fresh(graph);
+  graph.present(original);
+  auto updated = write(graph, original);
+  read(graph, updated);
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  EXPECT_NE(*storageId(original), *storageId(updated));
+  EXPECT_TRUE(
+      (*readResourcePlan(graph.entry()))[*storageId(original)].presented);
+}
+
+TEST(Storage, ExplicitBarrierRequestsRemainResolvedAndPlanningIsIdempotent) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto initial = fresh(graph);
+  auto requested = graph.barrier(initial, VK_IMAGE_LAYOUT_UNDEFINED,
+                                 VK_IMAGE_LAYOUT_GENERAL);
+  auto output = write(graph, requested);
+  read(graph, output);
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto explicitBarrier = requested.getDefiningOp<BarrierOp>();
+  ASSERT_TRUE(explicitBarrier.getSourceScope());
+  EXPECT_EQ(explicitBarrier.getOldLayout(), VK_IMAGE_LAYOUT_UNDEFINED);
+  EXPECT_EQ(explicitBarrier.getNewLayout(), VK_IMAGE_LAYOUT_GENERAL);
+  auto before = text(graph.module());
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  EXPECT_EQ(text(graph.module()), before);
+  auto parsed = mlir::parseSourceString<mlir::ModuleOp>(before, &context);
+  ASSERT_TRUE(parsed);
+  mlir::PassManager manager(&context);
+  manager.addPass(createPlanImageStoragePass());
+  manager.addPass(createPlanImageBarriersPass());
+  manager.addPass(createVerifyMaterializablePass());
+  ASSERT_TRUE(mlir::succeeded(manager.run(*parsed)));
+  EXPECT_EQ(text(*parsed), before);
+}
+
+TEST(Storage, StaleAndPartialPlansAreRejected) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  write(graph, fresh(graph));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  auto barrier = *graph.entry().getOps<BarrierOp>().begin();
+  barrier.getResult().replaceAllUsesWith(barrier.getImage());
+  barrier.erase();
+  EXPECT_TRUE(mlir::failed(plan(graph)));
+  graph.entry()->removeAttr("imvk.resource_plan");
+  EXPECT_TRUE(mlir::failed(plan(graph, false)));
+}
+
+TEST(Storage, AliasesThroughBarriersCannotHideConflictingWriters) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = fresh(graph);
+  auto alias =
+      graph.barrier(image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  auto declaration = graph.declareWorkload(
+      "alias",
+      {WorkloadKind::compute, {}, {storageImage(), storageImage(true)}, {1}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(graph.call(*declaration, {image, alias})));
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  EXPECT_TRUE(mlir::failed(plan(graph, false)));
+}
+
+TEST(Storage, UnsupportedDynamicArithmeticIsRejectedBeforeRuntime) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto extent = graph.screenExtent();
+  auto sum = graph.builder().create<mlir::arith::AddIOp>(
+      graph.location(), extent.components, extent.components);
+  auto image = graph.makeImage({sum, extent.kind}, graph.format(37));
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"color", image}})));
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  EXPECT_TRUE(mlir::failed(plan(graph)));
+}
+
+TEST(Storage, InvalidBlitSignednessAndPresentationSubresourcesDiagnose) {
+  for (bool present : {false, true}) {
+    mlir::MLIRContext context;
+    GraphBuilder graph(context);
+    if (present)
+      graph.present(fresh(graph, 1, 2));
+    else {
+      auto source =
+          graph.makeImage(graph.extent({16, 16, 1}), graph.format(98));
+      auto converted = graph.convertFormat(source, graph.format(37));
+      ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"color", converted}})));
+    }
+    mlir::ScopedDiagnosticHandler handler(
+        &context, [](mlir::Diagnostic &) { return mlir::success(); });
+    EXPECT_TRUE(mlir::failed(plan(graph)));
+  }
+}
+
+TEST(Storage, ReadScopesAccumulateBeforeTheNextWriter) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = write(graph, fresh(graph));
+  for (auto [name, stages] :
+       {std::pair{"compute.read",
+                  uint32_t{VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT}},
+        std::pair{"fragment.read",
+                  uint32_t{VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT}}}) {
+    CommandContract binding;
+    binding.use = {stages, VK_ACCESS_SHADER_READ_BIT,
+                   VK_IMAGE_USAGE_STORAGE_BIT, VK_IMAGE_LAYOUT_GENERAL};
+    auto declaration =
+        graph.declareWorkload(name, {WorkloadKind::command, {}, {binding}, {}});
+    ASSERT_TRUE(mlir::succeeded(declaration));
+    ASSERT_TRUE(mlir::succeeded(graph.call(*declaration, image)));
+  }
+  auto output = write(graph, image);
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto call = output.getDefiningOp<ComputePassOp>();
+  auto barrier = call.getInputs()[0].getDefiningOp<BarrierOp>();
+  ASSERT_TRUE(barrier);
+  EXPECT_EQ(barrier.getSourceScope()->getStages(),
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+  EXPECT_EQ(barrier.getSourceScope()->getAccess(), VK_ACCESS_SHADER_READ_BIT);
+  EXPECT_EQ(count<CopyImageOp>(graph), 0u);
+}
+
+TEST(Storage, CompatibleRepeatedReadOnlyViewsShareOneStorage) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = fresh(graph);
+  auto first = sampledImage(VK_SHADER_STAGE_COMPUTE_BIT);
+  auto second = first;
+  first.view = ViewType::twoD;
+  second.view = ViewType::twoDArray;
+  auto declaration = graph.declareWorkload(
+      "read.views", {WorkloadKind::compute, {}, {first, second}, {}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(graph.call(*declaration, {image, image})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto resources = readResourcePlan(graph.entry());
+  ASSERT_TRUE(mlir::succeeded(resources));
+  ASSERT_EQ(resources->size(), 1u);
+  EXPECT_EQ((*resources)[0].views,
+            (llvm::SmallVector<ViewType>{ViewType::twoD, ViewType::twoDArray}));
+}
+
+TEST(Storage, ConflictingReadOnlyLayoutsAreRejected) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = fresh(graph);
+  auto declaration = graph.declareWorkload(
+      "read.conflict",
+      {WorkloadKind::compute,
+       {},
+       {sampledImage(VK_SHADER_STAGE_COMPUTE_BIT), storageImage()},
+       {}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(graph.call(*declaration, {image, image})));
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  EXPECT_TRUE(mlir::failed(plan(graph)));
+}
+
+TEST(Storage, PlannedBarrierScopeEditsAreRejected) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  write(graph, fresh(graph));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto barrier = *graph.entry().getOps<BarrierOp>().begin();
+  barrier.setDestinationScopeAttr(
+      ImageAccessAttr::get(&context, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, 0,
+                           barrier.getNewLayout()));
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  EXPECT_TRUE(mlir::failed(plan(graph)));
+}
+
+TEST(Storage, RecompilingTheSameLogicalModuleProducesAStablePlan) {
+  mlir::MLIRContext context;
+  GraphBuilder source(context);
+  auto image = write(source, fresh(source));
+  auto updated = write(source, image);
+  ASSERT_TRUE(
+      mlir::succeeded(source.setOutputs({{"old", image}, {"new", updated}})));
+  auto logical = text(source.module());
+  std::string firstPlan;
+  for (unsigned iteration = 0; iteration != 2; ++iteration) {
+    auto parsed = mlir::parseSourceString<mlir::ModuleOp>(logical, &context);
+    ASSERT_TRUE(parsed);
+    mlir::PassManager manager(&context);
+    buildCompilationPipeline(manager);
+    ASSERT_TRUE(mlir::succeeded(manager.run(*parsed)));
+    if (!iteration)
+      firstPlan = text(*parsed);
+    else
+      EXPECT_EQ(text(*parsed), firstPlan);
+  }
+  EXPECT_EQ(text(source.module()), logical);
+}
+
+TEST(Storage, PlannedMemoryEffectsIdentifyTheSharedAllocationRoot) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = fresh(graph);
+  auto first = write(graph, image);
+  auto second = write(graph, first);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"color", second}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto resources = readResourcePlan(graph.entry());
+  ASSERT_TRUE(mlir::succeeded(resources));
+  ASSERT_EQ(resources->size(), 1u);
+  auto root = resources->front().root;
+  for (auto call : graph.entry().getOps<ComputePassOp>()) {
+    llvm::SmallVector<mlir::MemoryEffects::EffectInstance> effects;
+    mlir::cast<mlir::MemoryEffectOpInterface>(call.getOperation())
+        .getEffects(effects);
+    bool foundWrite = false;
+    for (const auto &effect : effects)
+      if (effect.getResource() == ImageStorageResource::get()) {
+        EXPECT_EQ(effect.getValue(), root);
+        foundWrite |= mlir::isa<mlir::MemoryEffects::Write>(effect.getEffect());
+      }
+    EXPECT_TRUE(foundWrite);
+  }
+}
+} // namespace
+} // namespace imvk::ir

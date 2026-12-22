@@ -41,7 +41,7 @@ def Imvk_InferImageKindOp : Imvk_Op<"infer_image_kind", [Pure]> {
   let assemblyFormat = "$extent attr-dict `:` type($extent)";
   let hasFolder = 1;
 }
-def Imvk_MakeImageOp : Imvk_ImageOp<"make_image", [MemoryEffects<[MemAlloc]>]> {
+def Imvk_MakeImageOp : Imvk_ImageOp<"make_image", [DeclareOpInterfaceMethods<MemoryEffectsOpInterface>]> {
   let arguments = (ins Imvk_Extent:$extent, Imvk_Format:$format,
     I64:$layers, I64:$mips, I32:$kind);
   let hasVerifier = 1;
@@ -59,7 +59,7 @@ def Imvk_ImageLayersOp : Imvk_ImageQuery<"image_layers", I64>;
 def Imvk_ImageMipsOp : Imvk_ImageQuery<"image_mips", I64>;
 
 class Imvk_ImageTransform<string mnemonic> : Imvk_ImageOp<mnemonic,
-  [MemoryEffects<[MemAlloc, MemRead<Imvk_CommandResource>, MemWrite<Imvk_CommandResource>]>]>;
+  [DeclareOpInterfaceMethods<MemoryEffectsOpInterface>]>;
 def Imvk_ResizeImageOp : Imvk_ImageTransform<"resize_image"> {
   let arguments = (ins Imvk_Image:$image, Imvk_Extent:$extent, I32:$kind);
   let hasVerifier = 1;
@@ -72,12 +72,19 @@ def Imvk_ConvertResizeImageOp : Imvk_ImageTransform<"convert_resize_image"> {
     Imvk_Format:$format, I32:$kind);
   let hasVerifier = 1;
 }
-def Imvk_CloneImageOp : Imvk_ImageOp<"clone_image", [MemoryEffects<[MemAlloc]>]> {
+def Imvk_CloneImageOp : Imvk_ImageOp<"clone_image", [DeclareOpInterfaceMethods<MemoryEffectsOpInterface>]> {
   let summary = "Fresh matching storage with undefined contents; no pixel copy";
   let arguments = (ins Imvk_Image:$image);
 }
 def Imvk_CopyImageOp : Imvk_ImageOp<"copy_image", [
-  MemoryEffects<[MemRead<Imvk_CommandResource>, MemWrite<Imvk_CommandResource>]>]> {
+  DeclareOpInterfaceMethods<MemoryEffectsOpInterface>]> {
+  let arguments = (ins Imvk_Image:$source, Imvk_Image:$destination);
+  let hasVerifier = 1;
+}
+
+def Imvk_BlitImageOp : Imvk_ImageOp<"blit_image", [
+  DeclareOpInterfaceMethods<MemoryEffectsOpInterface>]> {
+  let summary = "Planned nearest-filter blit into explicit existing storage";
   let arguments = (ins Imvk_Image:$source, Imvk_Image:$destination);
   let hasVerifier = 1;
 }
@@ -88,14 +95,15 @@ def Imvk_AssumeCompatibleExtentsOp : Imvk_ImageOp<"assume_compatible_extents", [
   let arguments = (ins Imvk_Image:$image);
 }
 def Imvk_BarrierOp : Imvk_ImageOp<"barrier", [
-  MemoryEffects<[MemRead<Imvk_CommandResource>, MemWrite<Imvk_CommandResource>]>]> {
+  DeclareOpInterfaceMethods<MemoryEffectsOpInterface>]> {
+  let summary = "Whole-image memory dependency and layout transition";
   let arguments = (ins Imvk_Image:$image, I32Attr:$old_layout, I32Attr:$new_layout,
     OptionalAttr<Imvk_ImageAccessAttr>:$source_scope,
     OptionalAttr<Imvk_ImageAccessAttr>:$destination_scope);
   let hasVerifier = 1;
 }
 def Imvk_PresentOp : Imvk_Op<"present", [
-  MemoryEffects<[MemWrite<Imvk_CommandResource>, MemRead<Imvk_RuntimeResource>]>]> {
+  DeclareOpInterfaceMethods<MemoryEffectsOpInterface>]> {
   let arguments = (ins Imvk_Image:$image);
   let assemblyFormat = "$image attr-dict `:` type($image)";
 }
@@ -133,7 +141,7 @@ def Imvk_HostCallOp : Imvk_CallOp<"host_call", [
 class Imvk_ImageCallOp<string name> : Imvk_CallOp<name, [
   DeclareOpInterfaceMethods<Imvk_ImageMetadataOpInterface>,
   DeclareOpInterfaceMethods<Imvk_ImageVersionOpInterface>,
-  MemoryEffects<[MemRead<Imvk_CommandResource>, MemWrite<Imvk_CommandResource>]>]>;
+  DeclareOpInterfaceMethods<MemoryEffectsOpInterface>]>;
 def Imvk_RenderPassOp : Imvk_ImageCallOp<"render_pass">;
 def Imvk_ComputePassOp : Imvk_ImageCallOp<"compute_pass">;
 def Imvk_CommandCallOp : Imvk_ImageCallOp<"command_call">;
