@@ -69,3 +69,21 @@ The GPU preset requires a Vulkan 1.3 device and validation layers; the Linux Nix
 GPU check supplies a pinned test-only Mesa ICD. Examples and tests default off
 when imvk is added as a subdirectory, unless the parent explicitly chooses them.
 The presets deliberately enable tests and disable examples/shaders.
+
+## Warnings and formatting
+
+`-DIMVK_DEVELOPER_WARNINGS=ON` applies `/W4 /permissive-` on MSVC or
+`-Wall -Wextra -Wpedantic` on GCC/Clang to first-party targets only. These flags
+are opt-in, are not exported to consumers and do not make dependency warnings
+fatal. Legacy unused-parameter/conversion warnings may remain.
+
+Formatting is pinned to clang-format **19.1.7** from the locked Nixpkgs
+`llvmPackages_19.clang-tools`. In `nix develop` run:
+
+```sh
+python3 nix/scripts/check-format.py
+python3 nix/scripts/check-format.py --write
+```
+
+The `formatting` flake check verifies first-party include/lib/tests sources and
+rejects a different formatter version. It excludes third-party sources.

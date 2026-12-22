@@ -1,5 +1,11 @@
 #pragma once
 
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+
 #include "imvk/graph/Types.hpp"
 #include <boost/container_hash/hash.hpp>
 

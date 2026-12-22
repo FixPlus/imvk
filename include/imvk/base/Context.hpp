@@ -1,4 +1,8 @@
 #pragma once
+
+#include <memory>
+#include <unordered_map>
+
 #include <imvk/base/Queue.hpp>
 #include <imvk/base/Utils.hpp>
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <utility>
+
 #include "vkw/Queue.hpp"
 #include <mutex>
 #include <optional>
@@ -36,9 +38,9 @@ public:
     auto &get() const { return m_queue; }
 
   private:
-    HandedQueue(vkw::Queue &queue) : m_queue(queue){};
+    HandedQueue(vkw::Queue &queue) : m_queue(queue) {};
     HandedQueue(vkw::Queue &queue, std::unique_lock<std::mutex> &&lock)
-        : m_queue(queue), m_lock(std::move(lock)){};
+        : m_queue(queue), m_lock(std::move(lock)) {};
     friend class Queue;
     vkw::Queue &m_queue;
     std::optional<std::unique_lock<std::mutex>> m_lock;

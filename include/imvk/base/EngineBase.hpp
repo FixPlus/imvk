@@ -1,5 +1,14 @@
 #pragma once
 
+#include <concepts>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <ranges>
+#include <utility>
+#include <vector>
+
 #include "imvk/base/Context.hpp"
 #include "imvk/base/Frame.hpp"
 #include "imvk/base/detail/Completion.hpp"
@@ -59,7 +68,7 @@ public:
         m_commandPool(ctx.device(),
                       VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
                       m_queue.get().acquire().get().family().index()),
-        m_dummy(ctx.device()){};
+        m_dummy(ctx.device()) {};
 
   Context &context() const { return m_context; }
   auto &commandPool() { return m_commandPool; }

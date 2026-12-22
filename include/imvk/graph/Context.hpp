@@ -1,5 +1,13 @@
 #pragma once
 
+#include <concepts>
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <ostream>
+#include <span>
+#include <utility>
+
 #include "imvk/graph/Node.hpp"
 #include <unordered_set>
 #include <vector>
