@@ -9,3 +9,5 @@ Testing/
 result*
 .plan
 /examples/data/
+
+CMakeUserPresets.json
