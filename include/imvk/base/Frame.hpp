@@ -1,5 +1,7 @@
 #pragma once
 
+#include <utility>
+
 #include <boost/intrusive_ptr.hpp>
 
 #include <memory>

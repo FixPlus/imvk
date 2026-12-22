@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cassert>
+#include <iterator>
+
 #include <concepts>
 #include <cstddef>
 #include <memory>

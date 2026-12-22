@@ -1,5 +1,10 @@
 #pragma once
 
+#include <algorithm>
+#include <cassert>
+#include <cstddef>
+#include <functional>
+
 #include <concepts>
 #include <iterator>
 #include <memory>

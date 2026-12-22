@@ -1,5 +1,6 @@
 #include "imvk/base/Object.hpp"
 #include "imvk/base/Utils.hpp"
+#include <array>
 #include <memory>
 #include <string>
 
