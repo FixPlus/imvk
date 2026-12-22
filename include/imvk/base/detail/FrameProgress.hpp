@@ -1,7 +1,8 @@
 #pragma once
 #include "imvk/base/Frame.hpp"
+#include <boost/container/flat_map.hpp>
+#include <boost/container/small_vector.hpp>
 #include <limits>
-#include <map>
 #include <stdexcept>
 
 namespace imvk::detail {
@@ -46,6 +47,6 @@ private:
   }
   FrameID m_last = 0;
   FrameID m_completed = 0;
-  std::map<FrameID, State> m_active;
+  boost::container::small_flat_map<FrameID, State, 4> m_active;
 };
 } // namespace imvk::detail
