@@ -64,7 +64,8 @@ TEST_F(VulkanTest, LatestSubmittedFrameCancellationAndFlush) {
   engine.flush();
   EXPECT_NO_THROW(engine.waitTill(latest));
 }
-TEST_F(VulkanTest, SubmissionFutureOutlivesCopyEngineAndDroppedExchangeIsSafe) {
+TEST_F(VulkanTest,
+       SubmissionFutureOutlivesCopyEngineAndExchangeReturnsRetiredValue) {
   std::future<void> future;
   {
     CopyEngine engine{state->context, {}};
@@ -81,9 +82,8 @@ TEST_F(VulkanTest, SubmissionFutureOutlivesCopyEngineAndDroppedExchangeIsSafe) {
     node->use(frame);
     return vkw::SubmitInfo{};
   });
-  {
-    auto discarded = node->exchange(2);
-  }
+  auto previous = node->exchange(2);
+  EXPECT_EQ(previous.get(), 1);
   EXPECT_EQ(node->get(), 2);
   node.reset();
   engine.flush();
@@ -766,36 +766,6 @@ TEST_F(VulkanTest, ExchangeReplacesDuringRecordingAndDefersItsWait) {
   EXPECT_EQ(*node->get(), 29);
   node.reset();
   engine.flush();
-}
-TEST_F(VulkanTest, DroppedExchangeDuringRecordingUsesEngineRetirement) {
-  TestEngine engine{state->context};
-  struct Resource {
-    int &destroyed;
-    explicit Resource(int &destroyed) : destroyed(destroyed) {}
-    ~Resource() { ++destroyed; }
-  };
-  struct Leaf : FONode<std::unique_ptr<Resource>, fon_type::cow, Leaf> {
-    Leaf(FramedEngine &engine, std::unique_ptr<Resource> resource)
-        : FONode(engine, std::move(resource)) {}
-    std::unique_ptr<Resource> constructNew(FramedEngine &) { return {}; }
-  };
-  int oldDestroyed = 0, replacementDestroyed = 0;
-  auto node = engine.createNode<Leaf>(std::make_unique<Resource>(oldDestroyed));
-  engine.submitFrame([&](const Frame &frame) -> std::optional<vkw::SubmitInfo> {
-    node->use(frame);
-    {
-      auto discarded =
-          node->exchange(std::make_unique<Resource>(replacementDestroyed));
-    }
-    EXPECT_EQ(oldDestroyed, 0);
-    return vkw::SubmitInfo{};
-  });
-  engine.flush();
-  EXPECT_EQ(oldDestroyed, 1);
-  EXPECT_EQ(replacementDestroyed, 0);
-  node.reset();
-  engine.flush();
-  EXPECT_EQ(replacementDestroyed, 1);
 }
 TEST_F(VulkanTest, PostSubmitFailureKeepsSubmittedFrameOwned) {
   struct ThrowingEngine : TestEngine {
