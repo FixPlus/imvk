@@ -11,6 +11,8 @@ Dear ImGui example application and CTest-based graph pass tests.
 
 - CMake 3.25 or newer and a C++23-capable compiler
 - CMake packages for `vkw` 0.0.4+ and Boost 1.91
+- For tests: an installed GoogleTest CMake package, or an offline source tree
+  supplied through `IMVK_GOOGLETEST_SOURCE_DIR`; Nix supplies its pinned package
 - For tests: GoogleTest (`GTest` CMake package), or an offline source tree via
   `-DIMVK_GOOGLETEST_SOURCE_DIR=<path>`; tests never download dependencies.
 - For examples: Python 3 (host interpreter for generated demo assets), GLFW 3.3+,
