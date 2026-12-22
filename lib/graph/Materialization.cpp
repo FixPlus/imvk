@@ -419,10 +419,18 @@ void MaterializationContext::materializeImageChain(Value &val,
   auto &chain = m_chains.at(&val);
   assert(!chain.chain.empty());
   auto viewInfo = chain.chain.front().viewInfo;
-  auto view = createImageView(*this, image, viewInfo);
+  MatImageView view;
+  constexpr VkImageUsageFlags viewUsage =
+      VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
+      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+      VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+      VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+  if (chain.imageInfo.usage & viewUsage)
+    view = createImageView(*this, image, viewInfo);
   for (auto &&c : chain.chain) {
     std::get<MatMap<MatImage>>(m_mats)[c.def] = image;
-    std::get<MatMap<MatImageView>>(m_mats)[c.def] = view;
+    if (view)
+      std::get<MatMap<MatImageView>>(m_mats)[c.def] = view;
   }
 }
 void MaterializationContext::materializeNode(Node &n, MatNode &&action) {

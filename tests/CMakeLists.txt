@@ -57,5 +57,6 @@ if(IMVK_BUILD_GPU_TESTS)
   target_link_libraries(imvk_gpu_tests PRIVATE imvk GTest::gtest_main)
   gtest_add_tests(TARGET imvk_gpu_tests SOURCES gpu/Runtime.cpp
                   TEST_PREFIX "imvk.gpu." TEST_LIST cases)
-  set_tests_properties(${cases} PROPERTIES LABELS "gpu;validation" TIMEOUT 60)
+  set_tests_properties(${cases} PROPERTIES LABELS "gpu;validation" TIMEOUT 60
+    ENVIRONMENT "VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT")
 endif()
