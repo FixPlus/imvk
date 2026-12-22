@@ -13,16 +13,18 @@ vkw::Semaphore SSemaphoreImpl::constructOne(FramedEngine &engine,
 GraphicsEngine::GraphicsEngine(Context &context,
                                const GraphicsEngineCreateInfo &CI)
     : FramedEngine(context,
-                   QueueCapsInfo{.present = true,
+                   QueueCapsInfo{.present = CI.swapchainFactory != nullptr,
                                  .graphics = true,
                                  .compute = true,
                                  .transfer = true},
-                   CI.maxFramesInFlight),
-      m_swapchainFactory(*CI.swapchainFactory),
-      m_swapchainUsage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT), m_swapchain(*this),
-      m_renderComplete(*this, m_swapchain), m_presentComplete(*this) {
-  assert(CI.maxFramesInFlight);
-}
+                   CI.maxFramesInFlight ? CI.maxFramesInFlight : 2),
+      m_swapchainFactory(CI.swapchainFactory),
+      m_swapchainUsage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT),
+      m_swapchain(CI.swapchainFactory ? Swapchain{*this} : Swapchain{nullptr}),
+      m_renderComplete(CI.swapchainFactory ? SSemaphore{*this, m_swapchain}
+                                           : SSemaphore{nullptr}),
+      m_presentComplete(CI.swapchainFactory ? Semaphore{*this}
+                                            : Semaphore{nullptr}) {}
 
 bool GraphicsEngine::m_aquireSwapchainImage(const Frame &frame) {
   if (m_needToRecreateSwapchain && !m_surface_minimized()) {
@@ -54,7 +56,7 @@ bool GraphicsEngine::m_aquireSwapchainImage(const Frame &frame) {
 
 bool GraphicsEngine::m_surface_minimized() {
   auto extents =
-      m_swapchainFactory.getSurface()
+      m_swapchainFactory->getSurface()
           .getSurfaceCapabilities(context().device().physicalDevice())
           .currentExtent;
   return extents.width == 0 || extents.height == 0;
@@ -63,6 +65,8 @@ bool GraphicsEngine::m_surface_minimized() {
 GraphicsEngine::~GraphicsEngine() = default;
 
 void GraphicsEngine::postSubmit(const Frame &frame) {
+  if (!m_swapchainFactory)
+    return;
   auto presentInfo =
       vkw::PresentInfo{swapchain()->use(frame), m_renderComplete->use(frame)};
   queue().acquire().get().present(presentInfo);

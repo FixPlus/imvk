@@ -34,6 +34,9 @@ bool Constant<ExtentsTy>::materialize(MaterializationContext &ctx) {
 bool ScreenExtents::materialize(MaterializationContext &ctx) {
   auto &engine = ctx.env().engine();
   auto swapchain = engine.swapchain();
+  if (!swapchain)
+    throw MaterializationError(MaterializationError::Code::unsupportedExecution,
+                               "screen extents require a swapchain");
   ctx.materialize<MatExtents>(
       results().front(),
       MatExtents(

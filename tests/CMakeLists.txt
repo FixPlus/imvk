@@ -53,9 +53,9 @@ add_imvk_base_test(component_status ComponentStatus.cpp)
 
 option(IMVK_BUILD_GPU_TESTS "Build validation-enabled Vulkan integration tests" OFF)
 if(IMVK_BUILD_GPU_TESTS)
-  add_executable(imvk_gpu_tests gpu/DescriptorPool.cpp)
+  add_executable(imvk_gpu_tests gpu/Runtime.cpp)
   target_link_libraries(imvk_gpu_tests PRIVATE imvk GTest::gtest_main)
-  gtest_add_tests(TARGET imvk_gpu_tests SOURCES gpu/DescriptorPool.cpp
+  gtest_add_tests(TARGET imvk_gpu_tests SOURCES gpu/Runtime.cpp
                   TEST_PREFIX "imvk.gpu." TEST_LIST cases)
   set_tests_properties(${cases} PROPERTIES LABELS "gpu;validation" TIMEOUT 60)
 endif()

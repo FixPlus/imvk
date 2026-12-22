@@ -17,11 +17,11 @@ struct GraphicsEngineCreateInfo {
   /// swapchain. User must provide their implementation of this interface. Pass
   /// null for no swapchain. Without swapchain engine won't be able to perform
   /// present operations.
-  SwapchainFactory *swapchainFactory;
+  SwapchainFactory *swapchainFactory = nullptr;
 
   /// @brief Number of frames in flight to allocate resources to. Pass 0 for
   /// auto.
-  unsigned maxFramesInFlight;
+  unsigned maxFramesInFlight = 2;
 };
 
 class SemaphoreImpl final
@@ -79,6 +79,14 @@ public:
   }
   const Swapchain &swapchain() const { return m_swapchain; }
   void submitFrame(auto &&frameRecord) {
+    if (!m_swapchainFactory) {
+      FramedEngine::submitFrame(
+          [&](const Frame &frame) -> std::optional<vkw::SubmitInfo> {
+            return std::invoke(std::forward<decltype(frameRecord)>(frameRecord),
+                               frame);
+          });
+      return;
+    }
     FramedEngine::submitFrame(
         [&](const Frame &frame) -> std::optional<vkw::SubmitInfo> {
           if (!m_aquireSwapchainImage(frame))
@@ -97,6 +105,8 @@ public:
   /// but rather delays it to next aquire image event.
   /// @param newUsage new usage flags.
   void setSwapchainUsage(VkImageUsageFlags newUsage) {
+    if (!m_swapchainFactory)
+      throw std::logic_error("offscreen engine has no swapchain");
     if (m_swapchainUsage != newUsage) {
       m_swapchainUsage = newUsage;
       m_needToRecreateSwapchain = true;
@@ -113,7 +123,7 @@ private:
   vkw::SwapChain m_createSwapchain();
   friend class SwapchainImpl;
 
-  SwapchainFactory &m_swapchainFactory;
+  SwapchainFactory *m_swapchainFactory;
   VkImageUsageFlags m_swapchainUsage;
   Swapchain m_swapchain;
   SSemaphore m_renderComplete;

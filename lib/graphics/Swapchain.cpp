@@ -8,9 +8,11 @@
 
 namespace imvk {
 vkw::SwapChain GraphicsEngine::m_createSwapchain() {
+  if (!m_swapchainFactory)
+    throw std::logic_error("offscreen engine has no swapchain");
   auto &device = context().device();
   auto swapchain = vkw::SwapChain(device, [&]() {
-    auto CICopy = m_swapchainFactory.getCreateInfo(device);
+    auto CICopy = m_swapchainFactory->getCreateInfo(device);
     CICopy.pNext = nullptr;
     CICopy.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     CICopy.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;

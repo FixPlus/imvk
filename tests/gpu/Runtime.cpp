@@ -213,3 +213,37 @@ TEST_F(VulkanTest, SharedConflictingSparseAndOversizedSetLayoutsAreHandled) {
                std::out_of_range);
 }
 } // namespace imvk::test
+
+#include "imvk/graph/Nodes.hpp"
+namespace imvk::test {
+TEST_F(VulkanTest, OffscreenGraphicsRunsCompiledGraphAndRepeatedFrames) {
+  GraphicsEngine engine{state->context,
+                        {.swapchainFactory = nullptr, .maxFramesInFlight = 0}};
+  EXPECT_FALSE(engine.swapchain());
+  EXPECT_EQ(engine.getFIFCount(), 2);
+  graph::MaterializationEnvironment environment{engine};
+  graph::Context context;
+  auto source = std::make_unique<graph::Workflow>(context);
+  graph::WorkflowBuilder builder{*source, source->end()};
+  builder.create<graph::Constant<graph::IntegerScalarTy>>(42);
+  graph::MaterializationContext materialization{environment, *source};
+  source.reset();
+  const auto &result = materialization.workflow().begin()->results().front();
+  EXPECT_EQ(materialization.get<graph::MatIntegerScalar>(result)->get(), 42);
+  std::vector<vkw::PrimaryCommandBuffer> commands;
+  for (int i = 0; i < 10; ++i) {
+    engine.submitFrame([&](const Frame &frame) {
+      auto &buffer = commands.emplace_back(engine.commandPool());
+      {
+        vkw::BufferRecorder recorder{
+            buffer, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+        materialization.run(recorder, frame);
+      }
+      vkw::SubmitInfo info;
+      info.addCommands(buffer);
+      return info;
+    });
+  }
+  engine.flush();
+}
+} // namespace imvk::test
