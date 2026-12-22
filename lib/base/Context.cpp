@@ -1,5 +1,7 @@
 #include "imvk/base/Context.hpp"
 
+#include <boost/scope/scope_fail.hpp>
+
 #include <iostream>
 #include <numeric>
 
@@ -155,12 +157,8 @@ Queue &Context::m_allocateQueue(unsigned queueFamilyIndex,
       vkw::Queue(m_device, queueFamilyIndex, queueIndex), false);
   auto *pQueue = owned.get();
   m_queueStorage.emplace(pQueue, std::move(owned));
-  try {
-    queueMap.emplace(queueIndex, std::make_pair(pQueue, 1u));
-  } catch (...) {
-    m_queueStorage.erase(pQueue);
-    throw;
-  }
+  boost::scope::scope_fail rollback{[&] { m_queueStorage.erase(pQueue); }};
+  queueMap.emplace(queueIndex, std::make_pair(pQueue, 1u));
   return *pQueue;
 }
 
