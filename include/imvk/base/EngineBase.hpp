@@ -8,6 +8,7 @@
 #include <iterator>
 #include <stop_token>
 #include <thread>
+#include <type_traits>
 
 #include <concepts>
 #include <functional>
@@ -54,18 +55,19 @@ private:
     Context &m_context;
     Queue &m_queue;
   };
-  struct OneTimeSubmit {
-    OneTimeSubmit(EngineBase &engine, std::shared_ptr<void> keepAlive)
+  template <typename Retained> struct OneTimeSubmit {
+    template <typename Resource>
+    OneTimeSubmit(EngineBase &engine, Resource &&keepAlive)
         : pool{engine.m_context.get().device(),
                VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
                engine.m_queue.get().acquire().get().family().index()},
           buffer{pool}, fence{engine.m_context.get().device()},
-          retained(std::move(keepAlive)) {}
+          retained(std::forward<Resource>(keepAlive)) {}
     void wait() { fence.wait(); }
     vkw::CommandPool pool;
     vkw::PrimaryCommandBuffer buffer;
     vkw::Fence fence;
-    std::shared_ptr<void> retained;
+    Retained retained;
   };
 
 public:
@@ -88,10 +90,12 @@ public:
   /// so the engine may be destroyed first. Calls on one engine are serialized
   /// by the caller. keepAlive retains any workload resources through
   /// completion.
+  template <typename Retained = std::nullptr_t>
   std::future<void> oneTimeSubmit(auto &&recorder,
-                                  std::shared_ptr<void> keepAlive = {}) {
-    auto completion = std::make_shared<detail::Completion<OneTimeSubmit>>(
-        *this, std::move(keepAlive));
+                                  Retained &&keepAlive = nullptr) {
+    using Submission = OneTimeSubmit<std::decay_t<Retained>>;
+    auto completion = std::make_shared<detail::Completion<Submission>>(
+        *this, std::forward<Retained>(keepAlive));
     auto result =
         std::async(std::launch::deferred, [completion] { completion->wait(); });
     auto &submission = completion->value();

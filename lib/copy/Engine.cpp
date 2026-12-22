@@ -15,13 +15,13 @@ std::future<void> CopyEngine::copy(std::unique_ptr<Workload> &&command) {
 
   if (!command)
     throw std::invalid_argument("CopyEngine::copy requires a workload");
-  auto retained = std::shared_ptr<Workload>(std::move(command));
+  auto *workload = command.get();
   return oneTimeSubmit(
-      [&retained](auto &recorder) {
+      [workload](auto &recorder) {
         auto transfer = recorder.beginTransferPass();
-        retained->record(transfer);
+        workload->record(transfer);
       },
-      retained);
+      std::move(command));
 }
 
 } // namespace imvk
