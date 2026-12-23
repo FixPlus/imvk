@@ -12,6 +12,30 @@ struct Node final : FONodeBase {
   bool isUsed(const Frame &) const override { return false; }
   void markUsed(const Frame &) override {}
 };
+struct Reconstructible final : FOReconstructible {
+  explicit Reconstructible(FOUses &&uses = {})
+      : FOReconstructible(true, std::move(uses)) {}
+  unsigned constructions = 0, destructions = 0;
+  void onConstruct() override { ++constructions; }
+  void onDestruct(bool) override { ++destructions; }
+  void onUse(const Frame &) override {}
+  bool isUsed(const Frame &) const override { return false; }
+  void markUsed(const Frame &) override {}
+};
+TEST(ObjectTraversal, RepeatedInvalidationDestroysEachPayloadOnce) {
+  Ref<Reconstructible> first{new Reconstructible}, second{new Reconstructible};
+  Ref<Reconstructible> image{new Reconstructible{FOUses{first, second}}};
+  image->construct();
+  EXPECT_EQ(image->constructions, 1u);
+  first->destroy();
+  second->destroy();
+  image->destroy();
+  EXPECT_EQ(image->destructions, 1u);
+  image->construct();
+  EXPECT_EQ(image->constructions, 2u);
+  image->destroy();
+  EXPECT_EQ(image->destructions, 2u);
+}
 TEST(ObjectTraversal, WideAndDeepDependencyGraphsSurviveStackGrowth) {
   std::vector<Ref<Node>> nodes;
   nodes.emplace_back(new Node);

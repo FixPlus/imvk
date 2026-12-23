@@ -305,6 +305,8 @@ public:
       : FONodeBase(std::move(uses)), destroyed(initDestroyed) {}
 
   void destroy(bool immediate = false) noexcept {
+    if (destroyed)
+      return;
     users_topological_traverse<FOReconstructible>(
         /* reverse */
         true, [](auto &u, auto &v) { return !v.isDestroyed(); },
