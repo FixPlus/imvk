@@ -39,3 +39,11 @@ function(imvk_add_example NAME)
 endfunction(imvk_add_example)
 
 imvk_add_example(hello_world)
+if(BUILD_TESTING AND IMVK_BUILD_GPU_TESTS AND IMVK_BUILD_MLIR_COMPILER)
+  add_test(NAME imvk.gpu.editor.smoke
+    COMMAND hello_world --smoke-frames 18 --smoke-editor)
+  set_tests_properties(imvk.gpu.editor.smoke PROPERTIES
+    LABELS "gpu;validation;editor;display" TIMEOUT 90
+    ENVIRONMENT "VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT"
+    FAIL_REGULAR_EXPRESSION "\\[(ERROR|WARNING)\\]")
+endif()

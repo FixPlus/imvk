@@ -269,3 +269,39 @@ carry editor IDs in their locations so compilation diagnostics can refer back
 to the source node. Compilation and materialization are separate steps: an
 editor must retain its last working runtime until a candidate has compiled and
 recorded successfully.
+
+## Example editor
+
+Enable both `IMVK_BUILD_MLIR_COMPILER` and `IMVK_BUILD_EXAMPLES` to build the
+MLIR editor. Shader generation still requires the pinned linkage-enabled
+glslang fork. The Nix package supplies matching tools and complete example data:
+
+```sh
+nix build .#imvk-examples-mlir -L --no-write-lock-file
+result/bin/hello_world --check-assets
+timeout 90 result/bin/hello_world --smoke-frames 18 --smoke-editor
+```
+
+The graph uses named scene/compute declarations and exports `color` and
+`texture`. A named host source supplies the current swapchain format; the
+compiler keeps its explicit 2D screen kind. Offscreen compute uses a separate
+RGBA image, so presentation does not replace incompatible logical metadata.
+
+The editor uses typed draft pins and stable node IDs. Edit constants, reconnect
+pins, or create operations from the background menu, then apply the changes.
+Workload choices require matching resource contracts. Incomplete graphs and
+cycles stay in the draft; diagnostics can focus their source nodes. The source
+and compiled MLIR windows show the last committed source and actual resource
+plan. F1 switches between the editor and original scene.
+
+Compilation and registry errors keep the active runtime. A candidate is promoted
+after its first successful recording. If that recording fails, its commands are
+discarded and the previous runtime remains active. With a swapchain, the engine
+consumes the acquired semaphore and presents without those command buffers
+before rethrowing the recording error. Pending callback/resource ownership still
+retires with the engine's frame fence.
+
+`--smoke-editor` requires at least 18 smoke frames and exercises a disconnected
+edit, repair, failed callback recording, presentation-mode changes, compatible
+scene selection and named output metadata. The opt-in GPU/display CTest lane
+runs this sequence with synchronization validation and a 90-second timeout.

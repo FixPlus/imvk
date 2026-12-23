@@ -28,19 +28,21 @@ public:
              auto &&onGui)
       : m_gui(me.window(), me.engine(), me.copyEngine(), me.shaderLoader()),
         m_pp(me.pipelinePool()), m_onGui(std::forward<decltype(onGui)>(onGui)) {
-    std::tie(m_resultID, std::ignore) =
-        m_gui.addImage(sceneInfo.descriptors.front().descriptor);
-    assert(sceneInfo.descriptors.size() == 1);
+    assert(sceneInfo.descriptors.size() <= 1);
+    if (!sceneInfo.descriptors.empty())
+      std::tie(m_resultID, std::ignore) =
+          m_gui.addImage(sceneInfo.descriptors.front().descriptor);
     m_gui.updateRenderingInfo(sceneInfo.renderingInfo,
                               sceneInfo.framebufferInfo);
   }
-  static imvk::graph::Scene get(auto &&onGui) {
+  static imvk::graph::Scene get(auto &&onGui, bool preview = true) {
     imvk::graph::Scene ret;
     using enum imvk::graph::ImageAttachmentUseInfo::Kind;
     using enum imvk::graph::ImageAttachmentUseInfo::LoadOp;
     ret.attachments.emplace_back(color, clear);
-    ret.descriptors.emplace_back(
-        imvk::graph::DescriptorUseInfo::sampledImage());
+    if (preview)
+      ret.descriptors.emplace_back(
+          imvk::graph::DescriptorUseInfo::sampledImage());
     ret.materialization =
         [onGui = std::move(onGui)](
             const imvk::graph::MaterializationEnvironment &envBase,
@@ -65,7 +67,7 @@ private:
   GUI m_gui;
   PipelinePool &m_pp;
   std::function<void(GraphScene &, const Frame &)> m_onGui;
-  ImTextureID m_resultID;
+  ImTextureID m_resultID{};
 };
 
 class GraphEditor {
@@ -76,6 +78,24 @@ public:
       std::map<std::string,
                std::reference_wrapper<const imvk::graph::ComputeContext>>;
 
+#if defined(IMVK_HAS_MLIR_COMPILER)
+  GraphEditor(const MaterializationEnvironment &me,
+              mlir::OwningOpRef<mlir::ModuleOp> initialModule,
+              SceneTable availableScenes = {},
+              ComputeContextTable availableComputeContexts = {});
+  ~GraphEditor();
+  class RecordingCancelled : public std::runtime_error {
+  public:
+    using std::runtime_error::runtime_error;
+  };
+  void onRecord(vkw::BufferRecorder &commands, const Frame &frame);
+  // Bounded example acceptance exercises the same editor commit/swap path.
+  void requestValidationEdit(unsigned step);
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> m_impl;
+#else
   GraphEditor(const MaterializationEnvironment &me,
               imvk::graph::Workflow initialWorkflow,
               SceneTable availableScenes = {},
@@ -119,6 +139,7 @@ private:
   bool m_showOriginalScene = false;
   bool m_sceneSwitchKeyDown = false;
   std::optional<VerificationLogEntry> m_verificationLog;
+#endif
 };
 
 } // namespace imvk::examples

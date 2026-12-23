@@ -4,6 +4,7 @@
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 
+#include <algorithm>
 #include <chrono>
 #include <deque>
 #include <functional>
@@ -81,6 +82,21 @@ public:
       std::function<void(double, double, double, double)>;
   using MouseScrollEventCallback = std::function<void(double, double)>;
   using WindowResizeCallback = std::function<void(int, int)>;
+  struct EventSink {
+    KeyEventCallback key;
+    CharEventCallback character;
+    MouseButtonEventCallback button;
+    MouseMoveEventCallback cursor;
+    MouseScrollEventCallback scroll;
+    std::function<void(int)> focus, cursorEnter;
+  };
+  // The subscriber owns its connection. Expired sinks are removed during
+  // dispatch, so replacing a GUI never leaves a callback into its old context.
+  std::shared_ptr<EventSink> subscribeEvents() {
+    auto sink = std::make_shared<EventSink>();
+    m_eventSinks.emplace_back(sink);
+    return sink;
+  }
   explicit Window(const WindowSettings &settings,
                   const vkw::Instance &instance);
 
@@ -161,6 +177,16 @@ private:
 
   static void m_framebuffer_size_callback(GLFWwindow *window, int width,
                                           int height);
+  static void m_focus_callback(GLFWwindow *window, int focused);
+  static void m_cursor_enter_callback(GLFWwindow *window, int entered);
+  template <typename Fn> void dispatchEvents(Fn &&invoke) {
+    std::erase_if(m_eventSinks,
+                  [](const auto &sink) { return sink.expired(); });
+    auto snapshot = m_eventSinks;
+    for (auto &weak : snapshot)
+      if (auto sink = weak.lock())
+        invoke(*sink);
+  }
   std::unique_ptr<GLFWwindow, Disposer> m_handle;
   vkw::Surface m_surface;
   RecreateCallbackType m_recreateCallback = nullptr;
@@ -171,7 +197,8 @@ private:
   std::vector<MouseMoveEventCallback> m_mouseMoveCallbacks{};
   std::vector<MouseScrollEventCallback> m_mouseScrollCallbacks{};
   std::vector<WindowResizeCallback> m_windowResizeCallbacks{};
-  std::pair<double, double> m_lastPos;
+  std::vector<std::weak_ptr<EventSink>> m_eventSinks;
+  std::pair<double, double> m_lastPos{};
   bool m_cursor_enabled = true;
   FrameClock m_clock;
 };

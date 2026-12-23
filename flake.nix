@@ -62,6 +62,7 @@
           imvk = d.sdk;
           imvk-examples = d.examples;
           imvk-mlir = d.sdk.override { enableMLIR = true; };
+          imvk-examples-mlir = d.examples.override { enableMLIR = true; };
           glslang-linkage = d.glslang;
           mlir-dependency-probe = d.pkgs.callPackage ./nix/mlir-probe.nix { };
         } // nixpkgs.lib.optionalAttrs (withWindows system) {
@@ -90,6 +91,22 @@
           '';
           sdk = d.sdk;
           mlir-ir = d.sdk.override { enableMLIR = true; checkHeaders = true; };
+          mlir-graph-debug = d.sdk.override {
+            enableMLIR = true;
+            buildType = "Debug";
+            checkHeaders = true;
+          };
+          mlir-asan-ubsan = d.sdk.override {
+            enableMLIR = true;
+            buildType = "Debug";
+            sanitizer = "address-undefined";
+            checkHeaders = true;
+          };
+          mlir-gpu-validation = d.sdk.override {
+            enableMLIR = true;
+            buildType = "Debug";
+            gpuTests = true;
+          };
           mlir-dependency-probe = d.pkgs.callPackage ./nix/mlir-probe.nix { };
           examples = d.examples;
           graph-debug = d.sdk.override { buildType = "Debug"; };

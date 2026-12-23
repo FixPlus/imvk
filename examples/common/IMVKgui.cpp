@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <glm/glm.hpp>
+#include <map>
 #include <ranges>
 
 namespace imvk::examples {
@@ -60,20 +61,92 @@ public:
 
 class GLFWPlatform : public GUIPlatform {
 public:
-  GLFWPlatform(ImGuiContext *ctx, Window &window) : m_ctx(ctx) {
+  GLFWPlatform(ImGuiContext *ctx, Window &window)
+      : m_ctx(ctx), m_window(window), m_events(window.subscribeEvents()) {
     ImGui::SetCurrentContext(ctx);
-
-    ImGui_ImplGlfw_InitForOther(window.rawHandle(), /*install callbacks*/ true);
+    auto *handle = window.rawHandle();
+    m_events->key = [this, ctx, handle](int key, int scan, int action,
+                                        int mods) {
+      if (!m_initialized)
+        return;
+      ContextScope current(ctx);
+      ImGui_ImplGlfw_KeyCallback(handle, key, scan, action, mods);
+    };
+    m_events->character = [this, ctx, handle](unsigned code) {
+      if (!m_initialized)
+        return;
+      ContextScope current(ctx);
+      ImGui_ImplGlfw_CharCallback(handle, code);
+    };
+    m_events->button = [this, ctx, handle](int button, int action, int mods) {
+      if (!m_initialized)
+        return;
+      ContextScope current(ctx);
+      ImGui_ImplGlfw_MouseButtonCallback(handle, button, action, mods);
+    };
+    m_events->cursor = [this, ctx, handle](double x, double y, double, double) {
+      if (!m_initialized)
+        return;
+      ContextScope current(ctx);
+      ImGui_ImplGlfw_CursorPosCallback(handle, x, y);
+    };
+    m_events->scroll = [this, ctx, handle](double x, double y) {
+      if (!m_initialized)
+        return;
+      ContextScope current(ctx);
+      ImGui_ImplGlfw_ScrollCallback(handle, x, y);
+    };
+    m_events->focus = [this, ctx, handle](int focused) {
+      if (!m_initialized)
+        return;
+      ContextScope current(ctx);
+      ImGui_ImplGlfw_WindowFocusCallback(handle, focused);
+    };
+    m_events->cursorEnter = [this, ctx, handle](int entered) {
+      if (!m_initialized)
+        return;
+      ContextScope current(ctx);
+      ImGui_ImplGlfw_CursorEnterCallback(handle, entered);
+    };
   }
 
-  void newFrame() override { ImGui_ImplGlfw_NewFrame(); }
+  void newFrame() override {
+    if (!m_initialized) {
+      if (auto found = s_active.find(&m_window); found != s_active.end())
+        found->second->deactivate();
+      ImGui_ImplGlfw_InitForOther(m_window.rawHandle(),
+                                  /*install callbacks*/ false);
+      m_initialized = true;
+      s_active[&m_window] = this;
+    }
+    ImGui_ImplGlfw_NewFrame();
+  }
   ~GLFWPlatform() override {
-    ImGui::SetCurrentContext(m_ctx);
-    ImGui_ImplGlfw_Shutdown();
+    m_events.reset();
+    deactivate();
   }
 
 private:
+  struct ContextScope {
+    ImGuiContext *previous = ImGui::GetCurrentContext();
+    explicit ContextScope(ImGuiContext *context) {
+      ImGui::SetCurrentContext(context);
+    }
+    ~ContextScope() { ImGui::SetCurrentContext(previous); }
+  };
   ImGuiContext *m_ctx;
+  Window &m_window;
+  std::shared_ptr<Window::EventSink> m_events;
+  bool m_initialized = false;
+  inline static thread_local std::map<Window *, GLFWPlatform *> s_active;
+  void deactivate() {
+    if (!m_initialized)
+      return;
+    ContextScope current(m_ctx);
+    ImGui_ImplGlfw_Shutdown();
+    m_initialized = false;
+    s_active.erase(&m_window);
+  }
 };
 
 class OffscreenPlatform : public GUIPlatform {
@@ -117,6 +190,7 @@ GUI::GUI(Window &window, GraphicsEngine &engine, CopyEngine &ce,
   ImGui::SetCurrentContext(m_ctx.get());
 
   auto &IO = ImGui::GetIO();
+  IO.IniFilename = nullptr;
   IO.BackendRendererName = "imgui_impl_imvk";
   IO.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
   IO.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;

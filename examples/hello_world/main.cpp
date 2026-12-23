@@ -16,6 +16,11 @@
 #include "imvk/graph/Nodes.hpp"
 #include "imvk/graphics/Engine.hpp"
 
+#if defined(IMVK_HAS_MLIR_COMPILER)
+#include "imvk/graph/IR/Builders.hpp"
+#include "imvk/graph/Workloads.hpp"
+#endif
+
 #include <vkw/UniformBuffer.hpp>
 
 #include <glm/ext/matrix_clip_space.hpp>
@@ -24,6 +29,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <boost/scope/scope_fail.hpp>
 #include <charconv>
 #include <cmath>
 #include <iostream>
@@ -179,6 +185,7 @@ private:
   imvk::StageSet<imvk::examples::MaterialStage> m_image;
 };
 
+#if !defined(IMVK_HAS_MLIR_COMPILER)
 static imvk::graph::Value &
 createScreenCompatibleImage(imvk::graph::WorkflowBuilder &builder,
                             imvk::graph::Value &extents, VkFormat format) {
@@ -232,6 +239,49 @@ basicWorkflow(imvk::graph::Context &ctx, imvk::graph::Scene &mainScene,
   builder.create<imvk::graph::Present>(renderedImage);
   return workflow;
 }
+#else
+static mlir::OwningOpRef<mlir::ModuleOp>
+basicWorkflow(mlir::MLIRContext &context, const imvk::graph::Scene &mainScene,
+              const imvk::graph::Scene &offscreenScene,
+              const imvk::graph::ComputeContext &channelShuffle) {
+  imvk::ir::GraphBuilder graph(context);
+  auto main = graph.declareWorkload("scene.Main",
+                                    imvk::graph::sceneContract(mainScene));
+  auto offscreen = graph.declareWorkload(
+      "scene.Offscreen", imvk::graph::sceneContract(offscreenScene));
+  auto compute = graph.declareWorkload(
+      "compute.channel_shuffle", imvk::graph::computeContract(channelShuffle));
+  auto surfaceFormat = graph.declareWorkload(
+      "surface.format",
+      {imvk::ir::WorkloadKind::host, imvk::ir::HostResultKind::format, {}, {}});
+  if (mlir::failed(main) || mlir::failed(offscreen) || mlir::failed(compute) ||
+      mlir::failed(surfaceFormat))
+    throw std::runtime_error("default graph workload declarations failed");
+  auto screen = graph.screenExtent();
+  auto format = graph.call(*surfaceFormat);
+  if (mlir::failed(format))
+    throw std::runtime_error("default graph surface format call failed");
+  auto color =
+      graph.assumeCompatibleFormat(graph.makeImage(screen, format->front()));
+  auto depth = graph.makeImage(screen, graph.format(VK_FORMAT_D32_SFLOAT));
+  auto offscreenImage =
+      graph.makeImage(screen, graph.format(VK_FORMAT_R8G8B8A8_UNORM));
+  auto renderedTexture = graph.call(*offscreen, offscreenImage);
+  if (mlir::failed(renderedTexture))
+    throw std::runtime_error("default graph offscreen call failed");
+  auto texture = graph.call(*compute, *renderedTexture);
+  if (mlir::failed(texture))
+    throw std::runtime_error("default graph compute call failed");
+  auto rendered = graph.call(*main, {color, depth, texture->front()});
+  if (mlir::failed(rendered))
+    throw std::runtime_error("default graph scene call failed");
+  graph.present(graph.assumeCompatibleFormat(rendered->front()));
+  if (mlir::failed(graph.setOutputs(
+          {{"color", rendered->front()}, {"texture", texture->front()}})))
+    throw std::runtime_error("default graph export declaration failed");
+  return graph.takeModule();
+}
+#endif
 
 class ChannelShuffleComputeContext final
     : public imvk::graph::MatComputeContext {
@@ -678,7 +728,7 @@ private:
   DirectionalPBRLighting m_lighting;
 };
 
-int app(std::string_view scene, unsigned smokeFrames) try {
+int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
   AllocLogger allocLogger{};
   // Open vulkan loader library, construct vulkan instance, pick
   // physical device and construct logical device.
@@ -706,7 +756,11 @@ int app(std::string_view scene, unsigned smokeFrames) try {
   auto mainScene = MainScene::get();
   auto channelShuffle = ChannelShuffleComputeContext::get();
 
+#if defined(IMVK_HAS_MLIR_COMPILER)
+  mlir::MLIRContext graphCtx;
+#else
   imvk::graph::Context graphCtx{};
+#endif
   auto iniWf =
       basicWorkflow(graphCtx, mainScene, offscreenScene, channelShuffle);
 
@@ -720,30 +774,50 @@ int app(std::string_view scene, unsigned smokeFrames) try {
                                   std::move(availableComputeContexts)};
 
   auto commands = MyCommandBuffer(graphicsEngine);
+  boost::scope::scope_fail flushOnFailure{[&] { graphicsEngine.flush(); }};
   //  Main application loop.
   unsigned renderedFrames = 0;
+  unsigned editStep = 0;
   while (!window.shouldClose() &&
          (smokeFrames == 0 || renderedFrames < smokeFrames)) {
     window.pollEvents();
     if (window.clock().totalFrames() % 10000 == 0u) {
       allocLogger.stamp(10000);
     }
-    graphicsEngine.submitFrame([&](const imvk::Frame &frame) {
-      auto &cb = commands->use(frame);
-      vkw::BufferRecorder recorder{cb,
-                                   VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-      ged.onRecord(recorder, frame);
-      vkw::SubmitInfo ret{};
-      ret.addCommands(cb);
-      return ret;
-    });
-    ++renderedFrames;
+    bool recorded = false;
+#if defined(IMVK_HAS_MLIR_COMPILER)
+    if (smokeEditor && editStep < 8 && renderedFrames >= 2 + editStep * 2)
+      ged.requestValidationEdit(editStep++);
+    try {
+#endif
+      graphicsEngine.submitFrame([&](const imvk::Frame &frame) {
+        auto &cb = commands->use(frame);
+        vkw::BufferRecorder recorder{
+            cb, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+        ged.onRecord(recorder, frame);
+        recorded = true;
+        vkw::SubmitInfo ret{};
+        ret.addCommands(cb);
+        return ret;
+      });
+#if defined(IMVK_HAS_MLIR_COMPILER)
+    } catch (const imvk::examples::GraphEditor::RecordingCancelled &) {
+      // The editor retains the previous runtime; the failed commands were not
+      // submitted. The engine consumes the acquired image before rethrowing.
+    }
+#endif
+    if (recorded)
+      ++renderedFrames;
   }
   graphicsEngine.flush();
   if (smokeFrames && renderedFrames != smokeFrames)
     throw std::runtime_error("Window closed before smoke frames completed");
   if (smokeFrames)
     std::cout << "Rendered " << renderedFrames << " smoke frames\n";
+  if (smokeEditor && editStep != 8)
+    throw std::runtime_error("editor smoke did not complete all edits");
+  if (smokeEditor)
+    std::cout << "MLIR editor acceptance passed\n";
 
   return 0;
 } catch (std::runtime_error &e) {
@@ -760,11 +834,14 @@ int app(std::string_view scene, unsigned smokeFrames) try {
 int main(int argc, char **argv) try {
   bool assetsOnly = false;
   unsigned smokeFrames = 0;
+  bool smokeEditor = false;
   std::string scene = "Default";
   for (int i = 1; i < argc; ++i) {
     const std::string_view argument = argv[i];
     if (argument == "--check-assets") {
       assetsOnly = true;
+    } else if (argument == "--smoke-editor") {
+      smokeEditor = true;
     } else if (argument == "--scene" && i + 1 < argc) {
       scene = argv[++i];
     } else if (argument == "--smoke-frames" && i + 1 < argc) {
@@ -779,6 +856,7 @@ int main(int argc, char **argv) try {
     } else if (argument == "--help") {
       std::cout
           << "Usage: hello_world [--check-assets] [--smoke-frames N] "
+             "[--smoke-editor] "
              "[--scene NAME|FILE.gltf|FILE.glb]\n"
              "IMVK_ASSET_ROOT overrides the installed share/imvk directory.\n"
              "--check-assets checks data without a Vulkan device or display.\n"
@@ -789,6 +867,15 @@ int main(int argc, char **argv) try {
                                std::string{argument});
     }
   }
+  if (smokeEditor) {
+#if defined(IMVK_HAS_MLIR_COMPILER)
+    if (smokeFrames < 18)
+      throw std::runtime_error(
+          "--smoke-editor requires --smoke-frames 18 or more");
+#else
+    throw std::runtime_error("--smoke-editor requires the MLIR compiler");
+#endif
+  }
   imvk::examples::checkAssets();
   if (assetsOnly) {
     imvk::examples::GLTFModel model{scene};
@@ -797,7 +884,7 @@ int main(int argc, char **argv) try {
   }
   int ret = 0;
 
-  ret = app(scene, smokeFrames);
+  ret = app(scene, smokeFrames, smokeEditor);
   std::cout << "Total allocations: "
             << totalAllocations.load(std::memory_order_acquire) << std::endl;
   std::cout << "Total frees: " << totalFrees.load(std::memory_order_acquire)

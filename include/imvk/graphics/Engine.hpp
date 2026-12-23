@@ -1,6 +1,7 @@
 #pragma once
 
 #include <concepts>
+#include <exception>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -83,6 +84,7 @@ public:
     return new T(*this, std::forward<Args>(args)...);
   }
   const Swapchain &swapchain() const { return m_swapchain; }
+  VkImageUsageFlags swapchainUsage() const { return m_swapchainUsage; }
   void submitFrame(auto &&frameRecord) {
     if (!m_swapchainFactory) {
       FramedEngine::submitFrame(
@@ -92,18 +94,29 @@ public:
           });
       return;
     }
+    std::exception_ptr recordingFailure;
     FramedEngine::submitFrame(
         [&](const Frame &frame) -> std::optional<vkw::SubmitInfo> {
           if (!m_aquireSwapchainImage(frame))
             return std::nullopt;
-          auto submitInfo = std::invoke(
-              std::forward<decltype(frameRecord)>(frameRecord), frame);
+          vkw::SubmitInfo submitInfo;
+          try {
+            submitInfo = std::invoke(
+                std::forward<decltype(frameRecord)>(frameRecord), frame);
+          } catch (...) {
+            // Consume the acquired image/semaphore even when recording fails.
+            // No failed command buffer is submitted; ordinary presentation and
+            // fence retirement make the frame reusable before rethrowing.
+            recordingFailure = std::current_exception();
+          }
           submitInfo.addWaitCondition(
               m_presentComplete->use(frame),
               VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
           submitInfo.addSignalTo(m_renderComplete->use(frame));
           return submitInfo;
         });
+    if (recordingFailure)
+      std::rethrow_exception(recordingFailure);
   }
 
   /// @brief Updates swapchain images usage flags. It does not do it immediately
@@ -113,6 +126,12 @@ public:
     if (!m_swapchainFactory)
       throw std::logic_error("offscreen engine has no swapchain");
     if (m_swapchainUsage != newUsage) {
+      const auto capabilities =
+          m_swapchainFactory->getSurface().getSurfaceCapabilities(
+              context().device().physicalDevice());
+      if ((capabilities.supportedUsageFlags & newUsage) != newUsage)
+        throw std::invalid_argument(
+            "surface does not support requested swapchain image usage");
       m_swapchainUsage = newUsage;
       m_needToRecreateSwapchain = true;
     }
