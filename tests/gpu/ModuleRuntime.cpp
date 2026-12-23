@@ -1,0 +1,374 @@
+#include "ModuleRuntime.hpp"
+#include "../Test.hpp"
+#include "ComputeShaders.hpp"
+#include "Fixture.hpp"
+
+#include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
+
+#include "imvk/graph/IR/ImvkDialect.hpp"
+#include <mlir/IR/Diagnostics.h>
+#include <mlir/Parser/Parser.h>
+#include <thread>
+
+namespace imvk::test {
+TEST_F(VulkanTest, MlirMultiMipCopiesAndOldExportsPreserveGpuContents) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  for (uint32_t width : {9u, 17u, 33u}) {
+    constexpr uint32_t height = 7, mips = 4;
+    auto count = pixelCount(width, height, mips);
+    auto initial = hostWords(*state->allocator, count),
+         changed = hostWords(*state->allocator, count);
+    auto oldOutput = hostWords(*state->allocator, count),
+         newOutput = hostWords(*state->allocator, count),
+         directOutput = hostWords(*state->allocator, count);
+    fillWords(*initial, width, height, mips, 17);
+    fillWords(*changed, width, height, mips, 91);
+    graph::WorkloadRegistry registry;
+    registerUpload(registry, "upload.initial", initial);
+    registerUpload(registry, "upload.changed", changed);
+    registerDownload(registry, "read.old", oldOutput);
+    registerDownload(registry, "read.new", newOutput);
+    registerDownload(registry, "read.copy", directOutput);
+    ir::GraphBuilder source(context);
+    auto image = moduleImage(source, width, height, mips);
+    auto original =
+        commandImage(source, "upload.initial", uploadContract(), image);
+    auto updated =
+        commandImage(source, "upload.changed", uploadContract(), original);
+    commandImage(source, "read.old", downloadContract(), original);
+    auto copied =
+        source.copyImage(original, moduleImage(source, width, height, mips));
+    commandImage(source, "read.copy", downloadContract(), copied);
+    commandImage(source, "read.new", downloadContract(), updated);
+    ASSERT_TRUE(mlir::succeeded(
+        source.setOutputs({{"old", original}, {"new", updated}})));
+    std::string serialized;
+    llvm::raw_string_ostream stream(serialized);
+    source.module().print(stream);
+    mlir::MLIRContext runtimeContext;
+    runtimeContext.getOrLoadDialect<ir::ImvkDialect>();
+    auto parsed =
+        mlir::parseSourceString<mlir::ModuleOp>(serialized, &runtimeContext);
+    ASSERT_TRUE(parsed);
+    auto compiled = graph::compile(*parsed);
+    ASSERT_TRUE(mlir::succeeded(compiled));
+    graph::MaterializationContext candidate(environment, std::move(*compiled),
+                                            registry);
+    graph::MaterializationContext materialization(std::move(candidate));
+    auto copies =
+        materialization.compiledModule().entry().getOps<ir::CopyImageOp>();
+    EXPECT_GE(std::distance(copies.begin(), copies.end()), 2);
+    EXPECT_NE(&materialization.image("old")->node(),
+              &materialization.image("new")->node());
+    EXPECT_THROW(materialization.image(original), graph::MaterializationError);
+    auto returned =
+        mlir::cast<mlir::func::ReturnOp>(materialization.compiledModule()
+                                             .entry()
+                                             .getBody()
+                                             .front()
+                                             .getTerminator());
+    EXPECT_EQ(&materialization.image(returned.getOperand(0))->node(),
+              &materialization.image("old")->node());
+    executeGraph(engine, environment, materialization);
+    expectWords(*oldOutput, width, height, mips, 17);
+    expectWords(*directOutput, width, height, mips, 17);
+    expectWords(*newOutput, width, height, mips, 91);
+  }
+}
+
+TEST_F(VulkanTest, MlirComputeStorageWritesBecomeVisibleToSampledReads) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  for (uint32_t width : {8u, 16u, 31u}) {
+    constexpr uint32_t height = 5;
+    auto result = hostWords(*state->allocator, size_t(width) * height);
+    graph::WorkloadRegistry registry;
+    ir::WorkloadContract writer{
+        ir::WorkloadKind::compute, {}, {ir::storageImage(true)}, {0}};
+    ir::WorkloadContract reader{
+        ir::WorkloadKind::compute,
+        {},
+        {ir::sampledImage(VK_SHADER_STAGE_COMPUTE_BIT), ir::storageImage(true)},
+        {1}};
+    registry.setCompute(
+        "compute.write", writer, [](const auto &env, const auto &info) {
+          return std::make_unique<ImageKernel>(env, info, writeComputeSpirv);
+        });
+    registry.setCompute(
+        "compute.read", reader, [](const auto &env, const auto &info) {
+          return std::make_unique<ImageKernel>(env, info, readComputeSpirv);
+        });
+    registerDownload(registry, "readback", result);
+    ir::GraphBuilder source(context);
+    auto sourceImage = moduleImage(source, width, height);
+    auto write = source.declareWorkload("compute.write", writer),
+         read = source.declareWorkload("compute.read", reader);
+    ASSERT_TRUE(mlir::succeeded(write));
+    ASSERT_TRUE(mlir::succeeded(read));
+    auto written = source.call(*write, sourceImage);
+    ASSERT_TRUE(mlir::succeeded(written));
+    auto sampled = source.call(
+        *read, {written->front(), moduleImage(source, width, height)});
+    ASSERT_TRUE(mlir::succeeded(sampled));
+    commandImage(source, "readback", downloadContract(), sampled->front());
+    graph::MaterializationContext materialization(environment, source.module(),
+                                                  registry);
+    executeGraph(engine, environment, materialization);
+    expectWords(*result, width, height, 1, 18);
+  }
+}
+
+TEST_F(VulkanTest, MlirHostSourcesKeepOrderCountAndReconstructDynamicFormats) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  auto input = hostWords(*state->allocator, 40),
+       output = hostWords(*state->allocator, 40);
+  fillWords(*input, 8, 5, 1, 0x3f800000);
+  graph::WorkloadRegistry registry;
+  uint32_t currentFormat = VK_FORMAT_R32_UINT;
+  uint64_t count = 1;
+  std::vector<std::string> order;
+  registry.setHostInteger("count", [&] {
+    order.emplace_back("count");
+    return count;
+  });
+  registry.setHostFormat("format", [&] {
+    order.emplace_back("format");
+    return currentFormat;
+  });
+  registerUpload(registry, "upload", input, true);
+  registerDownload(registry, "readback", output, true);
+  ir::GraphBuilder source(context);
+  auto countDeclaration = source.declareWorkload(
+      "count", {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+  auto formatDeclaration = source.declareWorkload(
+      "format", {ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}});
+  ASSERT_TRUE(mlir::succeeded(countDeclaration));
+  ASSERT_TRUE(mlir::succeeded(formatDeclaration));
+  auto layers = source.call(*countDeclaration)->front();
+  auto format = source.call(*formatDeclaration)->front();
+  auto mips = source.call(*countDeclaration)->front();
+  auto image = source.makeImage(source.extent({8, 5, 1}), format, layers, mips);
+  auto uploaded = commandImage(source, "upload", uploadContract(true),
+                               source.assumeCompatibleFormat(image));
+  commandImage(source, "readback", downloadContract(true),
+               source.assumeCompatibleFormat(uploaded));
+  graph::MaterializationContext materialization(environment, source.module(),
+                                                registry);
+  for (auto format :
+       {VK_FORMAT_R32_UINT, VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32_SINT}) {
+    currentFormat = format;
+    order.clear();
+    executeGraph(engine, environment, materialization);
+    EXPECT_EQ(order, (std::vector<std::string>{"count", "format", "count"}));
+    expectWords(*output, 8, 5, 1, 0x3f800000);
+  }
+  currentFormat = VK_FORMAT_UNDEFINED;
+  order.clear();
+  try {
+    executeGraph(engine, environment, materialization);
+    FAIL() << "invalid format accepted";
+  } catch (const graph::MaterializationError &error) {
+    EXPECT_EQ(error.code(),
+              graph::MaterializationError::Code::invalidDynamicValue);
+  }
+  EXPECT_EQ(order, (std::vector<std::string>{"count", "format"}));
+  currentFormat = VK_FORMAT_R32_UINT;
+  count = uint64_t{1} << 32;
+  try {
+    executeGraph(engine, environment, materialization);
+    FAIL() << "invalid count accepted";
+  } catch (const graph::MaterializationError &error) {
+    EXPECT_EQ(error.code(),
+              graph::MaterializationError::Code::invalidDynamicValue);
+  }
+  count = 1;
+  executeGraph(engine, environment, materialization);
+  expectWords(*output, 8, 5, 1, 0x3f800000);
+}
+TEST_F(VulkanTest, MlirResizeBlitPreservesEveryMipAndRejectsIllegalConversion) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  constexpr uint32_t mips = 3;
+  auto input = hostWords(*state->allocator, pixelCount(16, 8, mips));
+  auto output = hostWords(*state->allocator, pixelCount(8, 4, mips));
+  fillWords(*input, 16, 8, mips, 17);
+  graph::WorkloadRegistry registry;
+  registerUpload(registry, "upload", input);
+  registerDownload(registry, "readback", output);
+  ir::GraphBuilder source(context);
+  auto original = commandImage(source, "upload", uploadContract(),
+                               moduleImage(source, 16, 8, mips));
+  auto resized = source.resizeImage(
+      original, source.halfExtent(source.imageExtent(original)));
+  commandImage(source, "readback", downloadContract(), resized);
+  graph::MaterializationContext materialization(environment, source.module(),
+                                                registry);
+  VkFormatProperties properties{};
+  state->device.parent().core<1, 0>().vkGetPhysicalDeviceFormatProperties(
+      state->device.physicalDevice(), VK_FORMAT_R32_UINT, &properties);
+  const auto required =
+      VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+  if ((properties.optimalTilingFeatures & required) == required) {
+    executeGraph(engine, environment, materialization);
+    expectWords(*output, 8, 4, mips, 17);
+  } else {
+    try {
+      executeGraph(engine, environment, materialization);
+      FAIL() << "unsupported device blit accepted";
+    } catch (const graph::MaterializationError &error) {
+      EXPECT_EQ(error.code(),
+                graph::MaterializationError::Code::unsupportedExecution);
+    }
+    engine.flush();
+  }
+  ir::GraphBuilder invalid(context);
+  auto uploaded = commandImage(invalid, "upload", uploadContract(),
+                               moduleImage(invalid, 16, 8, mips));
+  auto converted =
+      invalid.convertFormat(uploaded, invalid.format(VK_FORMAT_R32_SFLOAT));
+  ASSERT_TRUE(mlir::succeeded(invalid.setOutputs({{"invalid", converted}})));
+  std::string diagnostics;
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [&](mlir::Diagnostic &diagnostic) {
+        llvm::raw_string_ostream stream(diagnostics);
+        diagnostic.print(stream);
+        return mlir::success();
+      });
+  EXPECT_TRUE(mlir::failed(graph::compile(invalid.module())));
+  EXPECT_NE(diagnostics.find("blit"), std::string::npos);
+}
+TEST_F(VulkanTest, MlirDynamicCopyMismatchCancelsAndRecovers) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  auto input = hostWords(*state->allocator, 40),
+       output = hostWords(*state->allocator, 40);
+  fillWords(*input, 8, 5, 1, 23);
+  uint32_t currentFormat = VK_FORMAT_R32_UINT;
+  graph::WorkloadRegistry registry;
+  registry.setHostFormat("format", [&] { return currentFormat; });
+  registerUpload(registry, "upload", input);
+  registerDownload(registry, "readback", output, true);
+  ir::GraphBuilder source(context);
+  auto declaration = source.declareWorkload(
+      "format", {ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  auto format = source.call(*declaration)->front();
+  auto image = commandImage(source, "upload", uploadContract(),
+                            moduleImage(source, 8, 5));
+  auto copied = source.copyImage(
+      image, source.makeImage(source.extent({8, 5, 1}), format));
+  commandImage(source, "readback", downloadContract(true),
+               source.assumeCompatibleFormat(copied));
+  graph::MaterializationContext runtime(environment, source.module(), registry);
+  executeGraph(engine, environment, runtime);
+  expectWords(*output, 8, 5, 1, 23);
+  currentFormat = VK_FORMAT_R32_SFLOAT;
+  try {
+    executeGraph(engine, environment, runtime);
+    FAIL() << "copy with different formats accepted";
+  } catch (const graph::MaterializationError &error) {
+    EXPECT_EQ(error.code(),
+              graph::MaterializationError::Code::invalidDynamicValue);
+  }
+  currentFormat = VK_FORMAT_R32_UINT;
+  executeGraph(engine, environment, runtime);
+  expectWords(*output, 8, 5, 1, 23);
+}
+TEST_F(VulkanTest, MlirDynamicImageLimitsFailBeforeTheCommandFactory) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  VkImageFormatProperties limits{};
+  auto status = state->device.parent()
+                    .core<1, 0>()
+                    .vkGetPhysicalDeviceImageFormatProperties(
+                        state->device.physicalDevice(), VK_FORMAT_R32_UINT,
+                        VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 0, &limits);
+  ASSERT_EQ(status, VK_SUCCESS);
+  uint64_t layers = uint64_t{limits.maxArrayLayers} + 1;
+  unsigned factories = 0;
+  graph::WorkloadRegistry registry;
+  registry.setHostInteger("layers", [&] { return layers; });
+  registry.setCommand("inspect", downloadContract(),
+                      [&](const auto &, auto) -> graph::MatNode {
+                        ++factories;
+                        return [](auto &, const auto &) {};
+                      });
+  ir::GraphBuilder source(context);
+  auto declaration = source.declareWorkload(
+      "layers", {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  auto currentLayers = source.call(*declaration)->front();
+  auto image =
+      source.makeImage(source.extent({8, 5, 1}),
+                       source.format(VK_FORMAT_R32_UINT), currentLayers);
+  commandImage(source, "inspect", downloadContract(), image);
+  graph::MaterializationContext runtime(environment, source.module(), registry);
+  try {
+    executeGraph(engine, environment, runtime);
+    FAIL() << "image beyond device limits accepted";
+  } catch (const graph::MaterializationError &error) {
+    EXPECT_EQ(error.code(),
+              graph::MaterializationError::Code::unsupportedExecution);
+  }
+  EXPECT_EQ(factories, 0u);
+  layers = 1;
+  executeGraph(engine, environment, runtime);
+  EXPECT_EQ(factories, 1u);
+}
+TEST_F(VulkanTest, MlirPreservationCopiesCoverAllArrayLayersAndMips) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  constexpr uint32_t width = 17, height = 7, layers = 3, mips = 4;
+  const auto count = pixelCount(width, height, mips) * layers;
+  auto initial = hostWords(*state->allocator, count),
+       changed = hostWords(*state->allocator, count);
+  auto oldOutput = hostWords(*state->allocator, count),
+       newOutput = hostWords(*state->allocator, count);
+  auto fill = [&](HostWords &buffer, uint32_t base) {
+    auto words = buffer.mapped();
+    uint32_t w = width, h = height;
+    size_t offset = 0;
+    for (uint32_t mip = 0; mip != mips; ++mip) {
+      for (uint32_t layer = 0; layer != layers; ++layer)
+        for (size_t pixel = 0; pixel != size_t(w) * h; ++pixel)
+          words[offset++] = base + mip * 10 + layer;
+      w = (std::max)(1u, w / 2);
+      h = (std::max)(1u, h / 2);
+    }
+    buffer.flush();
+  };
+  fill(*initial, 17);
+  fill(*changed, 91);
+  graph::WorkloadRegistry registry;
+  registerUpload(registry, "initial", initial);
+  registerUpload(registry, "changed", changed);
+  registerDownload(registry, "old", oldOutput);
+  registerDownload(registry, "new", newOutput);
+  ir::GraphBuilder source(context);
+  auto image = source.makeImage(source.extent({width, height, 1}),
+                                source.format(VK_FORMAT_R32_UINT),
+                                source.integer(layers), source.integer(mips));
+  auto original = commandImage(source, "initial", uploadContract(), image);
+  auto updated = commandImage(source, "changed", uploadContract(), original);
+  commandImage(source, "old", downloadContract(), original);
+  commandImage(source, "new", downloadContract(), updated);
+  graph::MaterializationContext runtime(environment, source.module(), registry);
+  executeGraph(engine, environment, runtime);
+  oldOutput->invalidate();
+  newOutput->invalidate();
+  EXPECT_TRUE(std::ranges::equal(initial->mapped(), oldOutput->mapped()));
+  EXPECT_TRUE(std::ranges::equal(changed->mapped(), newOutput->mapped()));
+}
+} // namespace imvk::test
+
+#include "imvk/graph/IR/detail/MLIRHeadersEnd.inc"

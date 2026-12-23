@@ -34,6 +34,7 @@ if(IMVK_BUILD_MLIR_COMPILER)
     graph/IR/ImvkDialect.cpp graph/IR/ImvkTypes.cpp graph/IR/ImvkAttrs.cpp
     graph/IR/ImvkInterfaces.cpp graph/IR/ImvkOps.cpp graph/IR/Contracts.cpp
     graph/IR/WorkloadOps.cpp graph/IR/Builders.cpp graph/IR/ImvkEffects.cpp
+    graph/Compilation.cpp
     graph/Transforms/Metadata.cpp graph/Transforms/Conversions.cpp
     graph/Transforms/StorageAccess.cpp graph/Transforms/StoragePlanning.cpp
     graph/Transforms/Barriers.cpp graph/Transforms/VerifyMaterializable.cpp)
@@ -57,7 +58,10 @@ if(IMVK_BUILD_MLIR_COMPILER)
   endif()
   imvk_apply_developer_checks(imvk_graph_ir)
   target_link_libraries(imvk_graph PUBLIC imvk_graph_ir)
-  target_sources(imvk_graph PRIVATE graph/Workloads.cpp graph/LegacyImport.cpp)
+  target_compile_definitions(imvk_graph PUBLIC IMVK_HAS_MLIR_COMPILER=1)
+  target_sources(imvk_graph PRIVATE graph/Workloads.cpp graph/LegacyImport.cpp
+    graph/Vulkan/Runtime.cpp graph/Vulkan/Images.cpp graph/Vulkan/Transfers.cpp
+    graph/Vulkan/Descriptors.cpp graph/Vulkan/Workloads.cpp)
   list(APPEND IMVK_COMPONENTS graph_ir)
 endif()
 
@@ -86,6 +90,7 @@ else()
           FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h" PATTERN "*.td" PATTERN "*.inc"
           PATTERN "IR" EXCLUDE PATTERN "Workloads.hpp" EXCLUDE
           PATTERN "Transforms" EXCLUDE
+          PATTERN "Compilation.hpp" EXCLUDE
           PATTERN "LegacyImport.hpp" EXCLUDE)
 endif()
 install(EXPORT imvkTargets NAMESPACE imvk::
