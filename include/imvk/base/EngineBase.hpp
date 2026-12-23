@@ -191,6 +191,18 @@ public:
   /// @param ordinal to wait for.
   void waitTill(FrameID ordinal);
 
+  // Keep opaque callback state through this frame's retirement. Releases run
+  // on the engine owner thread, so retained objects may own frame-object refs.
+  // Borrowed state in such objects must also survive the recorded work.
+  void retainForFrame(const Frame &frame, std::shared_ptr<const void> object) {
+    if (&frame.engine() != this || !frame.ordinal() ||
+        frame.ordinal() > m_progress.lastRecorded())
+      throw std::invalid_argument(
+          "frame retention requires a recorded frame from this engine");
+    if (frame.ordinal() > m_progress.completedPrefix())
+      m_retainedForFrames.emplace_back(std::move(object), frame.ordinal());
+  }
+
   ~FramedEngine() override;
 
 protected:
@@ -438,6 +450,7 @@ private:
   };
 
   FrameInfo &getNextFrame();
+  void releaseRetiredState();
 
   void submit(vkw::SubmitInfo &&info, FrameInfo &frame) {
     frame.submit(queue().acquire().get(), info);
@@ -447,6 +460,7 @@ private:
   detail::FrameProgress m_progress;
   std::vector<FrameInfo> m_frames;
   FreeList m_freeList;
+  std::vector<FObject<std::shared_ptr<const void>>> m_retainedForFrames;
   FrameID m_retiredPrivate = 0;
   std::atomic<FrameID> m_retired = 0;
   std::atomic<FrameID> m_gcWaitingFor = 0;

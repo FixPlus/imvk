@@ -49,6 +49,13 @@ gtest_add_tests(TARGET imvk_mlir_storage_tests SOURCES Storage.cpp
   TEST_PREFIX "imvk.mlir." TEST_LIST cases)
 set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir" TIMEOUT 30)
 
+add_executable(imvk_mlir_compilation_tests Compilation.cpp)
+target_link_libraries(imvk_mlir_compilation_tests PRIVATE imvk_graph_ir GTest::gtest_main)
+imvk_apply_developer_checks(imvk_mlir_compilation_tests)
+gtest_add_tests(TARGET imvk_mlir_compilation_tests SOURCES Compilation.cpp
+  TEST_PREFIX "imvk.mlir." TEST_LIST cases)
+set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir" TIMEOUT 30)
+
 find_program(IMVK_FILECHECK_EXECUTABLE NAMES FileCheck HINTS "${LLVM_TOOLS_BINARY_DIR}" REQUIRED)
 set(IMVK_LIT_SOURCE_DIR "" CACHE PATH "Optional offline llvm/utils/lit source directory")
 if(IMVK_LIT_SOURCE_DIR)

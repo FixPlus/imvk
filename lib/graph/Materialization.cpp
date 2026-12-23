@@ -4,6 +4,13 @@
 #include "imvk/graph/Passes.hpp"
 #include "imvk/graph/detail/ImageView.hpp"
 #include <ostream>
+#if defined(IMVK_HAS_MLIR_COMPILER)
+#include "Vulkan/Runtime.hpp"
+
+#include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
+#include "imvk/graph/IR/detail/MLIRHeadersEnd.inc"
+#include <mlir/IR/Diagnostics.h>
+#endif
 namespace imvk::graph {
 
 VkImageType imageTypeForExtents(VkExtent3D extents) {
@@ -486,9 +493,9 @@ MaterializationContext::MaterializationContext(
 MaterializationContext::MaterializationContext(
     const MaterializationEnvironment &env, CompiledWorkflow &&compiled)
     : m_compiled(std::move(compiled)), m_env(env) {
-  auto &wf = m_compiled.m_workflow;
+  auto &wf = m_compiled->m_workflow;
   {
-    auto imageChains = std::move(m_compiled.m_chains);
+    auto imageChains = std::move(m_compiled->m_chains);
     for (auto &chain : imageChains) {
       if (chain.presented && !env.engine().swapchain())
         throw MaterializationError(
@@ -514,7 +521,11 @@ MaterializationContext::MaterializationContext(
 }
 
 void MaterializationContext::dumpImageChains(std::ostream &os) const {
-  for (const auto &node : m_compiled.workflow()) {
+#if defined(IMVK_HAS_MLIR_COMPILER)
+  if (m_moduleRuntime)
+    return m_moduleRuntime->dump(os);
+#endif
+  for (const auto &node : m_compiled->workflow()) {
     for (const auto &result : node.results()) {
       auto found = m_chains.find(const_cast<Value *>(&result));
       if (found == m_chains.end())
@@ -525,5 +536,71 @@ void MaterializationContext::dumpImageChains(std::ostream &os) const {
     }
   }
 }
+
+MaterializationContext::~MaterializationContext() = default;
+MaterializationContext::MaterializationContext(
+    MaterializationContext &&) noexcept = default;
+void MaterializationContext::run(vkw::BufferRecorder &recorder,
+                                 const Frame &frame) {
+#if defined(IMVK_HAS_MLIR_COMPILER)
+  if (m_moduleRuntime)
+    return m_moduleRuntime->run(recorder, frame);
+#endif
+  for (auto *submission : m_submissions)
+    std::invoke(*submission, recorder, frame);
+}
+#if defined(IMVK_HAS_MLIR_COMPILER)
+namespace {
+CompiledModule compileOrThrow(mlir::ModuleOp source,
+                              const CompileOptions &options) {
+  if (!source)
+    throw MaterializationError(MaterializationError::Code::invalidWorkflow,
+                               "graph source module must not be null");
+  std::string diagnostics;
+  mlir::ScopedDiagnosticHandler handler(
+      source.getContext(), [&](mlir::Diagnostic &diagnostic) {
+        llvm::raw_string_ostream stream(diagnostics);
+        diagnostic.print(stream);
+        stream << '\n';
+        return mlir::success();
+      });
+  auto compiled = compile(source, options);
+  if (mlir::failed(compiled))
+    throw MaterializationError(MaterializationError::Code::invalidWorkflow,
+                               diagnostics);
+  return std::move(*compiled);
+}
+} // namespace
+MaterializationContext::MaterializationContext(
+    const MaterializationEnvironment &env, mlir::ModuleOp source,
+    const WorkloadRegistry &registry, const CompileOptions &options)
+    : MaterializationContext(env, compileOrThrow(source, options), registry) {}
+MaterializationContext::MaterializationContext(
+    const MaterializationEnvironment &env, CompiledModule &&compiled,
+    const WorkloadRegistry &registry)
+    : m_env(env), m_moduleRuntime(std::make_unique<vulkan_detail::Runtime>(
+                      env, std::move(compiled), registry)) {}
+const CompiledModule &MaterializationContext::compiledModule() const {
+  if (!m_moduleRuntime)
+    throw std::logic_error("this materialization owns a legacy workflow");
+  return m_moduleRuntime->compiled();
+}
+const MatImage &MaterializationContext::image(llvm::StringRef name) const {
+  if (!m_moduleRuntime)
+    throw std::logic_error("named image exports require an MLIR module");
+  return m_moduleRuntime->image(name);
+}
+const MatImage &MaterializationContext::image(mlir::Value value) const {
+  if (!m_moduleRuntime)
+    throw std::logic_error(
+        "compiled-value image lookup requires an MLIR module");
+  return m_moduleRuntime->image(value);
+}
+MatImageView MaterializationContext::imageView(llvm::StringRef name) const {
+  if (!m_moduleRuntime)
+    throw std::logic_error("named image views require an MLIR module");
+  return m_moduleRuntime->view(name);
+}
+#endif
 
 } // namespace imvk::graph

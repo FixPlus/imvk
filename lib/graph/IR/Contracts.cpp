@@ -99,6 +99,20 @@ std::optional<std::string> invalidContract(const WorkloadContract &contract) {
       if (contract.kind == WorkloadKind::compute &&
           value->stages != VK_SHADER_STAGE_COMPUTE_BIT)
         return "compute descriptors require compute shader stages";
+      auto layout = value->use.layout;
+      bool sampledLayout =
+          layout == VK_IMAGE_LAYOUT_GENERAL ||
+          layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ||
+          layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL ||
+          layout == VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL ||
+          layout == VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL;
+      if ((value->kind == DescriptorKind::storageImage &&
+           layout != VK_IMAGE_LAYOUT_GENERAL) ||
+          (value->kind != DescriptorKind::storageImage && !sampledLayout) ||
+          (!value->writable &&
+           !(value->use.access & VK_ACCESS_SHADER_READ_BIT)))
+        return "descriptor bindings require a supported image layout and "
+               "declared shader access";
     } else if (contract.kind != WorkloadKind::command)
       return "command bindings require a command workload";
     if (!symbolizeViewType(static_cast<uint32_t>(bindingView(binding))))
@@ -112,6 +126,8 @@ std::optional<std::string> invalidContract(const WorkloadContract &contract) {
         return "invalid channel constraint";
     }
     auto definition = bindingDefinition(binding);
+    if (bindingUse(binding).access && !bindingUse(binding).stages)
+      return "image access masks require pipeline stages";
     constexpr uint32_t writeAccess =
         VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
         VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |

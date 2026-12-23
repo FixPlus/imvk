@@ -1,9 +1,9 @@
 # MLIR graph compiler
 
 The graph migration is opt-in with `IMVK_BUILD_MLIR_COMPILER=ON`. It currently
-provides the registered `imvk` dialect, metadata/version interfaces, verification,
-folding, and `imvk-opt`. Vulkan execution still uses the legacy workflow backend
-while the remaining compiler and materializer stages are ported.
+provides the registered `imvk` dialect, compilation pipeline, `imvk-opt`, and a
+direct Vulkan materializer for compiled modules. The legacy workflow API remains
+available during application migration.
 
 ## Dependencies and builds
 
@@ -195,3 +195,52 @@ stale usage/view information. Final verification accepts only the implemented
 host arithmetic and image operations, diagnoses input attachments and invalid
 blits/views/presentation metadata, and retains dynamic/device checks for runtime.
 These compiler checks do not establish GPU execution support by themselves.
+
+## Compiled modules and Vulkan execution
+
+`imvk/graph/Compilation.hpp` provides `graph::compile(module, options)`, returning
+`mlir::FailureOr<CompiledModule>`. It verifies and clones the selected entry
+(`frame` by default), then runs the full pipeline. The source remains editable;
+its operations may be destroyed after compilation. The caller must keep the
+source's `MLIRContext` alive through the compiled module or materialization.
+Inspection handles into a compiled module are borrowed and must not be mutated.
+
+```cpp
+auto compiled = imvk::graph::compile(source.module());
+if (mlir::failed(compiled))
+  return;
+imvk::graph::MaterializationContext runtime(environment, std::move(*compiled),
+                                           registry);
+auto color = runtime.image("color");
+// Within the engine's frame-recording callback:
+runtime.run(recorder, frame);
+```
+
+The convenience constructor accepts a source `ModuleOp`, registry and compile
+options. Both constructors use the same direct module backend; no legacy
+workflow is built. Named output lookup follows entry returns. Explicit value
+lookup accepts only values owned by this runtime's compiled module.
+
+All reachable factories are checked and snapshotted before creating resources.
+Render, compute and command factories run lazily on the first `run`, after host
+sources have supplied valid metadata and image views exist. A changed image
+description reconstructs the affected callback object. Returning a null object
+or empty command reports `missingCallback`; callers must let recording unwind
+so the engine cancels that frame. A registry replacement affects new runtimes.
+
+Host sources run once per call operation in block order on every `run`.
+Their current values invalidate dependent frame objects. Counts are checked
+before narrowing; image parameters, device limits, view compatibility, copy
+metadata and blit features are checked before the corresponding Vulkan work.
+Presentation additionally requires logical metadata to match the actual
+swapchain. Unsupported input attachments and external image descriptors remain
+errors.
+
+Recorded jobs and callback objects remain owned through frame retirement, even
+if the materialization is destroyed before submission. The engine releases
+those references on its owner thread during frame acquisition, waiting or
+flushing, preserving the thread confinement of frame-object handles. Callbacks
+borrow their environment and may capture application state: keep that borrowed
+state alive through recorded work and flush before releasing it. Release all
+frame-object handles before destroying the engine. A materialization can move,
+but its borrowed environment and MLIR context must retain their lifetimes.

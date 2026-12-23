@@ -26,6 +26,10 @@
 #include <variant>
 #include <vkw/Image.hpp>
 
+#if defined(IMVK_HAS_MLIR_COMPILER)
+#include "imvk/graph/Compilation.hpp"
+#endif
+
 namespace imvk::graph {
 class MaterializationError : public std::runtime_error {
 public:
@@ -44,6 +48,12 @@ private:
 };
 
 class MaterializationContext;
+#if defined(IMVK_HAS_MLIR_COMPILER)
+class WorkloadRegistry;
+namespace vulkan_detail {
+class Runtime;
+}
+#endif
 
 using MatNode = boost::compat::move_only_function<void(
     vkw::BufferRecorder &recorder, const imvk::Frame &frame)>;
@@ -202,17 +212,37 @@ private:
 
 class MaterializationContext {
 public:
-  // Owns the compiled plan and runtime objects; env and its engine must outlive
-  // this context. Release frame-object handles before destroying the engine.
+  // Owns the compiled plan and runtime objects. Borrowed environment/callback
+  // state must survive the context and its recorded work; flush before
+  // releasing that state. Release frame-object handles before destroying the
+  // engine.
   MaterializationContext(const MaterializationEnvironment &env,
                          const Workflow &source);
   MaterializationContext(const MaterializationEnvironment &env,
                          CompiledWorkflow &&compiled);
+  ~MaterializationContext();
   MaterializationContext(const MaterializationContext &) = delete;
   MaterializationContext &operator=(const MaterializationContext &) = delete;
-  MaterializationContext(MaterializationContext &&) noexcept = default;
+  MaterializationContext(MaterializationContext &&) noexcept;
   MaterializationContext &operator=(MaterializationContext &&) = delete;
-  const Workflow &workflow() const { return m_compiled.workflow(); }
+  const Workflow &workflow() const {
+    if (!m_compiled)
+      throw std::logic_error("this materialization owns an MLIR module");
+    return m_compiled->workflow();
+  }
+#if defined(IMVK_HAS_MLIR_COMPILER)
+  MaterializationContext(const MaterializationEnvironment &env,
+                         mlir::ModuleOp source,
+                         const WorkloadRegistry &registry,
+                         const CompileOptions &options = {});
+  MaterializationContext(const MaterializationEnvironment &env,
+                         CompiledModule &&compiled,
+                         const WorkloadRegistry &registry);
+  const CompiledModule &compiledModule() const;
+  const MatImage &image(llvm::StringRef name) const;
+  const MatImage &image(mlir::Value compiledValue) const;
+  MatImageView imageView(llvm::StringRef name) const;
+#endif
   template <typename T> using MatMap = std::unordered_map<Value *, T>;
 
   bool startsImageChain(Value &val);
@@ -232,15 +262,12 @@ public:
         {&v, std::forward<T>(obj)});
   }
 
-  void run(vkw::BufferRecorder &recorder, const imvk::Frame &frame) {
-    for (auto &&sub : m_submissions)
-      std::invoke(*sub, recorder, frame);
-  }
+  void run(vkw::BufferRecorder &recorder, const imvk::Frame &frame);
   const MaterializationEnvironment &env() const { return m_env; }
   void dumpImageChains(std::ostream &os) const;
 
 private:
-  CompiledWorkflow m_compiled;
+  std::optional<CompiledWorkflow> m_compiled;
   const MaterializationEnvironment &m_env;
   std::tuple<MatMap<MatImage>, MatMap<MatImageView>, MatMap<MatIntegerScalar>,
              MatMap<MatFormat>, MatMap<MatExtents>>
@@ -248,6 +275,9 @@ private:
   std::unordered_map<Value *, ImageValueChain> m_chains;
   std::unordered_map<Node *, MatNode> m_nodes;
   std::vector<MatNode *> m_submissions;
+#if defined(IMVK_HAS_MLIR_COMPILER)
+  std::unique_ptr<vulkan_detail::Runtime> m_moduleRuntime;
+#endif
 };
 
 } // namespace imvk::graph

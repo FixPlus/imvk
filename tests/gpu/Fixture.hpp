@@ -16,9 +16,12 @@ namespace imvk::test {
 class VulkanTest : public ::testing::Test {
 protected:
   struct DeviceState {
-    explicit DeviceState(bool requestTransferFamilies = false)
-        : requestTransferFamilies(requestTransferFamilies) {}
+    explicit DeviceState(bool requestTransferFamilies = false,
+                         bool requestDynamicRendering = false)
+        : requestTransferFamilies(requestTransferFamilies),
+          requestDynamicRendering(requestDynamicRendering) {}
     const bool requestTransferFamilies;
+    const bool requestDynamicRendering;
     // Some ICDs also emit the deliberately injected allocation error through
     // debug utils. Accept only that exact error during the fault scope.
     std::atomic<bool> expectHostAllocationFailure{false};
@@ -52,6 +55,13 @@ protected:
             if (found == queues.end())
               continue;
             physical.requestApiVersion({1, 3, 0});
+            if (requestDynamicRendering) {
+              if (!physical.isFeatureSupported(
+                      vkw::PhysicalDevice::feature_v13::dynamicRendering))
+                continue;
+              physical.enableFeature(
+                  vkw::PhysicalDevice::feature_v13::dynamicRendering);
+            }
             found->requestQueue();
             if (requestTransferFamilies)
               for (auto &queue : queues)

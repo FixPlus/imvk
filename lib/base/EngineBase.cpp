@@ -26,6 +26,7 @@ void FramedEngine::flush() {
   }
   assert(lastRetired == m_progress.lastRecorded());
   queue().acquire().get().waitIdle();
+  releaseRetiredState();
   m_gc.retireFrame(lastRetired);
   m_gc.waitIdle();
   while (!m_freeList.empty()) {
@@ -37,6 +38,21 @@ void FramedEngine::flush() {
 void FramedEngine::waitTill(FrameID ordinal) {
   m_progress.validateWait(ordinal);
   FrameInfo::waitAllTill(m_frames, ordinal);
+  releaseRetiredState();
+}
+
+void FramedEngine::releaseRetiredState() {
+  auto prefix = m_progress.completedPrefix();
+  std::vector<std::shared_ptr<const void>> retired;
+  std::erase_if(m_retainedForFrames, [&](auto &object) {
+    if (object.second > prefix)
+      return false;
+    retired.push_back(std::move(object.first));
+    return true;
+  });
+  // Destroy after the container mutation; user destructors can release further
+  // frame objects into the ordinary engine garbage queue.
+  retired.clear();
 }
 
 FramedEngine::FrameInfo &FramedEngine::getNextFrame() {
@@ -51,6 +67,7 @@ FramedEngine::FrameInfo &FramedEngine::getNextFrame() {
 
   auto oldRetired = m_retiredPrivate;
   m_retiredPrivate = m_progress.completedPrefix();
+  releaseRetiredState();
   if (oldRetired != m_retiredPrivate) {
     auto gcWaiting = m_gcWaitingFor.load(std::memory_order::relaxed);
     if (gcWaiting && gcWaiting <= m_retiredPrivate)
