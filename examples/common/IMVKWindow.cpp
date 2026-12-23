@@ -11,7 +11,7 @@ public:
           const char *message;
           glfwGetError(&message);
           return message;
-        }()){};
+        }()) {};
 };
 
 namespace {
@@ -53,13 +53,15 @@ Window::Window(const WindowSettings &settings, const vkw::Instance &instance)
                                 vkw::HostAllocator::get(), &ret);
         return ret;
       }()) {
+  glfwSetWindowUserPointer(m_handle.get(), this);
   glfwSetKeyCallback(m_handle.get(), m_key_callback);
   glfwSetCharCallback(m_handle.get(), m_char_callback);
   glfwSetMouseButtonCallback(m_handle.get(), m_mouse_button_callback);
   glfwSetCursorPosCallback(m_handle.get(), m_cursor_position_callback);
   glfwSetFramebufferSizeCallback(m_handle.get(), m_framebuffer_size_callback);
   glfwSetScrollCallback(m_handle.get(), m_mouse_scroll_callback);
-  glfwSetWindowUserPointer(m_handle.get(), this);
+  glfwSetWindowFocusCallback(m_handle.get(), m_focus_callback);
+  glfwSetCursorEnterCallback(m_handle.get(), m_cursor_enter_callback);
 }
 
 bool Window::shouldClose() const {
@@ -96,12 +98,20 @@ void Window::m_key_callback(GLFWwindow *handle, int key, int scancode,
   auto &callbacks = window->m_keyDownCallbacks;
   for (auto &callback : callbacks)
     std::invoke(callback, key, scancode, action, mods);
+  window->dispatchEvents([&](EventSink &sink) {
+    if (sink.key)
+      sink.key(key, scancode, action, mods);
+  });
 }
 void Window::m_char_callback(GLFWwindow *handle, unsigned unicode) {
   auto *window = fromRawWindow(handle);
   auto &callbacks = window->m_charEventCallbacks;
   for (auto &callback : callbacks)
     std::invoke(callback, unicode);
+  window->dispatchEvents([&](EventSink &sink) {
+    if (sink.character)
+      sink.character(unicode);
+  });
 }
 
 void Window::m_cursor_position_callback(GLFWwindow *handle, double xpos,
@@ -113,6 +123,10 @@ void Window::m_cursor_position_callback(GLFWwindow *handle, double xpos,
   auto &callbacks = window->m_mouseMoveCallbacks;
   for (auto &callback : callbacks)
     std::invoke(callback, xpos, ypos, deltaX, deltaY);
+  window->dispatchEvents([&](EventSink &sink) {
+    if (sink.cursor)
+      sink.cursor(xpos, ypos, deltaX, deltaY);
+  });
 }
 
 void Window::m_mouse_scroll_callback(GLFWwindow *handle, double xoffset,
@@ -121,6 +135,10 @@ void Window::m_mouse_scroll_callback(GLFWwindow *handle, double xoffset,
   auto &callbacks = window->m_mouseScrollCallbacks;
   for (auto &callback : callbacks)
     std::invoke(callback, xoffset, yoffset);
+  window->dispatchEvents([&](EventSink &sink) {
+    if (sink.scroll)
+      sink.scroll(xoffset, yoffset);
+  });
 }
 
 void Window::disableCursor() {
@@ -157,6 +175,22 @@ void Window::m_mouse_button_callback(GLFWwindow *handle, int button, int action,
   auto &callbacks = window->m_mouseButtonEventCallbacks;
   for (auto &callback : callbacks)
     std::invoke(callback, button, action, mods);
+  window->dispatchEvents([&](EventSink &sink) {
+    if (sink.button)
+      sink.button(button, action, mods);
+  });
+}
+void Window::m_focus_callback(GLFWwindow *handle, int focused) {
+  fromRawWindow(handle)->dispatchEvents([&](EventSink &sink) {
+    if (sink.focus)
+      sink.focus(focused);
+  });
+}
+void Window::m_cursor_enter_callback(GLFWwindow *handle, int entered) {
+  fromRawWindow(handle)->dispatchEvents([&](EventSink &sink) {
+    if (sink.cursorEnter)
+      sink.cursorEnter(entered);
+  });
 }
 
 const VkSwapchainCreateInfoKHR &Window::getCreateInfo(vkw::Device &device) {
