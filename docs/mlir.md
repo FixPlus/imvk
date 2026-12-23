@@ -244,3 +244,28 @@ borrow their environment and may capture application state: keep that borrowed
 state alive through recorded work and flush before releasing it. Release all
 frame-object handles before destroying the engine. A materialization can move,
 but its borrowed environment and MLIR context must retain their lifetimes.
+
+## Draft graph editing
+
+`IR/Draft.hpp` provides `ir::editor::GraphDraft` for editor connections that are
+not ready to become executable MLIR. It copies a logical entry into records of
+operation names, typed attributes and optional input pins. It owns a module
+template for declarations and entry signatures, and borrows the MLIR context.
+Source operations can be destroyed after importing the draft.
+
+Node IDs are stable positive integers, persisted as `imvk.editor_id` attributes.
+Connections reference these IDs and result indices. `append` accepts an
+ODS-backed operation prototype from the same context and starts with disconnected
+inputs. `connect` checks operand types; `erase` disconnects downstream pins.
+No null operand is inserted into an MLIR operation.
+`addDeclaration` owns a copy of a named workload declaration and rejects a
+conflicting contract. `contract(name)` supports compatible workload selection
+without retaining a pointer into the source module.
+
+`commit()` checks connections, topologically orders operations while preserving
+observable operation order, and builds a new verified module. Disconnected
+graphs, cycles and ordering conflicts produce diagnostics. Committed operations
+carry editor IDs in their locations so compilation diagnostics can refer back
+to the source node. Compilation and materialization are separate steps: an
+editor must retain its last working runtime until a candidate has compiled and
+recorded successfully.

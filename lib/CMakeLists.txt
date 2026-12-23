@@ -33,7 +33,7 @@ if(IMVK_BUILD_MLIR_COMPILER)
   add_library(imvk_graph_ir STATIC
     graph/IR/ImvkDialect.cpp graph/IR/ImvkTypes.cpp graph/IR/ImvkAttrs.cpp
     graph/IR/ImvkInterfaces.cpp graph/IR/ImvkOps.cpp graph/IR/Contracts.cpp
-    graph/IR/WorkloadOps.cpp graph/IR/Builders.cpp graph/IR/ImvkEffects.cpp
+    graph/IR/WorkloadOps.cpp graph/IR/Builders.cpp graph/IR/ImvkEffects.cpp graph/IR/Draft.cpp
     graph/Compilation.cpp
     graph/Transforms/Metadata.cpp graph/Transforms/Conversions.cpp
     graph/Transforms/StorageAccess.cpp graph/Transforms/StoragePlanning.cpp
