@@ -305,3 +305,36 @@ retires with the engine's frame fence.
 edit, repair, failed callback recording, presentation-mode changes, compatible
 scene selection and named output metadata. The opt-in GPU/display CTest lane
 runs this sequence with synchronization validation and a 90-second timeout.
+
+## Portable Windows compiler SDK
+
+The opt-in MLIR cross packages use the same LLVM/MLIR 21.1.8 revision as the
+native compiler. Native TableGen executables run on Linux; the SDK contains
+Windows x64 static libraries built with RTTI, without LLVM exception handling,
+and with Release `/MD`. imvk retains C++ exception handling.
+
+After explicitly accepting the Microsoft SDK terms as described in
+`AGENTS.md`, build the compiler-enabled artifacts with command-local acceptance:
+
+```sh
+VKW_ACCEPT_MSVC_LICENSE=1 nix build --impure --no-write-lock-file \
+  .#imvk-mlir-windows-msvc-dist .#imvk-examples-mlir-windows-msvc-dist \
+  '.#imvk-mlir-windows-msvc^tests'
+```
+
+The SDK archive includes the required LLVM/MLIR headers, generated headers,
+libraries, CMake exports and notices. Every imported target is checked after
+relocation. The compiler-only consumer under
+`share/imvk/compiler-consumer` parses, compiles and inspects a named output
+without linking the Vulkan runtime. Component-only consumers remain separate.
+
+The copied test bundle contains the target `imvk-opt.exe`, `FileCheck.exe`,
+MLIR GoogleTests, textual fixtures and an offline copy of lit. Running it on
+Windows requires Python 3 on `PATH`, CMake, and the x64 Visual C++ redistributable.
+It does not download test dependencies. `verify-windows.ps1` also needs an x64
+MSVC developer environment when `-Sdk` is supplied. It builds and executes both
+the aggregate/component consumers and the compiler-only consumer from the moved
+SDK. `-Examples` checks installed resources from an unrelated working directory;
+`-Render` additionally runs the bounded editor smoke on a suitable Vulkan
+driver and interactive desktop. Cross-linking alone does not establish runtime
+support.

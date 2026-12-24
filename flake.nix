@@ -36,15 +36,23 @@
             inherit sourceRevision;
           };
           examples = sdk.override { enableExamples = true; };
+          sanitizedMlir = pkgs.callPackage ./nix/llvm-mlir-sanitized.nix {
+            stdenv = pkgs.llvmPackages_21.stdenv;
+          };
           win = pkgs.callPackage ./nix/windows-msvc.nix {
             vkw = vkw.packages.${system}.vkw-windows-msvc;
+            inherit llvmMlirWindows filecheckWindows;
             vkwSource = vkw.outPath;
             glslang-linkage = glslang;
             inherit sourceRevision;
           };
           winExamples = win.override { enableExamples = true; };
           llvmMlirWindows = pkgs.callPackage ./nix/llvm-mlir-windows-msvc.nix {
-            toolchain = win.toolchain;
+            toolchain = vkw.packages.${system}.vkw-windows-msvc.toolchain;
+          };
+          filecheckWindows = pkgs.callPackage ./nix/filecheck-windows-msvc.nix {
+            inherit llvmMlirWindows;
+            toolchain = vkw.packages.${system}.vkw-windows-msvc.toolchain;
           };
           mlirProbeWindows = pkgs.callPackage ./nix/mlir-probe-windows-msvc.nix {
             inherit llvmMlirWindows;
@@ -54,7 +62,7 @@
             probe = mlirProbeWindows;
           };
           dist = package: kind: pkgs.callPackage ./nix/dist.nix { inherit package kind; };
-        in { inherit pkgs sdk examples glslang win winExamples dist llvmMlirWindows mlirProbeWindows mlirProbeDist; };
+        in { inherit pkgs sdk examples glslang win winExamples dist llvmMlirWindows mlirProbeWindows mlirProbeDist sanitizedMlir filecheckWindows; };
     in {
       packages = each (system:
         let d = definitions system; in {
@@ -63,11 +71,16 @@
           imvk-examples = d.examples;
           imvk-mlir = d.sdk.override { enableMLIR = true; };
           imvk-examples-mlir = d.examples.override { enableMLIR = true; };
+          llvm-mlir-asan-ubsan = d.sanitizedMlir;
           glslang-linkage = d.glslang;
           mlir-dependency-probe = d.pkgs.callPackage ./nix/mlir-probe.nix { };
         } // nixpkgs.lib.optionalAttrs (withWindows system) {
           imvk-windows-msvc = d.win;
           imvk-examples-windows-msvc = d.winExamples;
+          imvk-mlir-windows-msvc = d.win.override { enableMLIR = true; };
+          imvk-examples-mlir-windows-msvc = d.winExamples.override { enableMLIR = true; };
+          imvk-mlir-windows-msvc-dist = d.dist (d.win.override { enableMLIR = true; }) "sdk";
+          imvk-examples-mlir-windows-msvc-dist = d.dist (d.winExamples.override { enableMLIR = true; }) "examples";
           imvk-windows-msvc-dist = d.dist d.win "sdk";
           imvk-examples-windows-msvc-dist = d.dist d.winExamples "examples";
           llvm-mlir-windows-msvc = d.llvmMlirWindows;
@@ -97,6 +110,12 @@
             checkHeaders = true;
           };
           mlir-asan-ubsan = d.sdk.override {
+            stdenv = d.pkgs.llvmPackages_21.stdenv;
+            llvmPackages_21 = d.pkgs.llvmPackages_21 // {
+              llvm = d.sanitizedMlir;
+              mlir = d.sanitizedMlir;
+            };
+            llvmTools = d.pkgs.llvmPackages_21.llvm;
             enableMLIR = true;
             buildType = "Debug";
             sanitizer = "address-undefined";
@@ -118,8 +137,11 @@
           gpu-validation = d.sdk.override { buildType = "Debug"; gpuTests = true; };
           installed-consumer = d.pkgs.callPackage ./nix/consumer.nix { package = d.sdk; };
           installed-base-consumer = d.pkgs.callPackage ./nix/consumer.nix {
-            package = d.sdk;
+            package = d.sdk.override { enableMLIR = true; checkHeaders = true; };
             baseOnly = true;
+          };
+          installed-mlir-aggregate-consumer = d.pkgs.callPackage ./nix/consumer.nix {
+            package = d.sdk.override { enableMLIR = true; checkHeaders = true; };
           };
           installed-mlir-consumer = d.pkgs.callPackage ./nix/consumer.nix {
             package = d.sdk.override { enableMLIR = true; checkHeaders = true; };
@@ -143,16 +165,16 @@
       devShells = each (system:
         let d = definitions system; in {
           default = d.pkgs.mkShell {
-            inputsFrom = [ d.examples ];
+            inputsFrom = [ (d.examples.override { enableMLIR = true; }) ];
               packages = [ d.pkgs.llvmPackages_19.clang-tools d.pkgs.git ];
             IMVK_GLSLANG_VALIDATOR = "${d.glslang}/bin/glslangValidator";
           };
         } // nixpkgs.lib.optionalAttrs (withWindows system) {
           windows-msvc = d.pkgs.mkShell {
-            inputsFrom = [ d.winExamples ];
+            inputsFrom = [ (d.winExamples.override { enableMLIR = true; }) ];
             IMVK_GLSLANG_VALIDATOR = "${d.glslang}/bin/glslangValidator";
             IMVK_MSVC_TOOLCHAIN = d.win.toolchain;
-            IMVK_MSVC_CMAKE_FLAGS = d.winExamples.cmakeArguments;
+            IMVK_MSVC_CMAKE_FLAGS = (d.winExamples.override { enableMLIR = true; }).cmakeArguments;
           };
         });
     };

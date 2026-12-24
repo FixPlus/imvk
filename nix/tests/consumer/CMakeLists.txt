@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(imvk_installed_consumer LANGUAGES CXX)
+project(imvk_installed_consumer LANGUAGES C CXX)
 include(CTest)
 find_package(imvk 0.1 CONFIG REQUIRED)
 
