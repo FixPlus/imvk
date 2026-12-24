@@ -15,28 +15,56 @@ def files(root):
 
 
 def verify_cmake(root):
-    # Configure without a compiler/SDK: imported targets and their installed
-    # paths must resolve using only the extracted prefix, even on Linux.
+    # Compiler-enabled configuration satisfies LLVM's C/Threads probes. This
+    # checks imported paths only; actual MSVC-ABI cross/native linking is a
+    # separate installed-consumer gate.
     source = r'''
 cmake_minimum_required(VERSION 3.25)
-project(portable_sdk_metadata LANGUAGES NONE)
+project(portable_sdk_metadata LANGUAGES C CXX)
 set(CMAKE_SYSTEM_NAME Windows)
 find_package(imvk 0.1 CONFIG REQUIRED)
 foreach(target imvk::imvk imvk::base imvk::graphics imvk::copy imvk::graph vkw::vkwrt Boost::headers Vulkan::Headers)
   if(NOT TARGET ${target})
     message(FATAL_ERROR "Missing target ${target}")
   endif()
-  foreach(property INTERFACE_INCLUDE_DIRECTORIES IMPORTED_LOCATION IMPORTED_LOCATION_RELEASE IMPORTED_IMPLIB IMPORTED_IMPLIB_RELEASE)
+endforeach()
+if(TARGET imvk::graph_ir)
+  foreach(target MLIRIR MLIRParser MLIRPass MLIRFuncDialect MLIRArithDialect LLVMSupport)
+    if(NOT TARGET ${target})
+      message(FATAL_ERROR "Missing compiler dependency ${target}")
+    endif()
+  endforeach()
+endif()
+get_property(imported_targets DIRECTORY PROPERTY IMPORTED_TARGETS)
+list(LENGTH imported_targets imported_count)
+foreach(target IN LISTS imported_targets)
+  get_target_property(configurations ${target} IMPORTED_CONFIGURATIONS)
+  set(properties INTERFACE_INCLUDE_DIRECTORIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES
+      INTERFACE_LINK_DIRECTORIES INTERFACE_LINK_LIBRARIES IMPORTED_LOCATION IMPORTED_IMPLIB)
+  foreach(configuration IN LISTS configurations)
+    string(TOUPPER "${configuration}" configuration)
+    list(APPEND properties IMPORTED_LOCATION_${configuration} IMPORTED_IMPLIB_${configuration}
+        IMPORTED_LINK_INTERFACE_LIBRARIES_${configuration})
+  endforeach()
+  foreach(property IN LISTS properties)
     get_target_property(paths ${target} ${property})
     if(paths)
       foreach(path IN LISTS paths)
-        if(IS_ABSOLUTE "${path}" AND NOT EXISTS "${path}")
-          message(FATAL_ERROR "Missing ${target} ${property}: ${path}")
+        if(IS_ABSOLUTE "${path}")
+          cmake_path(IS_PREFIX CMAKE_PREFIX_PATH "${path}" NORMALIZE inside_sdk)
+          if(NOT inside_sdk OR NOT EXISTS "${path}")
+            message(FATAL_ERROR "Missing or external ${target} ${property}: ${path}")
+          endif()
+        elseif(path MATCHES "/nix/store/")
+          message(FATAL_ERROR "Nonportable ${target} ${property}: ${path}")
+        elseif(path MATCHES "^[A-Za-z0-9_]+::[A-Za-z0-9_:]+$" AND NOT TARGET "${path}")
+          message(FATAL_ERROR "Unresolved dependency ${target} ${property}: ${path}")
         endif()
       endforeach()
     endif()
   endforeach()
 endforeach()
+message(STATUS "Verified ${imported_count} imported targets and their exported paths")
 '''
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "source"
@@ -58,7 +86,12 @@ def verify(root):
         raise SystemExit("Archive manifest does not match extracted files")
     for path in root.rglob("*.cmake"):
         text = path.read_text()
-        if "/nix/store/" in text or re.search(r"/(?:build|tmp/nix-build-[^/]+)/", text):
+        active = "\n".join(line for line in text.splitlines()
+                           if not line.lstrip().startswith("#"))
+        # Upstream helper comments contain documentation URLs such as
+        # learn.microsoft.com/.../cpp/build/reference. They are not paths.
+        if "/nix/store/" in active or re.search(
+                r"(?<![A-Za-z0-9_./-])/(?:build|tmp/nix-build-[^/]+)/", active):
             raise SystemExit(f"Nonportable CMake metadata: {path}")
     if manifest["kind"] == "sdk":
         verify_cmake(root)
