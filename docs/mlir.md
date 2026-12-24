@@ -35,6 +35,10 @@ ctest --preset sdk-release
 ```
 
 An installed `lit`/`llvm-lit` executable can replace `IMVK_LIT_SOURCE_DIR`.
+Native builds discover matching generators on `PATH` when explicit paths are
+omitted. The native Nix development shell supplies both generators and an
+offline `llvm-lit` wrapper from the pinned LLVM source. Cross builds always
+require explicit host generator paths.
 Configuration and tests never download dependencies. On localized Windows
 systems, use a UTF-8 console (`chcp 65001`) before the initial CMake configure
 so Ninja recognizes MSVC's include prefix and tracks generated-header changes.
