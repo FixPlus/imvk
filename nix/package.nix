@@ -1,5 +1,5 @@
 { lib, stdenv, cmake, ninja, python3, makeWrapper, writeText, callPackage, vkw, vkwSource, boost191, gtest, glfw, glm, vulkan-utility-libraries, mesa, vulkan-validation-layers, llvmPackages_21,
-  glslang-linkage, sourceRevision ? "uncommitted-source", enableExamples ? false, enableMLIR ? false, buildType ? "Release", sanitizer ? "none", checkHeaders ? false, gpuTests ? false }:
+  glslang-linkage, llvmTools ? llvmPackages_21.llvm, sourceRevision ? "uncommitted-source", enableExamples ? false, enableMLIR ? false, buildType ? "Release", sanitizer ? "none", checkHeaders ? false, gpuTests ? false }:
 let
   pname = if enableExamples then "imvk-examples" else "imvk";
   version = "0.1.0";
@@ -10,7 +10,7 @@ stdenv.mkDerivation {
   src = import ./source.nix { inherit lib enableExamples; };
   strictDeps = true;
   nativeBuildInputs = [ cmake ninja python3 ] ++ lib.optionals enableExamples [ glslang-linkage makeWrapper ]
-    ++ lib.optionals enableMLIR [ llvmPackages_21.tblgen llvmPackages_21.llvm ];
+    ++ lib.optionals enableMLIR [ llvmPackages_21.tblgen llvmTools ];
   propagatedBuildInputs = [ vkw boost191 ] ++ lib.optionals enableMLIR [ llvmPackages_21.mlir llvmPackages_21.llvm ];
   buildInputs = [ gtest ] ++ lib.optionals enableExamples [ glfw glm vulkan-utility-libraries ];
   cmakeBuildType = buildType;
@@ -25,10 +25,12 @@ stdenv.mkDerivation {
     (lib.cmakeBool "IMVK_BUILD_MLIR_COMPILER" enableMLIR)
   ] ++ lib.optional enableExamples "-DIMVK_GLSLANG_VALIDATOR=${glslang-linkage}/bin/glslangValidator"
     ++ lib.optionals enableMLIR [
+      "-DLLVM_DIR=${lib.getDev llvmPackages_21.llvm}/lib/cmake/llvm"
+      "-DMLIR_DIR=${lib.getDev llvmPackages_21.mlir}/lib/cmake/mlir"
       "-DMLIR_TABLEGEN_EXE=${llvmPackages_21.tblgen}/bin/mlir-tblgen"
       "-DLLVM_TABLEGEN_EXE=${llvmPackages_21.tblgen}/bin/llvm-tblgen"
-      "-DIMVK_FILECHECK_EXECUTABLE=${llvmPackages_21.llvm}/bin/FileCheck"
-      "-DIMVK_LIT_SOURCE_DIR=${llvmPackages_21.llvm.src}/llvm/utils/lit"
+      "-DIMVK_FILECHECK_EXECUTABLE=${llvmTools}/bin/FileCheck"
+      "-DIMVK_LIT_SOURCE_DIR=${llvmTools.src}/llvm/utils/lit"
     ];
   doCheck = stdenv.buildPlatform.canExecute stdenv.hostPlatform;
   postInstall = ''

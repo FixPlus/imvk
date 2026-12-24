@@ -12,28 +12,8 @@ let
     cp -R ${llvm.llvm.src}/. "$out/"
     cp -R ${llvm.mlir.src}/mlir "$out/mlir"
   '';
-  mlirLibraries = [
-    "MLIRAnalysis" "MLIRArithDialect" "MLIRAsmParser" "MLIRBytecodeOpInterface"
-    "MLIRBytecodeReader" "MLIRBytecodeWriter" "MLIRCallInterfaces"
-    "MLIRCastInterfaces" "MLIRControlFlowInterfaces" "MLIRDataLayoutInterfaces"
-    "MLIRDebug" "MLIRDestinationStyleOpInterface" "MLIRDialect" "MLIRFuncDialect"
-    "MLIRFunctionInterfaces" "MLIRIR" "MLIRIRDL" "MLIRInferIntRangeCommon"
-    "MLIRInferIntRangeInterface" "MLIRInferTypeOpInterface" "MLIRLoopLikeInterface"
-    "MLIRMemorySlotInterfaces" "MLIRObservers" "MLIROptLib" "MLIRPDLDialect"
-    "MLIRPDLInterpDialect" "MLIRPDLToPDLInterp" "MLIRParser" "MLIRPass"
-    "MLIRPluginsLib" "MLIRPresburger" "MLIRRewrite" "MLIRRewritePDL"
-    "MLIRRuntimeVerifiableOpInterface" "MLIRShapedOpInterfaces"
-    "MLIRSideEffectInterfaces" "MLIRSubsetOpInterface" "MLIRSupport"
-    "MLIRTransformUtils" "MLIRTransforms" "MLIRUBDialect"
-    "MLIRValueBoundsOpInterface" "MLIRViewLikeInterface"
-  ];
-  llvmLibraries = [
-    "LLVMCore" "LLVMBinaryFormat" "LLVMDemangle" "LLVMRemarks" "LLVMSupport"
-    "LLVMTargetParser" "LLVMBitstreamReader"
-  ];
-  components = mlirLibraries ++ llvmLibraries ++ [
-    "llvm-headers" "mlir-headers" "cmake-exports" "mlir-cmake-exports"
-  ];
+  closure = import ./mlir-library-components.nix;
+  components = closure.mlirLibraries ++ closure.llvmLibraries ++ closure.extraComponents;
   args = [
     "-DCMAKE_TOOLCHAIN_FILE=${toolchain}" "-DCMAKE_BUILD_TYPE=Release"
     "-DCMAKE_PROJECT_LLVM_INCLUDE=${linkProbes}"
