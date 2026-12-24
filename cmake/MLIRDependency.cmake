@@ -22,6 +22,13 @@ include(TableGen)
 include(AddLLVM)
 include(AddMLIR)
 
+# Installed distributions may split generators from their library prefix.
+# Native shells expose those tools on PATH; explicit paths remain authoritative.
+if(NOT CMAKE_CROSSCOMPILING)
+  find_program(MLIR_TABLEGEN_EXE NAMES mlir-tblgen HINTS "${LLVM_TOOLS_BINARY_DIR}")
+  find_program(LLVM_TABLEGEN_EXE NAMES llvm-tblgen HINTS "${LLVM_TOOLS_BINARY_DIR}")
+endif()
+
 # Cross builds must pass host tools explicitly. Never execute a target binary.
 if(CMAKE_CROSSCOMPILING AND (NOT MLIR_TABLEGEN_EXE OR NOT LLVM_TABLEGEN_EXE))
   message(FATAL_ERROR "Cross MLIR builds require native MLIR_TABLEGEN_EXE and LLVM_TABLEGEN_EXE")
