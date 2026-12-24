@@ -63,6 +63,13 @@ gtest_add_tests(TARGET imvk_mlir_editor_draft_tests SOURCES EditorDraft.cpp
   TEST_PREFIX "imvk.mlir." TEST_LIST cases)
 set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir;editor" TIMEOUT 30)
 
+add_executable(imvk_mlir_conversion_plans_tests ConversionPlans.cpp)
+target_link_libraries(imvk_mlir_conversion_plans_tests PRIVATE imvk_graph_ir GTest::gtest_main)
+imvk_apply_developer_checks(imvk_mlir_conversion_plans_tests)
+gtest_add_tests(TARGET imvk_mlir_conversion_plans_tests SOURCES ConversionPlans.cpp
+  TEST_PREFIX "imvk.mlir." TEST_LIST cases)
+set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir" TIMEOUT 30)
+
 set(text_tests_default ON)
 if(CMAKE_CROSSCOMPILING)
   set(text_tests_default OFF)
