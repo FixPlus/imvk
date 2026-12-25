@@ -72,18 +72,12 @@
           default = d.sdk;
           imvk = d.sdk;
           imvk-examples = d.examples;
-          imvk-mlir = d.sdk.override { enableMLIR = true; };
-          imvk-examples-mlir = d.examples.override { enableMLIR = true; };
           llvm-mlir-asan-ubsan = d.sanitizedMlir;
           glslang-linkage = d.glslang;
           mlir-dependency-probe = d.pkgs.callPackage ./nix/mlir-probe.nix { };
         } // nixpkgs.lib.optionalAttrs (withWindows system) {
           imvk-windows-msvc = d.win;
           imvk-examples-windows-msvc = d.winExamples;
-          imvk-mlir-windows-msvc = d.win.override { enableMLIR = true; };
-          imvk-examples-mlir-windows-msvc = d.winExamples.override { enableMLIR = true; };
-          imvk-mlir-windows-msvc-dist = d.dist (d.win.override { enableMLIR = true; }) "sdk";
-          imvk-examples-mlir-windows-msvc-dist = d.dist (d.winExamples.override { enableMLIR = true; }) "examples";
           imvk-windows-msvc-dist = d.dist d.win "sdk";
           imvk-examples-windows-msvc-dist = d.dist d.winExamples "examples";
           llvm-mlir-windows-msvc = d.llvmMlirWindows;
@@ -105,49 +99,29 @@
             python3 nix/scripts/check-format.py
             touch "$out"
           '';
-          sdk = d.sdk;
-          mlir-ir = d.sdk.override { enableMLIR = true; checkHeaders = true; };
-          mlir-graph-debug = d.sdk.override {
-            enableMLIR = true;
-            buildType = "Debug";
-            checkHeaders = true;
-          };
-          mlir-asan-ubsan = d.sdk.override {
+          sdk = d.sdk.override { checkHeaders = true; };
+          asan-ubsan = d.sdk.override {
             stdenv = d.pkgs.llvmPackages_21.stdenv;
             llvmPackages_21 = d.pkgs.llvmPackages_21 // {
               llvm = d.sanitizedMlir;
               mlir = d.sanitizedMlir;
             };
             llvmTools = d.pkgs.llvmPackages_21.llvm;
-            enableMLIR = true;
             buildType = "Debug";
             sanitizer = "address-undefined";
             checkHeaders = true;
-          };
-          mlir-gpu-validation = d.sdk.override {
-            enableMLIR = true;
-            buildType = "Debug";
-            gpuTests = true;
           };
           mlir-dependency-probe = d.pkgs.callPackage ./nix/mlir-probe.nix { };
           examples = d.examples;
           graph-debug = d.sdk.override { buildType = "Debug"; };
-          asan-ubsan = d.sdk.override {
-            buildType = "Debug";
-            sanitizer = "address-undefined";
-            checkHeaders = true;
-          };
           gpu-validation = d.sdk.override { buildType = "Debug"; gpuTests = true; };
-          installed-consumer = d.pkgs.callPackage ./nix/consumer.nix { package = d.sdk; };
+          installed-consumer = d.pkgs.callPackage ./nix/consumer.nix { package = d.sdk.override { checkHeaders = true; }; };
           installed-base-consumer = d.pkgs.callPackage ./nix/consumer.nix {
-            package = d.sdk.override { enableMLIR = true; checkHeaders = true; };
+            package = d.sdk.override { checkHeaders = true; };
             baseOnly = true;
           };
-          installed-mlir-aggregate-consumer = d.pkgs.callPackage ./nix/consumer.nix {
-            package = d.sdk.override { enableMLIR = true; checkHeaders = true; };
-          };
-          installed-mlir-consumer = d.pkgs.callPackage ./nix/consumer.nix {
-            package = d.sdk.override { enableMLIR = true; checkHeaders = true; };
+          installed-compiler-consumer = d.pkgs.callPackage ./nix/consumer.nix {
+            package = d.sdk.override { checkHeaders = true; };
             graphIROnly = true;
           };
           shaders = d.pkgs.callPackage ./nix/shader-check.nix {
@@ -168,16 +142,16 @@
       devShells = each (system:
         let d = definitions system; in {
           default = d.pkgs.mkShell {
-            inputsFrom = [ (d.examples.override { enableMLIR = true; }) ];
+            inputsFrom = [ d.examples ];
             packages = [ d.pkgs.llvmPackages_19.clang-tools d.pkgs.git d.nativeLit ];
             IMVK_GLSLANG_VALIDATOR = "${d.glslang}/bin/glslangValidator";
           };
         } // nixpkgs.lib.optionalAttrs (withWindows system) {
           windows-msvc = d.pkgs.mkShell {
-            inputsFrom = [ (d.winExamples.override { enableMLIR = true; }) ];
+            inputsFrom = [ d.winExamples ];
             IMVK_GLSLANG_VALIDATOR = "${d.glslang}/bin/glslangValidator";
             IMVK_MSVC_TOOLCHAIN = d.win.toolchain;
-            IMVK_MSVC_CMAKE_FLAGS = (d.winExamples.override { enableMLIR = true; }).cmakeArguments;
+            IMVK_MSVC_CMAKE_FLAGS = d.winExamples.cmakeArguments;
           };
         });
     };

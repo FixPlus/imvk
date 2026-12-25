@@ -70,9 +70,9 @@ TEST(Workloads, MissingAndWrongContractsFailWithoutInvokingFactories) {
 
 TEST(Workloads, ComputeAdapterPreservesSparseWriteMappingsAndReadOnlyStorage) {
   ComputeContext source;
-  source.descriptors.push_back(DescriptorUseInfo::sampledImage());
-  source.descriptors.push_back(DescriptorUseInfo::storageImage());
-  source.descriptors.push_back(DescriptorUseInfo::storageImage(true));
+  source.descriptors.push_back(ir::sampledImage(VK_SHADER_STAGE_COMPUTE_BIT));
+  source.descriptors.push_back(ir::storageImage());
+  source.descriptors.push_back(ir::storageImage(true));
   auto contract = computeContract(source);
   EXPECT_EQ(contract.resultBindings, std::vector<int32_t>{2});
   EXPECT_FALSE(ir::bindingWrites(contract.bindings[1]));
@@ -86,12 +86,15 @@ TEST(Workloads, ComputeAdapterPreservesSparseWriteMappingsAndReadOnlyStorage) {
 
 TEST(Workloads, SceneAdapterMapsAttachmentPositionsAndKeepsUnconstrainedViews) {
   Scene source;
-  source.attachments.emplace_back(ImageAttachmentUseInfo::Kind::input,
-                                  ImageAttachmentUseInfo::LoadOp::load);
-  source.attachments.emplace_back(ImageAttachmentUseInfo::Kind::color,
-                                  ImageAttachmentUseInfo::LoadOp::clear);
-  source.attachments.emplace_back(ImageAttachmentUseInfo::Kind::depth,
-                                  ImageAttachmentUseInfo::LoadOp::clear);
+  ir::AttachmentContract input;
+  input.role = ir::AttachmentRole::input;
+  input.load = ir::LoadOp::load;
+  input.store = ir::StoreOp::dontCare;
+  input.use = {VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+               VK_ACCESS_INPUT_ATTACHMENT_READ_BIT,
+               VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  source.attachments = {input, ir::colorAttachment(), ir::depthAttachment()};
   auto contract = sceneContract(source);
   EXPECT_EQ(contract.resultBindings, (std::vector<int32_t>{1, 2}));
   EXPECT_EQ(ir::bindingView(contract.bindings[1]), ir::ViewType::any);

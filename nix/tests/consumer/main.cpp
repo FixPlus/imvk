@@ -10,7 +10,8 @@
 #include <imvk/graphics/Engine.hpp>
 #endif
 #if defined(IMVK_CONSUMER_IMVK) || defined(IMVK_CONSUMER_GRAPH)
-#include <imvk/graph/Types.hpp>
+#include <imvk/graph/IR/Builders.hpp>
+#include <imvk/graph/ImageSupport.hpp>
 #endif
 
 #include <array>
@@ -38,13 +39,14 @@ int main() {
     return 4;
 #endif
 #if defined(IMVK_CONSUMER_IMVK) || defined(IMVK_CONSUMER_GRAPH)
-  imvk::graph::FormatConstraintInfo format;
-  using Constraint = imvk::graph::FormatConstraintInfo;
-  format.addChannelConstraint(Constraint::Channel::R, 8,
-                              Constraint::NumericFormat::UNORM);
-  if (!format.isCompatible(VK_FORMAT_R8G8B8A8_UNORM) ||
-      format.isCompatible(VK_FORMAT_R32_SFLOAT))
+  mlir::MLIRContext context;
+  imvk::ir::GraphBuilder graph{context};
+  auto image = graph.makeImage(graph.extent({4, 4, 1}), graph.format(37));
+  if (mlir::failed(graph.setOutputs({{"image", image}})))
     return 5;
+  auto volatile imageCopyRegions = &imvk::graph::imageCopyRegions;
+  if (!imageCopyRegions)
+    return 6;
 #endif
   return 0;
 }

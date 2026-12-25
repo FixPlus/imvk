@@ -13,13 +13,11 @@
 #include "imvk/base/Frame.hpp"
 #include "imvk/copy/Engine.hpp"
 #include "imvk/graph/Materialization.hpp"
-#include "imvk/graph/Nodes.hpp"
+#include "imvk/graph/Workloads.hpp"
 #include "imvk/graphics/Engine.hpp"
 
-#if defined(IMVK_HAS_MLIR_COMPILER)
 #include "imvk/graph/IR/Builders.hpp"
 #include "imvk/graph/Workloads.hpp"
-#endif
 
 #include <vkw/UniformBuffer.hpp>
 
@@ -185,65 +183,10 @@ private:
   imvk::StageSet<imvk::examples::MaterialStage> m_image;
 };
 
-#if !defined(IMVK_HAS_MLIR_COMPILER)
-static imvk::graph::Value &
-createScreenCompatibleImage(imvk::graph::WorkflowBuilder &builder,
-                            imvk::graph::Value &extents, VkFormat format) {
-  auto &c1 =
-      builder.create<imvk::graph::Constant<imvk::graph::IntegerScalarTy>>(1)
-          ->results()
-          .front();
-  auto &fmt =
-      builder.create<imvk::graph::Constant<imvk::graph::FormatTy>>(format)
-          ->results()
-          .front();
-
-  return builder.create<imvk::graph::MakeImage>(extents, fmt, c1, c1)
-      ->results()
-      .front();
-}
-
-static imvk::graph::Workflow
-basicWorkflow(imvk::graph::Context &ctx, imvk::graph::Scene &mainScene,
-              imvk::graph::Scene &offscreenScene,
-              imvk::graph::ComputeContext &channelShuffle) {
-  using enum imvk::graph::ImageAttachmentUseInfo::LoadOp;
-  imvk::graph::Workflow workflow{ctx};
-  imvk::graph::WorkflowBuilder builder{workflow, workflow.end()};
-  auto &extents =
-      builder.create<imvk::graph::ScreenExtents>()->results().front();
-  imvk::graph::Value &image =
-      createScreenCompatibleImage(builder, extents, VK_FORMAT_R8G8B8A8_UNORM);
-
-  imvk::graph::Value &depthBuffer =
-      createScreenCompatibleImage(builder, extents, VK_FORMAT_D32_SFLOAT);
-  imvk::graph::Value &offscreenTexture =
-      builder
-          .create<imvk::graph::RenderPass>(std::array{&image},
-                                           imvk::graph::Node::EmptyValues,
-                                           offscreenScene)
-          ->results()
-          .front();
-  imvk::graph::Value &texture =
-      builder
-          .create<imvk::graph::ComputePass>(std::array{&offscreenTexture},
-                                            channelShuffle)
-          ->results()
-          .front();
-  imvk::graph::Value &renderedImage =
-      builder
-          .create<imvk::graph::RenderPass>(std::array{&image, &depthBuffer},
-                                           std::array{&texture}, mainScene)
-          ->results()
-          .front();
-  builder.create<imvk::graph::Present>(renderedImage);
-  return workflow;
-}
-#else
 static mlir::OwningOpRef<mlir::ModuleOp>
-basicWorkflow(mlir::MLIRContext &context, const imvk::graph::Scene &mainScene,
-              const imvk::graph::Scene &offscreenScene,
-              const imvk::graph::ComputeContext &channelShuffle) {
+basicModule(mlir::MLIRContext &context, const imvk::graph::Scene &mainScene,
+            const imvk::graph::Scene &offscreenScene,
+            const imvk::graph::ComputeContext &channelShuffle) {
   imvk::ir::GraphBuilder graph(context);
   auto main = graph.declareWorkload("scene.Main",
                                     imvk::graph::sceneContract(mainScene));
@@ -281,7 +224,6 @@ basicWorkflow(mlir::MLIRContext &context, const imvk::graph::Scene &mainScene,
     throw std::runtime_error("default graph export declaration failed");
   return graph.takeModule();
 }
-#endif
 
 class ChannelShuffleComputeContext final
     : public imvk::graph::MatComputeContext {
@@ -307,13 +249,14 @@ public:
 
   static imvk::graph::ComputeContext get() {
     imvk::graph::ComputeContext ret{};
-    ret.descriptors.emplace_back(
-        imvk::graph::DescriptorUseInfo::storageImage(true));
+    ret.descriptors.emplace_back(imvk::ir::storageImage(true));
     ret.materialization =
         [](const imvk::graph::MaterializationEnvironment &envBase,
            const imvk::graph::ComputeContext::MaterializationInfo
                &computeInfo) {
-          assert(isa<imvk::examples::MaterializationEnvironment>(&envBase));
+          assert(
+              dynamic_cast<const imvk::examples::MaterializationEnvironment *>(
+                  &envBase));
           const auto &env =
               static_cast<const imvk::examples::MaterializationEnvironment &>(
                   envBase);
@@ -413,13 +356,15 @@ public:
   }
   static imvk::graph::Scene get() {
     imvk::graph::Scene ret{};
-    using enum imvk::graph::ImageAttachmentUseInfo::Kind;
-    using enum imvk::graph::ImageAttachmentUseInfo::LoadOp;
-    ret.attachments.emplace_back(color, clear);
+
+    ret.attachments.push_back(
+        imvk::ir::colorAttachment(imvk::ir::LoadOp::clear));
     ret.materialization =
         [](const imvk::graph::MaterializationEnvironment &envBase,
            const imvk::graph::Scene::MaterializationInfo &sceneInfo) {
-          assert(isa<imvk::examples::MaterializationEnvironment>(&envBase));
+          assert(
+              dynamic_cast<const imvk::examples::MaterializationEnvironment *>(
+                  &envBase));
           auto &env =
               static_cast<const imvk::examples::MaterializationEnvironment &>(
                   envBase);
@@ -683,16 +628,18 @@ public:
   }
   static imvk::graph::Scene get() {
     imvk::graph::Scene ret{};
-    using enum imvk::graph::ImageAttachmentUseInfo::Kind;
-    using enum imvk::graph::ImageAttachmentUseInfo::LoadOp;
-    ret.attachments.emplace_back(color, clear);
-    ret.attachments.emplace_back(depth, clear);
-    ret.descriptors.emplace_back(
-        imvk::graph::DescriptorUseInfo::sampledImage());
+
+    ret.attachments.push_back(
+        imvk::ir::colorAttachment(imvk::ir::LoadOp::clear));
+    ret.attachments.push_back(
+        imvk::ir::depthAttachment(imvk::ir::LoadOp::clear));
+    ret.descriptors.emplace_back(imvk::ir::sampledImage());
     ret.materialization =
         [](const imvk::graph::MaterializationEnvironment &envBase,
            const imvk::graph::Scene::MaterializationInfo &sceneInfo) {
-          assert(isa<imvk::examples::MaterializationEnvironment>(&envBase));
+          assert(
+              dynamic_cast<const imvk::examples::MaterializationEnvironment *>(
+                  &envBase));
           auto *env = dynamic_cast<const ExampleEnvironment *>(&envBase);
           if (!env)
             throw std::runtime_error("Incorrect materialization environment");
@@ -756,13 +703,8 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
   auto mainScene = MainScene::get();
   auto channelShuffle = ChannelShuffleComputeContext::get();
 
-#if defined(IMVK_HAS_MLIR_COMPILER)
   mlir::MLIRContext graphCtx;
-#else
-  imvk::graph::Context graphCtx{};
-#endif
-  auto iniWf =
-      basicWorkflow(graphCtx, mainScene, offscreenScene, channelShuffle);
+  auto iniWf = basicModule(graphCtx, mainScene, offscreenScene, channelShuffle);
 
   ExampleEnvironment matEnv{graphicsEngine, window, scene};
   imvk::examples::GraphEditor::SceneTable availableScenes{
@@ -785,11 +727,9 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
       allocLogger.stamp(10000);
     }
     bool recorded = false;
-#if defined(IMVK_HAS_MLIR_COMPILER)
     if (smokeEditor && editStep < 8 && renderedFrames >= 2 + editStep * 2)
       ged.requestValidationEdit(editStep++);
     try {
-#endif
       graphicsEngine.submitFrame([&](const imvk::Frame &frame) {
         auto &cb = commands->use(frame);
         vkw::BufferRecorder recorder{
@@ -800,12 +740,10 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
         ret.addCommands(cb);
         return ret;
       });
-#if defined(IMVK_HAS_MLIR_COMPILER)
     } catch (const imvk::examples::GraphEditor::RecordingCancelled &) {
       // The editor retains the previous runtime; the failed commands were not
       // submitted. The engine consumes the acquired image before rethrowing.
     }
-#endif
     if (recorded)
       ++renderedFrames;
   }
@@ -868,13 +806,9 @@ int main(int argc, char **argv) try {
     }
   }
   if (smokeEditor) {
-#if defined(IMVK_HAS_MLIR_COMPILER)
     if (smokeFrames < 18)
       throw std::runtime_error(
           "--smoke-editor requires --smoke-frames 18 or more");
-#else
-    throw std::runtime_error("--smoke-editor requires the MLIR compiler");
-#endif
   }
   imvk::examples::checkAssets();
   if (assetsOnly) {

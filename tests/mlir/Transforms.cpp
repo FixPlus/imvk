@@ -146,6 +146,72 @@ TEST(Conversions, SharedKindConversionsPreserveUnitDimensions) {
   EXPECT_EQ(count<ResizeImageOp>(graph), 1u);
 }
 
+TEST(Conversions, PresentationRepairsColorAndKindContractsAndIsIdempotent) {
+  // Retain the former presentation format/view regressions after removing the
+  // legacy Present node. Both RGBA and BGRA UNORM are already legal.
+  for (uint32_t format : {37u, 44u, 23u, 100u, 41u, 126u}) {
+    SCOPED_TRACE(format);
+    mlir::MLIRContext context;
+    GraphBuilder graph(context);
+    auto source = definedImage(graph, format, graph.extent({16, 1, 1}));
+    graph.present(source);
+    mlir::ScopedDiagnosticHandler handler(
+        &context, [](mlir::Diagnostic &) { return mlir::success(); });
+    const bool convertible = format != 41u && format != 126u;
+    ASSERT_EQ(mlir::succeeded(run(graph, createInsertFormatConversionsPass())),
+              convertible);
+    if (!convertible)
+      continue; // integer/depth cannot blit to UNORM color
+    ASSERT_TRUE(
+        mlir::succeeded(run(graph, createInsertImageKindConversionsPass())));
+    auto present = *graph.entry().getOps<PresentOp>().begin();
+    auto image = present.getImage();
+    auto metadata = imageMetadata(image);
+    auto resultFormat = constantFormat(metadata.format);
+    ASSERT_TRUE(resultFormat);
+    EXPECT_TRUE(*resultFormat == 37u || *resultFormat == 44u);
+    EXPECT_EQ(constantUnsigned(metadata.kind), 2u);
+    EXPECT_EQ(constantExtent(metadata.extent),
+              (std::array<uint32_t, 3>{16, 1, 1}));
+    EXPECT_EQ(count<ConvertFormatOp>(graph),
+              format == 37u || format == 44u ? 0u : 1u);
+    EXPECT_EQ(count<ResizeImageOp>(graph), 1u);
+    ASSERT_TRUE(
+        mlir::succeeded(run(graph, createInsertFormatConversionsPass())));
+    ASSERT_TRUE(
+        mlir::succeeded(run(graph, createInsertImageKindConversionsPass())));
+    EXPECT_EQ(present.getImage(), image);
+  }
+}
+
+TEST(Conversions,
+     KindRepairDistinguishesCompatibleUnknownAndIncompatibleGroups) {
+  for (bool dynamic : {false, true}) {
+    mlir::MLIRContext context;
+    GraphBuilder graph(context);
+    ExtentValue extent = graph.extent({16, 1, 1}, ImageKind::twoD);
+    if (dynamic) {
+      auto components = graph.screenExtent().components;
+      auto kind = graph.builder().create<InferImageKindOp>(
+          graph.location(), graph.builder().getI32Type(), components);
+      extent = {components, kind.getResult()};
+    }
+    auto source = definedImage(graph, 37, extent);
+    auto *twoD = consume(graph, source, "twoD", {}, ViewType::twoD);
+    ASSERT_TRUE(
+        mlir::succeeded(run(graph, createInsertImageKindConversionsPass())));
+    EXPECT_EQ(count<ResizeImageOp>(graph), dynamic ? 1u : 0u);
+    EXPECT_EQ(twoD->getOperand(0) == source, !dynamic);
+    auto *oneD = consume(graph, source, "oneD", {}, ViewType::oneD);
+    ASSERT_TRUE(
+        mlir::succeeded(run(graph, createInsertImageKindConversionsPass())));
+    EXPECT_EQ(count<ResizeImageOp>(graph), dynamic ? 2u : 1u);
+    EXPECT_NE(oneD->getOperand(0), twoD->getOperand(0));
+    EXPECT_EQ(constantUnsigned(imageMetadata(oneD->getOperand(0)).kind), 1u);
+    EXPECT_EQ(constantUnsigned(imageMetadata(twoD->getOperand(0)).kind), 2u);
+  }
+}
+
 TEST(Conversions, ArrayViewsAllowLayersAndNonArrayViewsRejectThem) {
   for (bool array : {false, true}) {
     mlir::MLIRContext context;

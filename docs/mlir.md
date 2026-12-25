@@ -1,9 +1,9 @@
 # MLIR graph compiler
 
-The graph migration is opt-in with `IMVK_BUILD_MLIR_COMPILER=ON`. It currently
-provides the registered `imvk` dialect, compilation pipeline, `imvk-opt`, and a
-direct Vulkan materializer for compiled modules. The legacy workflow API remains
-available during application migration.
+MLIR is the graph compiler and editor representation. The SDK provides the
+registered `imvk` dialect, compilation pipeline, `imvk-opt`, and a direct Vulkan
+materializer. The legacy workflow/compiler API and temporary selector have been
+removed.
 
 ## Dependencies and builds
 
@@ -14,17 +14,17 @@ be caught before returning through LLVM/MLIR callbacks. Use matching native
 `mlir-tblgen` and `llvm-tblgen` executables, also when compiling target libraries
 for Windows. MSVC Release libraries use `/MD`; Debug libraries use `/MDd`.
 
-The locked Nix package exposes the experimental compiler separately:
+The locked Nix packages include the compiler and native generators:
 
 ```sh
-nix build .#imvk-mlir .#checks.x86_64-linux.mlir-ir -L
-nix build .#checks.x86_64-linux.installed-mlir-consumer -L
+nix build .#imvk .#checks.x86_64-linux.sdk -L
+nix build .#checks.x86_64-linux.installed-compiler-consumer -L
 ```
 
 With installed dependencies and offline test tools:
 
 ```sh
-cmake --preset sdk-release -DIMVK_BUILD_MLIR_COMPILER=ON \
+cmake --preset sdk-release \
   -DLLVM_DIR=/prefix/lib/cmake/llvm -DMLIR_DIR=/prefix/lib/cmake/mlir \
   -DLLVM_TABLEGEN_EXE=/host/bin/llvm-tblgen \
   -DMLIR_TABLEGEN_EXE=/host/bin/mlir-tblgen \
@@ -129,19 +129,20 @@ logical value are rejected. Host calls remain ordered runtime sources.
 
 `imvk/graph/Workloads.hpp` supplies the runtime `WorkloadRegistry`. Its records
 own context-independent contract descriptions and callback objects. `setScene`
-and `setCompute` adapt existing factories; command factories provide an explicit
+and `setCompute` copy typed factories and plain binding contracts; command factories provide an explicit
 extension path. `snapshot(entry)` resolves and validates every referenced
 factory before invocation or resource creation. A snapshot retains immutable
 records across registry replacement and destruction of the source MLIR context.
 Shared callback captures remain owned; borrowed captures keep their usual caller
 lifetime. A command callback's span is call-local.
 
-During migration, `LegacyImport.hpp` translates a `Workflow` into an owned MLIR
-module. Supply explicit scene, compute and dynamic-source name tables through
-`LegacyImportOptions`. The importer neither invokes nor requires runtime
-factories. It retains no legacy graph pointers, and unknown custom nodes require
-explicit adapters that emit registered MLIR operations. This is a temporary
-one-way API; no MLIR-to-Workflow execution path is provided.
+Custom node subclasses and pointer-name import tables are no longer supported.
+Create registered operations with `ir::GraphBuilder` and declare named workloads.
+For uploads/readbacks or other opaque work, use a command contract and
+`WorkloadRegistry::setCommand`; the executable examples are in
+[ModuleRuntime.hpp](../tests/gpu/ModuleRuntime.hpp). A factory owns or borrows its
+application state explicitly; serializing the module stores only its symbol and
+contract. No runtime object is encoded into an attribute.
 
 ## Metadata and conversion passes
 
@@ -221,8 +222,7 @@ runtime.run(recorder, frame);
 ```
 
 The convenience constructor accepts a source `ModuleOp`, registry and compile
-options. Both constructors use the same direct module backend; no legacy
-workflow is built. Named output lookup follows entry returns. Explicit value
+options. Both constructors use the same direct module backend. Named output lookup follows entry returns. Explicit value
 lookup accepts only values owned by this runtime's compiled module.
 
 All reachable factories are checked and snapshotted before creating resources.
@@ -276,12 +276,11 @@ recorded successfully.
 
 ## Example editor
 
-Enable both `IMVK_BUILD_MLIR_COMPILER` and `IMVK_BUILD_EXAMPLES` to build the
-MLIR editor. Shader generation still requires the pinned linkage-enabled
+Enable `IMVK_BUILD_EXAMPLES` to build the MLIR editor. Shader generation still requires the pinned linkage-enabled
 glslang fork. The Nix package supplies matching tools and complete example data:
 
 ```sh
-nix build .#imvk-examples-mlir -L --no-write-lock-file
+nix build .#imvk-examples -L --no-write-lock-file
 result/bin/hello_world --check-assets
 timeout 90 result/bin/hello_world --smoke-frames 18 --smoke-editor
 ```
@@ -312,7 +311,7 @@ runs this sequence with synchronization validation and a 90-second timeout.
 
 ## Portable Windows compiler SDK
 
-The opt-in MLIR cross packages use the same LLVM/MLIR 21.1.8 revision as the
+The MLIR cross packages use the same LLVM/MLIR 21.1.8 revision as the
 native compiler. Native TableGen executables run on Linux; the SDK contains
 Windows x64 static libraries built with RTTI, without LLVM exception handling,
 and with Release `/MD`. imvk retains C++ exception handling.
@@ -322,8 +321,8 @@ After explicitly accepting the Microsoft SDK terms as described in
 
 ```sh
 VKW_ACCEPT_MSVC_LICENSE=1 nix build --impure --no-write-lock-file \
-  .#imvk-mlir-windows-msvc-dist .#imvk-examples-mlir-windows-msvc-dist \
-  '.#imvk-mlir-windows-msvc^tests'
+  .#imvk-windows-msvc-dist .#imvk-examples-windows-msvc-dist \
+  '.#imvk-windows-msvc^tests'
 ```
 
 The SDK archive includes the required LLVM/MLIR headers, generated headers,

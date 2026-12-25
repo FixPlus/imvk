@@ -17,10 +17,10 @@ No GoogleTest or example shader compiler is needed for these targets.
 
 Graph rows use 8/32/128/512 independent branching image pipelines, each with a
 source, destination, copy, format/size conversion and a second resize consumer.
-They report source node count, average graph construction time and average owned
+They report source operation count, average graph construction time and average owned MLIR
 compilation time (five samples). Compilation includes source validation/copy,
-analysis/rewrite passes and image-chain planning, but no Vulkan allocation.
-The chain count makes changes in lowering visible. This synthetic graph exercises
+analysis/rewrite passes and storage and barrier planning, but no Vulkan allocation.
+The storage count makes changes in lowering visible. This synthetic graph exercises
 ordering, conversion fusion and analysis on image placeholders; it does not execute those images or represent
 every application.
 
@@ -37,8 +37,8 @@ uploads, descriptor-pool contention, device-local memory or staging rings.
 Record compiler, dependency revision, Release configuration, OS, CPU/GPU/driver,
 validation-layer state, power/load conditions and raw CSV alongside comparisons.
 Repeat on the same host and inspect variance before attributing changes to code.
-Use a profiler to distinguish repeated workflow traversal/analysis from allocation
-and driver cost. A node-order index/worklist, allocator sharding or submission
+Use a profiler to distinguish repeated IR traversal/analysis from allocation
+and driver cost. A worklist or analysis-cache change, allocator sharding or submission
 batching should be proposed only after a representative workload demonstrates a
 bottleneck. These tools impose no CI timing threshold and make no regression or
 speedup claim.

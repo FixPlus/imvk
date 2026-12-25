@@ -55,13 +55,13 @@ jobs:
       - name: Build Release SDK, patched compiler and examples
         run: |
           set -euo pipefail
-          nix build .#imvk-mlir .#glslang-linkage --no-link --no-write-lock-file -L 2>&1 | tee ci-logs/sdk-compiler.log
-          nix build .#imvk-examples-mlir --out-link ci-examples --no-write-lock-file -L 2>&1 | tee ci-logs/examples.log
+          nix build .#imvk .#glslang-linkage --no-link --no-write-lock-file -L 2>&1 | tee ci-logs/sdk-compiler.log
+          nix build .#imvk-examples --out-link ci-examples --no-write-lock-file -L 2>&1 | tee ci-logs/examples.log
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/ci-examples/bin/hello_world" --check-assets) 2>&1 | tee ci-logs/packaged-assets.log
       - name: Assert offscreen GPU results with synchronization validation
         run: |
           set -euo pipefail
-          nix build ".#checks.${{ matrix.system }}.mlir-gpu-validation" --no-link --no-write-lock-file -L 2>&1 | tee ci-logs/gpu-validation.log
+          nix build ".#checks.${{ matrix.system }}.gpu-validation" --no-link --no-write-lock-file -L 2>&1 | tee ci-logs/gpu-validation.log
       - name: Run native graph, installed consumer and shader checks
         run: |
           set -euo pipefail
@@ -73,8 +73,7 @@ jobs:
           # shellcheck disable=SC2016
           nix develop --no-write-lock-file --command bash -euo pipefail -c '
             cmake -S . -B build/ci-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-              -DBUILD_TESTING=ON -DIMVK_BUILD_EXAMPLES=OFF -DIMVK_BUILD_SHADERS=OFF \
-              -DIMVK_BUILD_MLIR_COMPILER=ON
+              -DBUILD_TESTING=ON -DIMVK_BUILD_EXAMPLES=OFF -DIMVK_BUILD_SHADERS=OFF
             cmake --build build/ci-debug --parallel 2
             ctest --test-dir build/ci-debug --output-on-failure --no-tests=error
             cmake --install build/ci-debug --prefix "$PWD/build/ci-sdk"
@@ -165,9 +164,9 @@ jobs:
           mkdir -p ci-logs ci-artifacts
           nix flake metadata --impure --json --no-write-lock-file > ci-logs/flake-metadata.json
           nix flake show --impure --no-write-lock-file 2>&1 | tee ci-logs/cross-outputs.log
-          nix build --impure --no-write-lock-file -L .#imvk-mlir-windows-msvc-dist --out-link ci-sdk-dist 2>&1 | tee ci-logs/cross-sdk.log
-          nix build --impure --no-write-lock-file -L .#imvk-examples-mlir-windows-msvc-dist --out-link ci-examples-dist 2>&1 | tee ci-logs/cross-examples.log
-          nix build --impure --no-write-lock-file -L '.#imvk-mlir-windows-msvc^tests' --out-link ci-tests 2>&1 | tee ci-logs/cross-tests.log
+          nix build --impure --no-write-lock-file -L .#imvk-windows-msvc-dist --out-link ci-sdk-dist 2>&1 | tee ci-logs/cross-sdk.log
+          nix build --impure --no-write-lock-file -L .#imvk-examples-windows-msvc-dist --out-link ci-examples-dist 2>&1 | tee ci-logs/cross-examples.log
+          nix build --impure --no-write-lock-file -L '.#imvk-windows-msvc^tests' --out-link ci-tests 2>&1 | tee ci-logs/cross-tests.log
           nix flake check --impure --no-write-lock-file -L 2>&1 | tee ci-logs/cross-checks.log
           cp ci-sdk-dist/*.zip ci-examples-dist/*.zip ci-artifacts/
           cp ci-sdk-dist/manifest.json ci-artifacts/sdk-manifest.json

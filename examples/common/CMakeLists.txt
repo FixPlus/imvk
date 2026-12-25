@@ -10,11 +10,7 @@ add_library(imvk_examples_lib
   IMVKPipeline.cpp
   IMVKTexture.cpp
   IMVKgui.cpp)
-if(IMVK_BUILD_MLIR_COMPILER)
-  target_sources(imvk_examples_lib PRIVATE IMVKGraphEditorMLIR.cpp)
-else()
   target_sources(imvk_examples_lib PRIVATE IMVKGraphEditor.cpp)
-endif()
 
 target_link_libraries(imvk_examples_lib PUBLIC imvk_tinygltf imvk_imgui imvk_imgui_ne glm::glm-header-only glfw imvk)
 set(IMVK_ENUM_HELPER_HINTS "$ENV{VULKAN_SDK}/Include" "$ENV{VK_SDK_PATH}/Include")

@@ -4,7 +4,7 @@
 #include "IMVKPipeline.hpp"
 #include "IMVKWindow.hpp"
 
-#include "imvk/graph/Nodes.hpp"
+#include "imvk/graph/Workloads.hpp"
 
 #include "imgui.h"
 

@@ -1,5 +1,7 @@
 #pragma once
-#include "imvk/graph/Nodes.hpp"
+#include "imvk/base/DescriptorSet.hpp"
+#include "imvk/graph/Materialization.hpp"
+#include "imvk/graphics/Pipeline.hpp"
 
 #include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
 
@@ -13,6 +15,101 @@
 #include <variant>
 
 namespace imvk::graph {
+struct FramebufferInfoFields {
+  VkExtent3D extents;
+  bool isSwapchain;
+};
+
+class FramebufferInfoImpl
+    : public FONode<FramebufferInfoFields, fon_type::cow, FramebufferInfoImpl> {
+public:
+  FramebufferInfoImpl(FramedEngine &ge, MatImage refAttachment);
+
+  FramebufferInfoFields constructNew(FramedEngine &);
+
+private:
+  FramebufferInfoFields doConstructNew(FramedEngine &ge,
+                                       MatImage refAttachment);
+};
+
+class FramebufferInfo : public FONodeView<FramebufferInfoImpl> {
+public:
+  FramebufferInfo(auto &&...args)
+      : FONodeView<FramebufferInfoImpl>(std::forward<decltype(args)>(args)...) {
+  }
+};
+
+/// @brief Scene describes a named render workload. It must describe
+/// framebuffer and descriptor layout and provide callbacks for materialization
+/// and rendering.
+
+class MatScene {
+public:
+  virtual void onDraw(vkw::RenderPassRecorder &commands,
+                      const Frame &frame) = 0;
+  virtual ~MatScene() = default;
+};
+struct Scene final {
+
+  /// A materialized attachment and its image metadata. Entries have the same
+  /// order as Scene::attachments.
+  struct MaterializedImageAttachment {
+    MatImage image;
+  };
+
+  /// A type-erased descriptor together with the materialized graph resource
+  /// that backs it. Resource is a variant so non-image descriptor resources can
+  /// be added without making every descriptor image-specific.
+  struct MaterializedDescriptor {
+    using Resource = std::variant<MatImage>;
+
+    Descriptor descriptor;
+    Resource resource;
+
+    template <typename T> const T *resourceAs() const {
+      return std::get_if<T>(&resource);
+    }
+
+    const MatImage *image() const { return resourceAs<MatImage>(); }
+  };
+
+  struct MaterializationInfo {
+    vkw::RenderingFormatInfo renderingInfo;
+    FramebufferInfo framebufferInfo;
+    boost::container::small_vector<MaterializedImageAttachment, 2> attachments;
+    boost::container::small_vector<MaterializedDescriptor, 2> descriptors;
+  };
+
+  boost::container::small_vector<ir::AttachmentContract, 2> attachments;
+  boost::container::small_vector<ir::DescriptorContract, 2> descriptors;
+  std::function<std::unique_ptr<MatScene>(const MaterializationEnvironment &,
+                                          const MaterializationInfo &)>
+      materialization;
+};
+
+class MatComputeContext {
+public:
+  virtual void onCompute(vkw::ComputePassRecorder &commands,
+                         const Frame &frame) = 0;
+  virtual ~MatComputeContext() = default;
+};
+
+/// @brief ComputeContext describes a named compute workload and
+/// the pass descriptor layout and creates the object that records its kernel
+/// invocations. Writable descriptors become updated image results.
+struct ComputeContext final {
+  using MaterializedDescriptor = Scene::MaterializedDescriptor;
+
+  struct MaterializationInfo {
+    boost::container::small_vector<MaterializedDescriptor, 2> descriptors;
+  };
+
+  boost::container::small_vector<ir::DescriptorContract, 2> descriptors;
+  std::function<std::unique_ptr<MatComputeContext>(
+      const MaterializationEnvironment &, const MaterializationInfo &)>
+      materialization;
+};
+
 ir::WorkloadContract sceneContract(const Scene &scene);
 ir::WorkloadContract computeContract(const ComputeContext &context);
 

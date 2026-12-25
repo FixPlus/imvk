@@ -231,122 +231,11 @@ TEST_F(VulkanTest, SharedConflictingSparseAndOversizedSetLayoutsAreHandled) {
 }
 } // namespace imvk::test
 
-#include "imvk/graph/Nodes.hpp"
-namespace imvk::test {
-TEST_F(VulkanTest, OffscreenGraphicsRunsCompiledGraphAndRepeatedFrames) {
-  GraphicsEngine engine{state->context,
-                        {.swapchainFactory = nullptr, .maxFramesInFlight = 0}};
-  EXPECT_FALSE(engine.swapchain());
-  EXPECT_EQ(engine.getFIFCount(), 2);
-  graph::MaterializationEnvironment environment{engine};
-  graph::Context context;
-  auto source = std::make_unique<graph::Workflow>(context);
-  graph::WorkflowBuilder builder{*source, source->end()};
-  builder.create<graph::Constant<graph::IntegerScalarTy>>(42);
-  graph::MaterializationContext materialization{environment, *source};
-  source.reset();
-  const auto &result = materialization.workflow().begin()->results().front();
-  EXPECT_EQ(materialization.get<graph::MatIntegerScalar>(result)->get(), 42);
-  std::vector<vkw::PrimaryCommandBuffer> commands;
-  for (int i = 0; i < 10; ++i) {
-    engine.submitFrame([&](const Frame &frame) {
-      auto &buffer = commands.emplace_back(engine.commandPool());
-      {
-        vkw::BufferRecorder recorder{
-            buffer, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-        materialization.run(recorder, frame);
-      }
-      vkw::SubmitInfo info;
-      info.addCommands(buffer);
-      return info;
-    });
-  }
-  engine.flush();
-}
-} // namespace imvk::test
+#include "imvk/graph/Workloads.hpp"
+namespace imvk::test {} // namespace imvk::test
 
-#include "GraphRuntime.hpp"
-namespace imvk::test {
-TEST_F(VulkanTest, MultiMipCopyAndAutomaticBranchCopiesPreserveGpuContents) {
-  GraphicsEngine engine{state->context, {}};
-  GraphTestEnvironment environment{engine};
-  graph::Context context;
-  for (uint32_t width : {9u, 17u, 33u}) {
-    const uint32_t height = 7, mips = 4;
-    const auto count = pixelCount(width, height, mips);
-    auto initial = hostWords(*state->allocator, count),
-         modified = hostWords(*state->allocator, count);
-    auto originalResult = hostWords(*state->allocator, count),
-         directResult = hostWords(*state->allocator, count),
-         modifiedResult = hostWords(*state->allocator, count);
-    fillWords(*initial, width, height, mips, 17);
-    fillWords(*modified, width, height, mips, 91);
-    graph::Workflow workflow{context};
-    graph::WorkflowBuilder builder{workflow, workflow.end()};
-    auto &image = makeImage(builder, width, height, mips);
-    auto &initialized =
-        builder.create<UploadImage>(image, initial)->results().front();
-    auto &changed =
-        builder.create<UploadImage>(initialized, modified)->results().front();
-    builder.create<DownloadImage>(initialized, originalResult);
-    auto &destination = makeImage(builder, width, height, mips);
-    auto &copied =
-        builder.create<graph::Copy<graph::ImageTy>>(initialized, destination)
-            ->results()
-            .front();
-    builder.create<DownloadImage>(copied, directResult);
-    builder.create<DownloadImage>(changed, modifiedResult);
-    graph::MaterializationContext materialization{environment, workflow};
-    EXPECT_GE(std::ranges::count_if(
-                  materialization.workflow(),
-                  [](const auto &node) {
-                    return graph::isa<graph::Copy<graph::ImageTy>>(&node);
-                  }),
-              2);
-    executeGraph(engine, environment, materialization);
-    expectWords(*originalResult, width, height, mips, 17);
-    expectWords(*directResult, width, height, mips, 17);
-    expectWords(*modifiedResult, width, height, mips, 91);
-  }
-}
-TEST_F(VulkanTest,
-       ComputeWritesAreVisibleToSampledReadsAcrossRepeatedRecompilation) {
-  GraphicsEngine engine{state->context, {}};
-  GraphTestEnvironment environment{engine};
-  graph::Context context;
-  graph::ComputeContext writer, reader;
-  writer.descriptors.emplace_back(graph::DescriptorUseInfo::storageImage(true));
-  writer.materialization = [](const auto &env, const auto &info) {
-    return std::make_unique<ImageKernel>(env, info, writeComputeSpirv);
-  };
-  reader.descriptors.emplace_back(graph::DescriptorUseInfo::sampledImage());
-  reader.descriptors.emplace_back(graph::DescriptorUseInfo::storageImage(true));
-  reader.materialization = [](const auto &env, const auto &info) {
-    return std::make_unique<ImageKernel>(env, info, readComputeSpirv);
-  };
-  for (uint32_t width : {8u, 16u, 31u}) {
-    const uint32_t height = 5;
-    auto result = hostWords(*state->allocator, size_t(width) * height);
-    graph::Workflow workflow{context};
-    graph::WorkflowBuilder builder{workflow, workflow.end()};
-    auto &source = makeImage(builder, width, height, 1);
-    auto &written =
-        builder.create<graph::ComputePass>(std::array{&source}, writer)
-            ->results()
-            .front();
-    auto &destination = makeImage(builder, width, height, 1);
-    auto &sampled = builder
-                        .create<graph::ComputePass>(
-                            std::array{&written, &destination}, reader)
-                        ->results()
-                        .front();
-    builder.create<DownloadImage>(sampled, result);
-    graph::MaterializationContext materialization{environment, workflow};
-    executeGraph(engine, environment, materialization);
-    expectWords(*result, width, height, 1, 18);
-  }
-}
-} // namespace imvk::test
+#include "ModuleRuntime.hpp"
+namespace imvk::test {} // namespace imvk::test
 
 namespace imvk::test {
 class BufferCopyWorkload final : public CopyEngine::Workload {
@@ -468,72 +357,7 @@ TEST_F(VulkanTest, FailedEnginePoolCreationReleasesQueueReservation) {
 } // namespace imvk::test
 
 namespace imvk::test {
-TEST_F(VulkanTest,
-       DynamicValuesInitializeBeforeLazyDescriptorImagesAndRejectInvalidInput) {
-  GraphicsEngine engine{state->context, {}};
-  GraphTestEnvironment environment{engine};
-  graph::Context context;
-  graph::ComputeContext writer;
-  writer.descriptors.emplace_back(graph::DescriptorUseInfo::storageImage(true));
-  writer.materialization = [](const auto &env, const auto &info) {
-    return std::make_unique<ImageKernel>(env, info, writeComputeSpirv);
-  };
-  VkFormat current = VK_FORMAT_R32_UINT;
-  graph::Workflow workflow{context};
-  graph::WorkflowBuilder builder{workflow, workflow.end()};
-  auto &extent =
-      builder.create<graph::Constant<graph::ExtentsTy>>(VkExtent3D{8, 5, 1})
-          ->results()
-          .front();
-  auto &format =
-      builder.create<graph::Dynamic<graph::FormatTy>>([&] { return current; })
-          ->results()
-          .front();
-  auto &one = builder.create<graph::Constant<graph::IntegerScalarTy>>(1)
-                  ->results()
-                  .front();
-  auto &image = builder.create<graph::MakeImage>(extent, format, one, one)
-                    ->results()
-                    .front();
-  auto &written =
-      builder.create<graph::ComputePass>(std::array{&image}, writer)
-          ->results()
-          .front();
-  auto result = hostWords(*state->allocator, 40);
-  builder.create<DownloadImage>(written, result);
-  graph::MaterializationContext materialization{environment, workflow};
-  executeGraph(engine, environment, materialization);
-  expectWords(*result, 8, 5, 1, 17);
-  current = VK_FORMAT_UNDEFINED;
-  try {
-    executeGraph(engine, environment, materialization);
-    FAIL() << "invalid dynamic image accepted";
-  } catch (const graph::MaterializationError &error) {
-    EXPECT_EQ(error.code(),
-              graph::MaterializationError::Code::invalidDynamicValue);
-  }
-  engine.flush();
-}
-TEST_F(VulkanTest,
-       MissingCallbackResultsFailDuringMaterializationAndAllowRecovery) {
-  GraphicsEngine engine{state->context, {}};
-  graph::MaterializationEnvironment environment{engine};
-  graph::Context context;
-  graph::ComputeContext compute;
-  compute.materialization = [](const auto &, const auto &) {
-    return std::unique_ptr<graph::MatComputeContext>{};
-  };
-  graph::Workflow workflow{context};
-  graph::WorkflowBuilder builder{workflow, workflow.end()};
-  builder.create<graph::ComputePass>(compute);
-  try {
-    graph::MaterializationContext materialization{environment, workflow};
-    FAIL();
-  } catch (const graph::MaterializationError &error) {
-    EXPECT_EQ(error.code(), graph::MaterializationError::Code::missingCallback);
-  }
-  engine.flush();
-}
+
 TEST_F(VulkanTest, CowReplacementAfterExplicitDestructionRemainsConstructed) {
   TestEngine engine{state->context};
   struct Leaf : FONode<int, fon_type::cow, Leaf> {
@@ -612,10 +436,13 @@ TEST_F(VulkanTest,
        LibraryDiagnosticsAreExplicitAndReflectionFailureReachesCaller) {
   GraphicsEngine engine{state->context, {}};
   graph::MaterializationEnvironment environment{engine};
-  graph::Context context;
-  graph::Workflow workflow{context};
-  graph::WorkflowBuilder builder{workflow, workflow.end()};
-  makeImage(builder, 4, 4, 1);
+  mlir::MLIRContext context;
+  ir::GraphBuilder source{context};
+  graph::WorkloadRegistry registry;
+  auto readback = hostWords(*state->allocator, 16);
+  registerDownload(registry, "readback", readback);
+  commandImage(source, "readback", downloadContract(),
+               moduleImage(source, 4, 4));
   std::ostringstream output, errors, dump;
   bool reflectionFailed = false, missingStageFailed = false;
   struct Capture {
@@ -628,8 +455,9 @@ TEST_F(VulkanTest,
   {
     Capture stdoutCapture{std::cout, output.rdbuf()},
         stderrCapture{std::cerr, errors.rdbuf()};
-    graph::MaterializationContext materialization{environment, workflow};
-    materialization.dumpImageChains(dump);
+    graph::MaterializationContext materialization{environment, source.module(),
+                                                  registry};
+    materialization.dumpResourcePlan(dump);
     Stage::Description description;
     description.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     const std::array<unsigned, 5> invalidSpirv{};
@@ -649,7 +477,7 @@ TEST_F(VulkanTest,
   }
   EXPECT_TRUE(output.str().empty());
   EXPECT_TRUE(errors.str().empty());
-  EXPECT_NE(dump.str().find(" -> "), std::string::npos);
+  EXPECT_NE(dump.str().find("imvk.resource_plan"), std::string::npos);
   EXPECT_TRUE(reflectionFailed);
   EXPECT_TRUE(missingStageFailed);
 }
@@ -677,68 +505,7 @@ TEST_F(VulkanTest, LinkageOnlyFragmentsRequireExplicitReflectionOptOut) {
 }
 } // namespace imvk::test
 
-namespace imvk::test {
-TEST_F(VulkanTest,
-       RealResizeBlitPreservesPixelsAndIllegalNumericConversionFails) {
-  GraphicsEngine engine{state->context, {}};
-  GraphTestEnvironment environment{engine};
-  graph::Context context;
-  auto initial = hostWords(*state->allocator, 64);
-  fillWords(*initial, 8, 8, 1, 17);
-  auto result = hostWords(*state->allocator, 16);
-  graph::Workflow workflow{context};
-  graph::WorkflowBuilder builder{workflow, workflow.end()};
-  auto &image = makeImage(builder, 8, 8, 1);
-  auto &initialized =
-      builder.create<UploadImage>(image, initial)->results().front();
-  auto &extent =
-      builder.create<graph::Constant<graph::ExtentsTy>>(VkExtent3D{4, 4, 1})
-          ->results()
-          .front();
-  auto &resized = builder.create<graph::ResizeImage>(initialized, extent)
-                      ->results()
-                      .front();
-  builder.create<DownloadImage>(resized, result);
-  graph::MaterializationContext materialization{environment, workflow};
-  VkFormatProperties properties{};
-  state->device.parent().core<1, 0>().vkGetPhysicalDeviceFormatProperties(
-      state->device.physicalDevice(), VK_FORMAT_R32_UINT, &properties);
-  const auto required =
-      VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
-  if ((properties.optimalTilingFeatures & required) == required) {
-    executeGraph(engine, environment, materialization);
-    expectWords(*result, 4, 4, 1, 17);
-  } else {
-    EXPECT_THROW(executeGraph(engine, environment, materialization),
-                 graph::MaterializationError);
-    engine.flush();
-  }
-  graph::Workflow invalid{context};
-  graph::WorkflowBuilder invalidBuilder{invalid, invalid.end()};
-  auto &input = makeImage(invalidBuilder, 8, 8, 1);
-  auto &uploaded =
-      invalidBuilder.create<UploadImage>(input, initial)->results().front();
-  auto &format =
-      invalidBuilder
-          .create<graph::Constant<graph::FormatTy>>(VK_FORMAT_R32_SFLOAT)
-          ->results()
-          .front();
-  auto &converted =
-      invalidBuilder.create<graph::ConvertFormat>(uploaded, format)
-          ->results()
-          .front();
-  invalidBuilder.create<DownloadImage>(converted, initial);
-  graph::MaterializationContext invalidExecution{environment, invalid};
-  try {
-    executeGraph(engine, environment, invalidExecution);
-    FAIL() << "integer to float blit must fail before recording";
-  } catch (const graph::MaterializationError &error) {
-    EXPECT_EQ(error.code(),
-              graph::MaterializationError::Code::unsupportedExecution);
-  }
-  engine.flush();
-}
-} // namespace imvk::test
+namespace imvk::test {} // namespace imvk::test
 
 namespace imvk::test {
 TEST_F(VulkanTest, ExchangeReplacesDuringRecordingAndDefersItsWait) {

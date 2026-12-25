@@ -1,5 +1,5 @@
 #pragma once
-#include "imvk/graph/Nodes.hpp"
+#include "imvk/graph/Workloads.hpp"
 #include "imvk/graphics/Engine.hpp"
 #include "imvk/graphics/Pipeline.hpp"
 

@@ -9,17 +9,26 @@ not extend their C++ object lifetimes.
 | --- | --- |
 | Context | Outlives its engines and outstanding submission resources. |
 | FramedEngine / GraphicsEngine | Outlives every frame-object handle, materialization and callback object using it. |
-| graph::Context | Outlives workflows, compiled plans and executions that use its interned types/attributes. |
-| MaterializationEnvironment | Outlives its MaterializationContext; its engine also remains alive. |
-| Scene / ComputeContext | Borrowed by IR nodes and clones; keep them alive and their layouts stable through compilation and execution. |
-| Callback captures and external buffers | Follow the callback's capture ownership; borrowed state outlives every invocation and retained workload. |
+| mlir::MLIRContext | Outlives its modules, drafts, compiled plans and live materializations. |
+| MaterializationEnvironment | Outlives materializations and recorded callbacks borrowing it; its engine also remains alive. |
+| Scene / ComputeContext | Their descriptions and factory objects are copied into immutable registry records. Captured borrowed state retains its caller lifetime. |
+| Callback captures and external buffers | Owned captures remain retained through frame use; borrowed state outlives every invocation and retained workload. |
 
-`CompiledWorkflow` owns a validated, lowered copy of the source and its image
-plan. The source remains editable and may be destroyed after compilation. A new
-compile observes subsequent edits; an existing plan keeps its own nodes and
-constant values. Referenced Scene/ComputeContext objects and reference captures
-remain borrowed. `MaterializationContext` owns the compiled plan and its runtime
-objects. Use values from its read-only `workflow()` for materialization lookups.
+`CompiledModule` owns a validated, lowered clone. The source module remains
+editable and may be destroyed after compilation; its MLIR context is still
+borrowed. A new compile observes edits, while existing plans keep their own
+operations and attributes. Do not mutate frozen compiled operations.
+`MaterializationContext` owns its compiled module, resolved factory snapshot and
+runtime handles. Registry replacement cannot alter an existing materialization.
+Named outputs are stable lookup keys; source-module values are invalid lookup
+keys for the compiled plan.
+
+Recorded jobs contain copied descriptions and runtime handles rather than IR
+references. They may outlive materialization and its MLIR context after recording.
+The engine retains callback/job objects through submitted-frame completion and
+releases those references on its owner thread during acquisition, waiting or
+flushing. Borrowed environment and callback state still outlive that recorded
+work. Flush before releasing borrowed state, and release handles before engines.
 
 ## Threads
 
@@ -37,9 +46,10 @@ and frame state still belong to their individual engines.
 
 Context's link-context registry is synchronized. Each live thread receives its
 own linker context; exited-thread entries are reclaimed on the next access or
-registry destruction. Join all users before destroying Context. Graph contexts,
-workflows, analyses and compiled plans are thread confined: verification and
-analysis can intern attributes even when the workflow is passed as const.
+registry destruction. Join all users before destroying Context. Editable modules, drafts, analyses and compiled plans are thread confined at the
+public API. MLIR owns its context uniquing and internal pass threading; editing
+and runtime operations still require the caller's serialization. Recompute
+analyses after structural edits.
 
 The frame garbage collector destroys retired Vulkan/resource payloads on its
 worker thread. Custom payload destructors must support that thread and must not
@@ -50,8 +60,11 @@ FOUses, whose handles remain owned by the node on the engine thread.
 
 Frame `id()` selects a reusable in-flight slot; `ordinal()` identifies an issued
 frame. Latest submitted ordinals can be waited on. Completed frames need no new
-wait. A callback exception or empty submission cancels the recording; cancellation
-is terminal and does not wait on its unsignaled fence. Waiting on an actively
+wait. An offscreen callback exception or empty submission cancels recording without
+waiting on an unsignaled fence. After swapchain acquisition, a recording
+exception discards failed command buffers, consumes the acquire semaphore with
+a recovery submission and presents before rethrowing. Its ordinary fence
+retirement keeps submitted resources owned. Waiting on an actively
 recording or future ordinal is an error.
 
 `replace()` invalidates dependent resources and retires old storage after its

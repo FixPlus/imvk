@@ -8,7 +8,7 @@
 
 #include "imvk/copy/Engine.hpp"
 #include "imvk/graph/Materialization.hpp"
-#include "imvk/graph/Nodes.hpp"
+#include "imvk/graph/Workloads.hpp"
 #include "imvk/graphics/Engine.hpp"
 
 #include <map>
@@ -37,17 +37,18 @@ public:
   }
   static imvk::graph::Scene get(auto &&onGui, bool preview = true) {
     imvk::graph::Scene ret;
-    using enum imvk::graph::ImageAttachmentUseInfo::Kind;
-    using enum imvk::graph::ImageAttachmentUseInfo::LoadOp;
-    ret.attachments.emplace_back(color, clear);
+
+    ret.attachments.push_back(
+        imvk::ir::colorAttachment(imvk::ir::LoadOp::clear));
     if (preview)
-      ret.descriptors.emplace_back(
-          imvk::graph::DescriptorUseInfo::sampledImage());
+      ret.descriptors.emplace_back(imvk::ir::sampledImage());
     ret.materialization =
         [onGui = std::move(onGui)](
             const imvk::graph::MaterializationEnvironment &envBase,
             const imvk::graph::Scene::MaterializationInfo &sceneInfo) {
-          assert(isa<imvk::examples::MaterializationEnvironment>(&envBase));
+          assert(
+              dynamic_cast<const imvk::examples::MaterializationEnvironment *>(
+                  &envBase));
           auto &env =
               static_cast<const imvk::examples::MaterializationEnvironment &>(
                   envBase);
@@ -78,7 +79,6 @@ public:
       std::map<std::string,
                std::reference_wrapper<const imvk::graph::ComputeContext>>;
 
-#if defined(IMVK_HAS_MLIR_COMPILER)
   GraphEditor(const MaterializationEnvironment &me,
               mlir::OwningOpRef<mlir::ModuleOp> initialModule,
               SceneTable availableScenes = {},
@@ -95,51 +95,6 @@ public:
 private:
   struct Impl;
   std::unique_ptr<Impl> m_impl;
-#else
-  GraphEditor(const MaterializationEnvironment &me,
-              imvk::graph::Workflow initialWorkflow,
-              SceneTable availableScenes = {},
-              ComputeContextTable availableComputeContexts = {});
-
-  void onRecord(vkw::BufferRecorder &commands, const Frame &frame);
-
-private:
-  struct VerificationLogEntry {
-    std::string message;
-    imvk::graph::VerifyError::Location location;
-  };
-
-  class EditorDeleter {
-  public:
-    void operator()(ax::NodeEditor::EditorContext *ctx) const;
-  };
-  void onGui(GraphScene &scene, const Frame &frame);
-  void m_inject_into_workflow(imvk::graph::Workflow &wf);
-  void m_request_rematerialization();
-  void m_draw_verification_log();
-  void m_draw_materialized_workflow();
-  void m_clear_verification_log();
-  const MaterializationEnvironment &m_me;
-  std::unique_ptr<ax::NodeEditor::EditorContext, EditorDeleter> m_ctx;
-  std::unique_ptr<ax::NodeEditor::EditorContext, EditorDeleter>
-      m_materializedCtx;
-  imvk::graph::Scene m_scene;
-  SceneTable m_availableScenes;
-  ComputeContextTable m_availableComputeContexts;
-  imvk::graph::Workflow m_currentWorkflow;
-  imvk::graph::Workflow m_materializedWorkflow;
-  std::optional<imvk::graph::MaterializationContext> m_matCtx;
-  bool m_needUntangleLayout = true;
-  bool m_needMaterializedUntangleLayout = true;
-  bool m_hasUnmaterializedChanges = false;
-  bool m_needRematerialization = false;
-  bool m_showMaterializedWorkflow = false;
-  bool m_showVerificationLog = false;
-  bool m_sceneImageFilterLinear = true;
-  bool m_showOriginalScene = false;
-  bool m_sceneSwitchKeyDown = false;
-  std::optional<VerificationLogEntry> m_verificationLog;
-#endif
 };
 
 } // namespace imvk::examples
