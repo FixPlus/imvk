@@ -13,12 +13,12 @@ runCommand "${package.pname}-dist-${package.version}" {
     cp -RL ${package.vkw}/lib/. stage/lib/
     mkdir -p stage/share/imvk/consumer
     cp ${./tests/consumer}/* stage/share/imvk/consumer/
-    ${lib.optionalString package.enableMLIR ''
-      cp -RL ${package.llvmMlirWindows}/. stage/
-      python3 ${./scripts/mlir-relocate.py} stage
-      mkdir -p stage/share/imvk/compiler-consumer
-      cp ${./tests/mlir-consumer}/* stage/share/imvk/compiler-consumer/
-    ''}
+
+    cp -RL ${package.llvmMlirWindows}/. stage/
+    python3 ${./scripts/mlir-relocate.py} stage
+    mkdir -p stage/share/imvk/compiler-consumer
+    cp ${./tests/mlir-consumer}/* stage/share/imvk/compiler-consumer/
+
     ${lib.concatMapStringsSep "\n" (headers: ''
       cp -RL ${headers}/include/. stage/include/
       if [ -d ${headers}/share/cmake ]; then

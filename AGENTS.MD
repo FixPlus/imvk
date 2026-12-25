@@ -11,6 +11,9 @@ Dear ImGui example application and CTest-based graph pass tests.
 
 - CMake 3.25 or newer and a C++23-capable compiler
 - CMake packages for `vkw` 0.0.4+ and Boost 1.91
+- LLVM/MLIR 21.1.8 (revision `2078da43e25a4623cab2d0d60decddf709aaea28`),
+  RTTI ON, LLVM EH OFF, and matching native `mlir-tblgen`/`llvm-tblgen`;
+  FileCheck and offline lit for textual compiler tests. See [MLIR setup](docs/mlir.md).
 - For tests: an installed GoogleTest CMake package, or an offline source tree
   supplied through `IMVK_GOOGLETEST_SOURCE_DIR`; Nix supplies its pinned package
 - For tests: GoogleTest (`GTest` CMake package), or an offline source tree via
@@ -215,7 +218,7 @@ The package's configure/build phases are the reference for this cross workflow.
 All target libraries use Release `/MD` (`MultiThreadedDLL`). Windows Debug,
 Windows ARM64, and the MinGW ABI are outside this migration's initial scope.
 
-The SDK output has headers, four component `.lib` archives, CMake exports, and
+The SDK output has headers, five component `.lib` archives (including `graph_ir`), CMake exports, and
 `vkwrt.dll`. Its separate `tests` output contains the graph/base test executables,
 `vkwrt.dll`, a relative `CTestTestfile.cmake`, and `verify-windows.ps1`. Linux
 builds inspect PE/COFF/import/CRT information and cross-link an installed
@@ -300,13 +303,18 @@ find_package(imvk 0.1 CONFIG REQUIRED)
 target_link_libraries(my_application PRIVATE imvk::imvk)
 ```
 
-Available component targets are `imvk::base`, `imvk::graphics`, `imvk::copy`, and
-`imvk::graph`. They carry their public component, vkw, and Boost dependencies.
+Available component targets are `imvk::base`, `imvk::graphics`, `imvk::copy`,
+`imvk::graph_ir` and `imvk::graph`. The compiler-only `graph_ir` target carries LLVM/MLIR without vkw/graphics/Boost;
+the runtime targets carry their public component dependencies. Request
+`find_package(imvk COMPONENTS base CONFIG REQUIRED)` for a base-only closure
+that does not discover LLVM/MLIR.
 Keep the SDK's dependencies discoverable through `CMAKE_PREFIX_PATH` when using
 a native install outside Nix.
 
 The native Windows CMake workflow remains supported. Use CMake 3.25+, a C++23
-compiler, vkw and Boost 1.91 packages, and matching-config dependencies. A
+compiler, vkw and Boost 1.91 packages, pinned LLVM/MLIR and native generators,
+and matching-config dependencies. Match Debug `/MDd` and Release `/MD` LLVM
+libraries when building with MSVC. A
 library-only build needs no GLFW, GLM, example submodules, or shader compiler:
 
 ```sh

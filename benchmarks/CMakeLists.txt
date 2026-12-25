@@ -1,10 +1,6 @@
 add_executable(imvk_graph_cost GraphCost.cpp)
-if(IMVK_BUILD_MLIR_COMPILER)
-  target_compile_definitions(imvk_graph_cost PRIVATE IMVK_BENCHMARK_MLIR=1)
-  target_link_libraries(imvk_graph_cost PRIVATE imvk::graph_ir)
-else()
-  target_link_libraries(imvk_graph_cost PRIVATE imvk::graph)
-endif()
+
+target_link_libraries(imvk_graph_cost PRIVATE imvk::graph_ir)
 imvk_apply_developer_checks(imvk_graph_cost)
 add_executable(imvk_streaming_cost StreamingCost.cpp)
 target_link_libraries(imvk_streaming_cost PRIVATE imvk::copy)

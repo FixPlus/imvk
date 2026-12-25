@@ -39,7 +39,7 @@ function(imvk_add_example NAME)
 endfunction(imvk_add_example)
 
 imvk_add_example(hello_world)
-if(BUILD_TESTING AND IMVK_BUILD_GPU_TESTS AND IMVK_BUILD_MLIR_COMPILER)
+if(BUILD_TESTING AND IMVK_BUILD_GPU_TESTS)
   add_test(NAME imvk.gpu.editor.smoke
     COMMAND hello_world --smoke-frames 18 --smoke-editor)
   set_tests_properties(imvk.gpu.editor.smoke PROPERTIES

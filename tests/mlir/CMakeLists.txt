@@ -20,24 +20,10 @@ foreach(name IN ITEMS frontend workloads)
   set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir" TIMEOUT 30)
 endforeach()
 
-add_executable(imvk_mlir_legacy_import_tests LegacyImport.cpp)
-target_link_libraries(imvk_mlir_legacy_import_tests PRIVATE imvk_graph GTest::gtest_main)
-imvk_apply_developer_checks(imvk_mlir_legacy_import_tests)
-gtest_add_tests(TARGET imvk_mlir_legacy_import_tests SOURCES LegacyImport.cpp
-  TEST_PREFIX "imvk.mlir." TEST_LIST cases)
-set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir" TIMEOUT 30)
-
 add_executable(imvk_mlir_transforms_tests Transforms.cpp)
 target_link_libraries(imvk_mlir_transforms_tests PRIVATE imvk_graph_ir GTest::gtest_main)
 imvk_apply_developer_checks(imvk_mlir_transforms_tests)
 gtest_add_tests(TARGET imvk_mlir_transforms_tests SOURCES Transforms.cpp
-  TEST_PREFIX "imvk.mlir." TEST_LIST cases)
-set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir" TIMEOUT 30)
-
-add_executable(imvk_mlir_conversion_parity_tests ConversionParity.cpp)
-target_link_libraries(imvk_mlir_conversion_parity_tests PRIVATE imvk_graph GTest::gtest_main)
-imvk_apply_developer_checks(imvk_mlir_conversion_parity_tests)
-gtest_add_tests(TARGET imvk_mlir_conversion_parity_tests SOURCES ConversionParity.cpp
   TEST_PREFIX "imvk.mlir." TEST_LIST cases)
 set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir" TIMEOUT 30)
 

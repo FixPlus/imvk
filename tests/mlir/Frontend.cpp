@@ -1,5 +1,7 @@
+#include "imvk/graph/Compilation.hpp"
 #include "imvk/graph/IR/Builders.hpp"
 #include "imvk/graph/IR/ImvkDialect.hpp"
+#include "imvk/graph/Transforms/Storage.hpp"
 #include <gtest/gtest.h>
 #include <mlir/IR/Diagnostics.h>
 #include <mlir/IR/Verifier.h>
@@ -41,6 +43,80 @@ TEST(Frontend, NamedOffscreenWriterSurvivesSerializationAndContextDestruction) {
                 .getResultAttrOfType<mlir::StringAttr>(0, "imvk.export_name")
                 .getValue(),
             "color");
+}
+
+TEST(Frontend, DefaultRenderComputeModuleRoundTripsAndCompilesWithoutRegistry) {
+  std::string text;
+  {
+    mlir::MLIRContext context;
+    GraphBuilder graph(context);
+    auto main = graph.declareWorkload(
+        "scene.Main", {WorkloadKind::render,
+                       {},
+                       {colorAttachment(), depthAttachment(), sampledImage()},
+                       {0, 1}});
+    auto offscreen = graph.declareWorkload(
+        "scene.Offscreen",
+        {WorkloadKind::render, {}, {colorAttachment()}, {0}});
+    auto compute = graph.declareWorkload("compute.shuffle", writer());
+    auto surface = graph.declareWorkload(
+        "surface.format", {WorkloadKind::host, HostResultKind::format, {}, {}});
+    ASSERT_TRUE(mlir::succeeded(main));
+    ASSERT_TRUE(mlir::succeeded(offscreen));
+    ASSERT_TRUE(mlir::succeeded(compute));
+    ASSERT_TRUE(mlir::succeeded(surface));
+    auto format = graph.call(*surface);
+    ASSERT_TRUE(mlir::succeeded(format));
+    auto screen = graph.screenExtent();
+    auto color =
+        graph.assumeCompatibleFormat(graph.makeImage(screen, format->front()));
+    auto depth = graph.makeImage(screen, graph.format(126)); // D32_SFLOAT
+    auto textureImage =
+        graph.makeImage(screen, graph.format(37)); // RGBA8_UNORM
+    auto renderedTexture = graph.call(*offscreen, textureImage);
+    ASSERT_TRUE(mlir::succeeded(renderedTexture));
+    auto texture = graph.call(*compute, *renderedTexture);
+    ASSERT_TRUE(mlir::succeeded(texture));
+    auto rendered = graph.call(*main, {color, depth, texture->front()});
+    ASSERT_TRUE(mlir::succeeded(rendered));
+    graph.present(graph.assumeCompatibleFormat(rendered->front()));
+    ASSERT_TRUE(mlir::succeeded(graph.setOutputs(
+        {{"color", rendered->front()}, {"texture", texture->front()}})));
+    llvm::raw_string_ostream stream(text);
+    graph.module().print(stream);
+  }
+  mlir::MLIRContext context;
+  context.getOrLoadDialect<ImvkDialect>();
+  auto parsed = mlir::parseSourceString<mlir::ModuleOp>(text, &context);
+  ASSERT_TRUE(parsed);
+  auto compiled = graph::compile(*parsed);
+  ASSERT_TRUE(mlir::succeeded(compiled));
+  auto entry = compiled->entry();
+  EXPECT_EQ(entry.getResultAttrOfType<mlir::StringAttr>(0, "imvk.export_name")
+                .getValue(),
+            "color");
+  EXPECT_EQ(entry.getResultAttrOfType<mlir::StringAttr>(1, "imvk.export_name")
+                .getValue(),
+            "texture");
+  auto resources = readResourcePlan(entry);
+  ASSERT_TRUE(mlir::succeeded(resources));
+  unsigned presented = 0;
+  for (const auto &resource : *resources) {
+    if (!resource.presented)
+      continue;
+    ++presented;
+    EXPECT_EQ(resource.usage & 0xCu,
+              0u); // no sampled/storage descriptors on the swapchain
+  }
+  EXPECT_EQ(presented, 1u);
+  auto returned =
+      mlir::cast<mlir::func::ReturnOp>(entry.getBody().front().getTerminator());
+  auto colorStorage = storageId(returned.getOperand(0));
+  auto textureStorage = storageId(returned.getOperand(1));
+  ASSERT_TRUE(mlir::succeeded(colorStorage));
+  ASSERT_TRUE(mlir::succeeded(textureStorage));
+  EXPECT_NE(*colorStorage, *textureStorage);
+  EXPECT_TRUE(compiled->module().lookupSymbol<ExternOp>("surface.format"));
 }
 
 TEST(Frontend, UpdatedResultUsesItsDeclaredInputPosition) {

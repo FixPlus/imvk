@@ -1,49 +1,59 @@
 # Using the supported backend
 
-imvk requires C++23, vkw 0.0.4+ and Boost 1.91. The SDK has four static
-components: `base` owns frame resources and submission infrastructure, `graphics`
-adds graphics/compute pipelines and optional presentation, `copy` submits transfer
-workloads, and `graph` compiles and executes workflows through graphics. The
-aggregate target is `imvk::imvk`. A standalone compute engine is unavailable;
-`graph::ComputePass` is supported on the graphics/compute queue.
+imvk requires C++23, vkw 0.0.4+, Boost 1.91 and pinned LLVM/MLIR 21.1.8.
+The SDK has five static components: `base` owns frame/submission resources,
+`graphics` adds pipelines and optional presentation, `copy` submits transfers,
+`graph_ir` compiles MLIR modules, and `graph` materializes them through Vulkan.
+The aggregate target is `imvk::imvk`. Base-only consumers do not discover MLIR;
+compiler-only consumers need no Vulkan runtime. See [tool setup](mlir.md).
+A standalone compute engine is unavailable. Named `imvk.compute_pass` workloads
+use the graphics/compute queue.
 
 ## A small compute graph
 
-The complete executable example is the GPU regression
-[ComputeWritesAreVisibleToSampledReadsAcrossRepeatedRecompilation](../tests/gpu/Runtime.cpp).
-Its [ImageKernel implementation](../tests/gpu/GraphRuntime.hpp) creates a reflected
-compute stage and descriptors, binds a pipeline and dispatches once per pixel.
-[ComputeShaders.hpp](../tests/gpu/ComputeShaders.hpp) includes the GLSL and embedded
-SPIR-V, so this SDK test needs no specialized shader compiler.
+The complete executable regression is
+[MlirComputeStorageWritesBecomeVisibleToSampledReads](../tests/gpu/ModuleRuntime.cpp).
+Its [ImageKernel helper](../tests/gpu/GraphRuntime.hpp) creates reflected compute
+stages, descriptors and pipelines. [ComputeShaders.hpp](../tests/gpu/ComputeShaders.hpp)
+contains the GLSL and embedded SPIR-V, so this SDK test needs no specialized
+shader compiler.
 
-The central graph construction is:
+With an existing `MaterializationEnvironment environment{graphicsEngine}`, the
+construction and ownership pattern is:
 
 ```cpp
 namespace g = imvk::graph;
-g::Context context;
+namespace ir = imvk::ir;
+mlir::MLIRContext context;
+ir::GraphBuilder source{context};
 g::ComputeContext writer;
-writer.descriptors.emplace_back(g::DescriptorUseInfo::storageImage(true));
-writer.materialization = [](const auto &environment, const auto &info) {
+writer.descriptors.emplace_back(ir::storageImage(true));
+writer.materialization = [](const auto &env, const auto &info) {
   return std::make_unique<imvk::test::ImageKernel>(
-      environment, info, imvk::test::writeComputeSpirv);
+      env, info, imvk::test::writeComputeSpirv);
 };
-g::Workflow workflow{context};
-g::WorkflowBuilder builder{workflow, workflow.end()};
-auto &source = imvk::test::makeImage(builder, 16, 8, 1);
-auto &written = builder.create<g::ComputePass>(std::array{&source}, writer)
-                    ->results().front();
-// Add a consumer of written; the executable test reads every pixel back.
-g::CompiledWorkflow compiled{workflow};
-g::MaterializationContext execution{environment, std::move(compiled)};
+auto declaration = source.declareWorkload("compute.writer", g::computeContract(writer));
+if (mlir::failed(declaration)) throw std::runtime_error("invalid declaration");
+auto image = source.makeImage(source.extent({16, 8, 1}), source.format(VK_FORMAT_R32_UINT));
+auto written = source.call(*declaration, image);
+if (mlir::failed(written) || mlir::failed(source.setOutputs({{"result", written->front()}})))
+  throw std::runtime_error("invalid graph");
+g::WorkloadRegistry registry;
+registry.setCompute("compute.writer", writer);
+auto compiled = g::compile(source.module());
+if (mlir::failed(compiled)) throw std::runtime_error("compilation failed");
+g::MaterializationContext execution{environment, std::move(*compiled), registry};
 ```
 
-This snippet uses the explicitly named test helpers above and an existing
-`MaterializationEnvironment environment{graphicsEngine}`. The executable example
-also supplies a second sampled-image compute pass, records `execution.run` inside
-a frame submission, waits with `flush`, and asserts the exact value 18 in every
-output pixel. Keep `context`, `writer`, environment and engine alive through
-execution; shader/descriptor resources are owned by the materialized kernel.
-The workflow may be edited or destroyed after compilation.
+This snippet names the test helpers above. The executable test supplies a second
+sampled-image pass, records `execution.run(recorder, frame)`, waits with `flush`
+and asserts the value 18 in every output word. For compute sampled descriptors,
+pass `VK_SHADER_STAGE_COMPUTE_BIT` to `ir::sampledImage`; the plain contract's
+stage mask is explicit. Scene/compute descriptions and factories are copied into
+the registry. Keep the MLIR context alive through execution and keep borrowed
+callback/environment state alive through submitted work. The editable source
+module can be destroyed after compilation. Named output lookup uses
+`execution.image("result")`.
 
 ## Submission and resource ownership
 
@@ -58,7 +68,7 @@ and [graphics upload handoff](transfers.md) for shutdown and queue-family rules.
 
 The exercised runtime baseline is Vulkan 1.3 with a graphics/compute/transfer
 queue and an allocator compatible with vkw. Offscreen graphs need no surface,
-swapchain or display. Graph `RenderPass` uses Vulkan 1.3 dynamic rendering:
+swapchain or display. `imvk.render_pass` uses Vulkan 1.3 dynamic rendering:
 enable `VkPhysicalDeviceVulkan13Features::dynamicRendering` when creating a
 device for that path. Presentation additionally needs `VK_KHR_swapchain` and the
 instance surface extensions required by the window system, plus a compatible
@@ -78,10 +88,10 @@ source/destination format features are checked before recording. This is not a
 promise that every allowed format supports every operation on every device.
 
 Dynamic image attributes must produce valid values before lazy resource use.
-Invalid workflow structure, missing callbacks, unsupported execution and invalid
+Invalid module structure, missing callbacks, unsupported execution and invalid
 dynamic values report structured `MaterializationError` codes. Compilation owns
-a lowered plan; borrowed Scene/ComputeContext objects and their captured state
-remain application-owned. Frame handles and individual engines are confined to
+a lowered clone and the materializer owns a factory snapshot. Callback captures
+retain their explicit owned/borrowed lifetime contract. Frame handles and individual engines are confined to
 one owner thread; sharing a Context does not add inter-queue device dependencies.
 
 Native graph tests, Vulkan validation results, cross-linking and native Windows

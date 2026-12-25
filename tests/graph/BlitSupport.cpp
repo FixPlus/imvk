@@ -1,7 +1,7 @@
 #include "../Test.hpp"
 
-#include "GraphTestUtils.hpp"
 #include "imvk/graph/ImageSupport.hpp"
+#include "imvk/graph/Materialization.hpp"
 
 namespace imvk::graph {
 TEST(ImageSupport, UnsupportedFormatsAndSubresourcesAreRejected) {
@@ -10,11 +10,6 @@ TEST(ImageSupport, UnsupportedFormatsAndSubresourcesAreRejected) {
         VK_FORMAT_BC1_RGB_UNORM_BLOCK, VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM,
         VK_FORMAT_UNDEFINED, static_cast<VkFormat>(999999)}) {
     EXPECT_FALSE(supportedImageFormat(format));
-    Context ctx;
-    Workflow workflow{ctx};
-    WorkflowBuilder builder{workflow, workflow.end()};
-    createImage(builder, {16, 16, 1}, format);
-    EXPECT_TRUE(verifyWorkflow(workflow));
   }
   EXPECT_EQ(imageAspectMask(VK_FORMAT_D32_SFLOAT), VK_IMAGE_ASPECT_DEPTH_BIT);
   EXPECT_EQ(imageAspectMask(VK_FORMAT_R8G8B8A8_UNORM),
@@ -59,23 +54,5 @@ TEST(BlitSupport, DeviceFeaturesAndSubresourcesAreRequired) {
   EXPECT_TRUE(unsupportedBlit(source, destination, src, 0));
   destination.samples = VK_SAMPLE_COUNT_4_BIT;
   EXPECT_TRUE(unsupportedBlit(source, destination, src, dst));
-}
-TEST(BlitSupport, AutomaticUnsupportedConversionsFailWithDiagnostic) {
-  for (VkFormat source : {VK_FORMAT_R8_UNORM, VK_FORMAT_D32_SFLOAT}) {
-    Context context;
-    Workflow workflow{context};
-    WorkflowBuilder builder{workflow, workflow.end()};
-    auto &image =
-        builder.create<ImageSource>(std::optional{source})->results().front();
-    builder.create<Sink>(
-        image, constraint(8, FormatConstraintInfo::NumericFormat::UINT));
-    try {
-      InsertFormatConversionsPass{}.run(workflow);
-      FAIL() << "unsupported conversion accepted";
-    } catch (const std::runtime_error &error) {
-      EXPECT_NE(std::string_view(error.what()).find("blit"),
-                std::string_view::npos);
-    }
-  }
 }
 } // namespace imvk::graph

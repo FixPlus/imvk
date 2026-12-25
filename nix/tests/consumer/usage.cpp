@@ -1,21 +1,26 @@
 #include <imvk/copy/Engine.hpp>
-#include <imvk/graph/Nodes.hpp>
+#include <imvk/graph/IR/Builders.hpp>
+#include <imvk/graph/Workloads.hpp>
 #include <imvk/graphics/Engine.hpp>
 #include <memory>
 
 // The caller owns a device/allocator/Context that outlive this entire routine.
 void graphLifetimeExample(imvk::Context &context) {
   imvk::GraphicsEngine engine{context, {}}; // offscreen; two in-flight slots
-  imvk::graph::Context ir;
+  mlir::MLIRContext ir;
   imvk::graph::MaterializationEnvironment environment{engine};
   {
-    imvk::graph::Workflow source{ir};
-    imvk::graph::WorkflowBuilder builder{source, source.end()};
-    auto *constant =
-        builder.create<imvk::graph::Constant<imvk::graph::IntegerScalarTy>>(42);
-    imvk::graph::CompiledWorkflow plan{source};
-    constant->setValue(99); // applies to the next compile
-    imvk::graph::MaterializationContext execution{environment, std::move(plan)};
+    imvk::ir::GraphBuilder source{ir};
+    auto image = source.makeImage(source.extent({4, 4, 1}),
+                                  source.format(VK_FORMAT_R8G8B8A8_UNORM));
+    if (mlir::failed(source.setOutputs({{"image", image}})))
+      throw std::runtime_error("invalid graph outputs");
+    auto plan = imvk::graph::compile(source.module());
+    if (mlir::failed(plan))
+      throw std::runtime_error("graph compilation failed");
+    imvk::graph::WorkloadRegistry registry;
+    imvk::graph::MaterializationContext execution{environment, std::move(*plan),
+                                                  registry};
     vkw::PrimaryCommandBuffer commands{engine.commandPool()};
     engine.submitFrame([&](const imvk::Frame &frame) {
       {

@@ -32,7 +32,9 @@ ctest --test-dir .plan/asan -L cpu --output-on-failure --no-tests=error
 Supported IMVK_SANITIZER values are `none`, `address`, `undefined`,
 `address-undefined`, and `thread`. Use separate build directories for ASan and
 TSan. GNU/Clang sanitizer flags apply to first-party targets and tests; dependencies
-and installed consumer flags are not globally replaced. Instrumented SDK builds
+and installed consumer flags are not globally replaced. The Nix ASan/UBSan
+lane uses matching Clang-instrumented LLVM/MLIR libraries; a mixed sanitized and
+unsanitized MLIR allocator closure is not a supported sanitizer configuration. Instrumented SDK builds
 are for development rather than distribution.
 
 For MSVC use `address` with a single-configuration RelWithDebInfo build and
@@ -49,7 +51,8 @@ and ownership contract](lifetimes.md) for GPU prerequisites and shutdown order.
 ## Native presets
 
 With dependencies discoverable in `CMAKE_PREFIX_PATH` (or `vkw_DIR`, Boost paths
-and an installed GTest package), the lightweight SDK path is:
+LLVM/MLIR 21.1.8, matching native TableGen tools,
+FileCheck/lit, and an installed GTest package), the SDK path is:
 
 ```sh
 cmake --preset sdk-debug
@@ -88,5 +91,5 @@ python3 nix/scripts/check-format.py --write
 The `formatting` flake check verifies first-party include/lib/tests/benchmarks/tools sources and
 rejects a different formatter version. It excludes third-party sources.
 
-The opt-in [MLIR compiler](mlir.md) adds dialect tests, an offline lit/FileCheck
+The [MLIR compiler](mlir.md) provides dialect tests, an offline lit/FileCheck
 suite, generated-public-header checks, and compiler-only installed consumers.

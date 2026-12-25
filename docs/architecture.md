@@ -2,79 +2,70 @@
 
 | Target | Responsibility | Public component dependencies |
 | --- | --- | --- |
-| imvk::base | Context, queues, frame resources, descriptors, shader stages and layouts | vkw, Boost |
-| imvk::graphics | Graphics queue/frame execution and optional swapchain | base |
-| imvk::copy | Owned one-time transfer workloads and completion | base |
-| imvk::graph | Typed workflow IR, analyses, passes and Vulkan materialization | graphics |
-| imvk::imvk | Aggregate SDK interface | all four components |
+| imvk::base | Device context, queues, frame resources, descriptors, shader stages and layouts | vkw, Boost |
+| imvk::graphics | Graphics/compute execution and optional swapchain | base |
+| imvk::copy | Owned transfer workloads and completion | base |
+| imvk::graph_ir | Registered MLIR dialect, builders, metadata, transforms and compilation | selected LLVM/MLIR libraries |
+| imvk::graph | Vulkan materialization and named workload registry | graph_ir, graphics |
+| imvk::imvk | Aggregate SDK interface | all five components |
 
-Standalone ComputeEngine is reserved/unavailable. Graph ComputePass uses the
-GraphicsEngine-backed environment, including offscreen execution. SDK builds and
-consumers do not need GLFW, GLM or Dear ImGui; those belong to the example app.
+`graph_ir` has no vkw, Boost or graphics runtime link dependency. Its private
+format utilities use Vulkan headers. Base/graphics/copy consumers discover their
+own exported closure without finding LLVM/MLIR. Compiler-only consumers request
+`find_package(imvk COMPONENTS graph_ir CONFIG REQUIRED)`. SDK consumers need no
+GLFW, GLM or Dear ImGui; those belong to the example application.
+
+Standalone `ComputeEngine` remains unavailable. Named `imvk.compute_pass`
+workloads execute through the graphics/compute queue, including offscreen use.
 
 ## Graph compilation and execution
 
-A graph Context interns types and attributes. Workflow owns nodes; Values link
-producers to operand Uses. Uses and results carry access, layout and constraint
-metadata. Verification checks topology and node constraints before analysis.
+The editable source is an ordinary MLIR module. `ir::GraphBuilder` constructs
+registered operations and opaque workload declarations; image extents carry
+independent vector components and an explicit dimensional kind. Callback objects,
+application pointers and Vulkan handles live in `WorkloadRegistry`, outside IR.
+The supported source/configuration is pinned in [MLIR integration](mlir.md).
 
 ```mermaid
 flowchart LR
-  S[Editable Workflow] --> C[CompiledWorkflow: owned copy]
-  C --> P[Validated and lowered image plan]
-  P --> M[MaterializationContext and borrowed environment]
-  M --> R[Record jobs for a Frame]
-  R --> Q[Engine submission and retirement]
+  S[Editable MLIR module] --> C[CompiledModule: owned clone]
+  C --> P[Metadata, conversions, storage and barriers]
+  P --> M[MaterializationContext and factory snapshot]
+  M --> R[Ordered Vulkan recording jobs]
+  R --> Q[Engine submission and frame retirement]
 ```
 
-CompiledWorkflow performs device-independent validation and transformation on an
-owned copy. Format/type conversions, conversion fusion and image-chain splitting
-can change that copy. The source remains editable. Logical format legality is
-separate from device execution: the Vulkan backend checks actual format features
-and dynamic image values before recording relevant operations.
+`compile` validates and clones the selected entry. Its pipeline repairs image
+contracts, lowers supported host arithmetic, preserves logical image versions,
+assigns physical storage and plans synchronization. Named entry returns retain
+exported versions. Planned input is verified rather than rewritten; stale plans
+are errors. Compiled operations must remain frozen. No custom Node/Use/Value/Type
+compiler hierarchy, importer or alternate workflow compiler remains.
 
-MaterializationContext owns the plan and materialized handles/callbacks. It
-records ordered jobs into an existing command recorder. ComputeContext and Scene
-supply application-specific pipeline/dispatch/draw callbacks. Descriptor and
-frame-resource wrappers retain their dependencies; retired payloads remain alive
-through their submitted frame uses. See [lifetimes](lifetimes.md) and
-[uploads](transfers.md) for the corresponding ownership and synchronization rules.
+The Vulkan backend dispatches directly over registered operations. It snapshots
+all reachable named factories and checks complete contracts before resources are
+created. Checked host expressions run in block order on each frame; image/device
+limits, copy/blit support and actual swapchain metadata are checked before use.
+Factories run lazily after their required metadata, resources and views exist.
+Jobs retain copied descriptions and runtime handles, never editable IR pointers.
 
-Normal library operation is quiet. Call `Workflow::dump(stream)` or
-`MaterializationContext::dumpImageChains(stream)` for an explicit diagnostic dump.
-Shader reflection failure propagates to the caller as `vkw::SPIRVReflectError`;
-it is never logged and silently ignored.
+`Scene` and `ComputeContext` describe bindings with the same plain
+`ir::AttachmentContract` and `ir::DescriptorContract` used by declarations. Their
+factories produce draw/dispatch callbacks. Command factories extend recording
+through an existing buffer recorder and declared image access contracts. Use
+named outputs through `MaterializationContext::image("name")`; explicit value
+lookup accepts only the final module's values. See [lifetimes](lifetimes.md) and
+[uploads](transfers.md) for shutdown and queue-family rules.
 
-## IR/backend split decision
+The editor stores disconnected pins in `ir::editor::GraphDraft`, outside
+executable IR. Stable editor IDs and MLIR locations map diagnostics back to nodes.
+Commit orders a valid graph while preserving effects; failed edits retain the
+latest working runtime. A replacement becomes active after successful recording,
+and submitted resources remain owned until frame retirement.
 
-The current graph target keeps its graphics dependency. This is a deliberate
-retention decision for the present API rather than a claim that the IR is a
-separate renderer-free library.
-
-The boundary was checked against the actual CMake target graph and CPU binaries.
-Graph exports graphics, which exports base; vkw/Boost remain in the public SDK
-closure. There are 20 concrete node materialization implementations sharing node
-vtables with attribute/IR behavior. Types also expose reflected descriptor and
-Vulkan image metadata. A separate IR target therefore needs an explicit backend
-visitor/dispatch boundary and a migration of these vtables/interfaces, rather
-than a source-list-only split.
-
-In the native MSVC configuration, the half-extents CPU regression executable has
-only Windows/CRT DLL imports. All 81 CPU cases also passed with an intentionally
-absent Vulkan ICD selected; no device or display is required to exercise the graph
-compiler. Installed component consumers verify the real dependency closure.
-These observations make the immediate runtime/testing benefit of an ABI-level
-split small relative to that migration. They do not measure an alternative
-implementation's compile-time or binary-size savings.
-
-Future separation should be evaluated with compilation/include and submission
-profiles, and should preserve an aggregate backend target with complete exports.
-The current boundary remains supported while correctness and resource contracts
-are established. No optimization or backend dispatch redesign is implied by this
-decision.
-
-`Stage::Description::shaders` requires successful reflection. Known linkage-only
-fragments with unresolved imports can instead be listed in `unreflectedShaders`;
-they still link, while layouts must come from reflected fragments or explicit
-external sets. The example's general vertex/fragment modules use this explicit
-policy. A malformed ordinary shader still throws `vkw::SPIRVReflectError`.
+Normal library operation is quiet. Print `CompiledModule::module()` for IR or
+call `MaterializationContext::dumpResourcePlan(stream)` for an explicit compiled
+module/resource-plan dump. Shader reflection errors propagate to the caller as
+`vkw::SPIRVReflectError`. Known linkage-only fragments can be listed explicitly in
+`unreflectedShaders`; they still link, while layouts come from reflected
+fragments or external sets. Malformed ordinary shaders remain errors.
