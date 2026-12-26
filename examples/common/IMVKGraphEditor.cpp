@@ -310,6 +310,7 @@ struct GraphEditor::Impl {
         diagnostics.clear();
       }
       ed::End();
+      ui.drawPinTooltip();
       ed::SetCurrentEditor(nullptr);
     }
     ImGui::End();

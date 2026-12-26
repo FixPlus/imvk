@@ -19,6 +19,29 @@ std::string typeName(mlir::Type type) {
   type.print(stream);
   return result;
 }
+std::string bindingName(const ir::BindingContract &binding) {
+  if (auto *attachment = std::get_if<ir::AttachmentContract>(&binding)) {
+    switch (attachment->role) {
+    case ir::AttachmentRole::color:
+      return "Framebuffer";
+    case ir::AttachmentRole::depth:
+      return "Depth buffer";
+    case ir::AttachmentRole::input:
+      return "Input attachment";
+    }
+  } else if (auto *descriptor = std::get_if<ir::DescriptorContract>(&binding)) {
+    switch (descriptor->kind) {
+    case ir::DescriptorKind::sampledImage:
+      return "Sampled image";
+    case ir::DescriptorKind::combinedSampler:
+      return "Combined image/sampler";
+    case ir::DescriptorKind::storageImage:
+      return "Storage image";
+    }
+  } else if (auto *command = std::get_if<ir::CommandContract>(&binding))
+    return command->writable ? "Target" : "Source";
+  return "Binding";
+}
 float iconSize() { return ImGui::GetTextLineHeight(); }
 float pinWidth(const std::string &label) {
   return ImGui::CalcTextSize(label.c_str()).x +
@@ -140,6 +163,112 @@ bool GraphEditorUI::connected(EditorID id, unsigned result) const {
       if (input && input->node == id && input->result == result)
         return true;
   return false;
+}
+std::string GraphEditorUI::pinLabel(const DraftNode &node, bool output,
+                                    unsigned index) const {
+  auto fallback = [&] {
+    std::string name = output ? "Out" : "In";
+    if ((output ? node.resultTypes.size() : node.operandTypes.size()) > 1)
+      name += " " + std::to_string(index);
+    return name;
+  };
+  if (auto symbol = mlir::dyn_cast_or_null<mlir::FlatSymbolRefAttr>(
+          node.attributes.get("callee"))) {
+    auto contract = draft.contract(symbol.getValue());
+    if (mlir::succeeded(contract)) {
+      if (output && contract->hostResult)
+        return *contract->hostResult == ir::HostResultKind::format ? "Format"
+                                                                   : "Value";
+      size_t binding = index;
+      if (output) {
+        if (index >= contract->resultBindings.size() ||
+            contract->resultBindings[index] < 0)
+          return fallback();
+        binding = static_cast<size_t>(contract->resultBindings[index]);
+      }
+      if (binding < contract->bindings.size()) {
+        auto name = bindingName(contract->bindings[binding]);
+        unsigned ordinal = 0, count = 0;
+        for (size_t i = 0; i < contract->bindings.size(); ++i)
+          if (bindingName(contract->bindings[i]) == name) {
+            ordinal += i < binding;
+            ++count;
+          }
+        return count > 1 ? name + " " + std::to_string(ordinal) : name;
+      }
+    }
+    return fallback();
+  }
+  auto at = [&](std::initializer_list<const char *> names) -> std::string {
+    return index < names.size() ? *(names.begin() + index) : fallback();
+  };
+  if (!output) {
+    if (node.is<ir::MakeImageOp>())
+      return at({"Extent", "Format", "Layers", "Mips", "Image kind"});
+    if (node.is<ir::CopyImageOp>() || node.is<ir::BlitImageOp>())
+      return at({"Source", "Destination"});
+    if (node.is<ir::CloneImageOp>())
+      return "Source";
+    if (node.is<ir::ResizeImageOp>())
+      return at({"Image", "Extent", "Image kind"});
+    if (node.is<ir::ConvertFormatOp>())
+      return at({"Image", "Format"});
+    if (node.is<ir::ConvertResizeImageOp>())
+      return at({"Image", "Extent", "Format", "Image kind"});
+    if (node.is<ir::InferImageKindOp>())
+      return "Extent";
+    if (node.is<ir::ImageExtentOp>() || node.is<ir::ImageKindOp>() ||
+        node.is<ir::ImageFormatOp>() || node.is<ir::ImageLayersOp>() ||
+        node.is<ir::ImageMipsOp>())
+      return "Image";
+    if (node.is<ir::PresentOp>())
+      return "Presented image";
+    if (node.terminator)
+      return node.inputs.size() == 1 ? "Output"
+                                     : "Output " + std::to_string(index);
+  } else {
+    if (node.is<mlir::arith::ConstantOp>())
+      return "Value";
+    if (node.is<ir::MakeImageOp>())
+      return "Image";
+    if (node.is<ir::CopyImageOp>() || node.is<ir::BlitImageOp>())
+      return "Updated destination";
+    if (node.is<ir::CloneImageOp>())
+      return "Clone";
+    if (node.is<ir::ResizeImageOp>())
+      return "Resized image";
+    if (node.is<ir::ConvertFormatOp>() || node.is<ir::ConvertResizeImageOp>())
+      return "Converted image";
+    if (node.is<ir::ScreenExtentOp>() || node.is<ir::ImageExtentOp>())
+      return "Extent";
+    if (node.is<ir::InferImageKindOp>() || node.is<ir::ImageKindOp>())
+      return "Image kind";
+    if (node.is<ir::FormatConstantOp>() || node.is<ir::ImageFormatOp>())
+      return "Format";
+    if (node.is<ir::ImageLayersOp>())
+      return "Layers";
+    if (node.is<ir::ImageMipsOp>())
+      return "Mips";
+  }
+  return fallback();
+}
+void GraphEditorUI::drawPinTooltip() {
+  auto found = reversePins.find(ed::GetHoveredPin().Get());
+  if (found == reversePins.end())
+    return;
+  const auto &key = found->second;
+  auto *node = draft.find(key.node);
+  if (!node)
+    return;
+  const auto &types = key.output ? node->resultTypes : node->operandTypes;
+  if (key.index >= types.size())
+    return;
+  if (ImGui::BeginTooltip()) {
+    ImGui::TextUnformatted(pinLabel(*node, key.output, key.index).c_str());
+    ImGui::Separator();
+    ImGui::Text("Type: %s", typeName(types[key.index]).c_str());
+    ImGui::EndTooltip();
+  }
 }
 bool GraphEditorUI::focus(EditorID id) {
   if (!draft.find(id))
@@ -316,7 +445,7 @@ void GraphEditorUI::popup(DraftNode &node) {
   ImGui::PopID();
 }
 void GraphEditorUI::drawNode(const DraftNode &node) {
-  std::string title = node.operation + "  #" + std::to_string(node.id);
+  const auto &title = node.operation;
   std::vector<std::string> inputs, outputs;
   float width = ImGui::CalcTextSize(title.c_str()).x;
   bool hasWidget = node.is<mlir::arith::ConstantOp>() ||
@@ -338,9 +467,9 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
                            ImGui::GetFrameHeight() +
                            ImGui::GetStyle().FramePadding.x * 2);
   for (unsigned i = 0; i < node.inputs.size(); ++i)
-    inputs.push_back(std::to_string(i) + ": " + typeName(node.operandTypes[i]));
+    inputs.push_back(pinLabel(node, false, i));
   for (unsigned i = 0; i < node.resultTypes.size(); ++i)
-    outputs.push_back(std::to_string(i) + ": " + typeName(node.resultTypes[i]));
+    outputs.push_back(pinLabel(node, true, i));
   auto rows = (std::max)(inputs.size(), outputs.size());
   for (size_t i = 0; i < rows; ++i) {
     float in = i < inputs.size() ? pinWidth(inputs[i]) : 0;
@@ -348,11 +477,18 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
     width = (std::max)(width,
                        in + out + (in && out ? ImGui::GetFontSize() * 2 : 0));
   }
+  ed::PushStyleVar(ed::StyleVar_NodePadding, ImVec4(8, 4, 8, 8));
   ed::BeginNode(nodeID(node.id));
   ImGui::PushID(std::to_string(node.id).c_str());
   float origin = ImGui::GetCursorPosX();
+  auto titleStart = ImGui::GetCursorScreenPos();
   ImGui::TextUnformatted(title.c_str());
-  ImGui::Dummy(ImVec2(width, ImGui::GetStyle().ItemSpacing.y));
+  ImGui::SameLine(0, 0);
+  ImGui::Dummy(
+      ImVec2((std::max)(0.0F, width - ImGui::CalcTextSize(title.c_str()).x),
+             ImGui::GetTextLineHeight()));
+  auto titleEnd = ImGui::GetItemRectMax();
+  ImGui::Dummy(ImVec2(0, 4));
   widget(*draft.find(node.id), width);
   for (unsigned i = 0; i < rows; ++i) {
     float y = ImGui::GetCursorPosY();
@@ -379,6 +515,16 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
   }
   ImGui::PopID();
   ed::EndNode();
+  if (ImGui::IsItemVisible()) {
+    ImVec2 min{titleStart.x - 8, titleStart.y - 4};
+    ImVec2 max{titleEnd.x + 8, titleEnd.y + 4};
+    auto *draw = ed::GetNodeBackgroundDrawList(nodeID(node.id));
+    draw->AddRectFilled(min, max, IM_COL32(48, 74, 102, 255),
+                        ed::GetStyle().NodeRounding,
+                        ImDrawFlags_RoundCornersTop);
+    draw->AddLine(ImVec2(min.x, max.y), max, IM_COL32(255, 255, 255, 32));
+  }
+  ed::PopStyleVar();
   popup(*draft.find(node.id));
 }
 void GraphEditorUI::layout() {
