@@ -1,0 +1,629 @@
+#define IMGUI_DEFINE_MATH_OPERATORS
+#include "IMVKGraphEditorUI.hpp"
+#include "imvk/graph/IR/Builders.hpp"
+#include <gtest/gtest.h>
+#include <imgui_internal.h>
+#include <imgui_node_editor_internal.h>
+#include <iostream>
+#include <limits>
+#include <mlir/Dialect/Arith/IR/Arith.h>
+#include <mlir/IR/Diagnostics.h>
+
+namespace ed = ax::NodeEditor;
+namespace detail = ax::NodeEditor::Detail;
+namespace imvk::examples {
+// Only the test translation unit depends on pinned UI internals. All drawing,
+// ID allocation, popup placement and gesture handling is production code.
+class GraphEditorUITestAccess {
+public:
+  static ed::NodeId node(GraphEditorUI &ui, uint64_t id) {
+    return ui.nodeID(id);
+  }
+  static ed::PinId pin(GraphEditorUI &ui, uint64_t id, bool out,
+                       unsigned i = 0) {
+    return ed::PinId(ui.pin(id, out, i));
+  }
+  static ed::LinkId link(GraphEditorUI &ui, uint64_t id, unsigned i = 0) {
+    return ed::LinkId(ui.link(id, i));
+  }
+  static void position(GraphEditorUI &ui, uint64_t id, ImVec2 pos) {
+    ed::SetNodePosition(ui.nodeID(id), pos);
+    ui.positioned.insert(id);
+    ui.navigate = false;
+  }
+  static ImRect trigger(GraphEditorUI &ui, uint64_t id) {
+    auto &popup = ui.popups.at(id);
+    return {ed::CanvasToScreen(popup.min), ed::CanvasToScreen(popup.max)};
+  }
+  static bool connected(GraphEditorUI &ui, uint64_t id, unsigned i = 0) {
+    return ui.connected(id, i);
+  }
+  static std::set<uintptr_t> handles(GraphEditorUI &ui) {
+    std::set<uintptr_t> result;
+    for (const auto &[id, handle] : ui.nodes)
+      EXPECT_TRUE(result.insert(handle).second);
+    for (const auto &[key, handle] : ui.pins)
+      EXPECT_TRUE(result.insert(handle).second);
+    for (const auto &[key, handle] : ui.linkIDs)
+      EXPECT_TRUE(result.insert(handle).second);
+    EXPECT_FALSE(result.contains(0));
+    return result;
+  }
+  static void overflow(GraphEditorUI &ui) {
+    ui.nextID = (std::numeric_limits<uintptr_t>::max)();
+    EXPECT_EQ(ui.allocate(), (std::numeric_limits<uintptr_t>::max)());
+    EXPECT_THROW(ui.allocate(), std::overflow_error);
+  }
+};
+namespace {
+using Access = GraphEditorUITestAccess;
+using ir::editor::EditorID;
+class GraphEditorUIFrame : public testing::Test {
+protected:
+  mlir::MLIRContext context;
+  ir::GraphBuilder source{context};
+  GraphEditorUI::Choices choices;
+  std::unique_ptr<ir::editor::GraphDraft> draft;
+  std::unique_ptr<GraphEditorUI> ui;
+  ImGuiContext *imgui = nullptr;
+  ed::EditorContext *editor = nullptr;
+  ImVec2 size{1400, 900}, offset{0, 0};
+  bool useHost = true, lastEdited = false, auxiliary = false;
+  unsigned edits = 0;
+  void SetUp() override {
+    auto extent = source.extent({16, 8, 1});
+    auto format = source.format(44);
+    source.format(37);
+    source.integer(2);
+    source.integer(3);
+    auto image = source.makeImage(extent, format);
+    source.imageExtent(image); // 1 input / 2 outputs
+    source.cloneImage(image);
+    source.present(image);
+    ASSERT_TRUE(mlir::succeeded(source.setOutputs({{"color", image}})));
+    ir::WorkloadContract contract{
+        ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}};
+    choices.emplace("host.alpha", contract);
+    choices.emplace("host.beta", contract);
+    choices.emplace("host.incompatible", ir::WorkloadContract{});
+    for (auto &[name, value] : choices) {
+      if (name == "host.alpha") {
+        auto external = source.declareWorkload(name, value);
+        ASSERT_TRUE(mlir::succeeded(external));
+        ASSERT_TRUE(mlir::succeeded(source.call(*external)));
+      }
+    }
+    draft = std::make_unique<ir::editor::GraphDraft>(source.module());
+    ui = std::make_unique<GraphEditorUI>(*draft, choices);
+    initImGui();
+    ed::Config config;
+    config.SettingsFile = nullptr;
+    editor = ed::CreateEditor(&config);
+    ed::SetCurrentEditor(editor);
+    for (const auto &node : draft->nodes())
+      Access::position(*ui, node.id, ImVec2(-4000, -4000));
+    frame();
+    frame();
+  }
+  void initImGui() {
+    imgui = ImGui::CreateContext();
+    auto &io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.LogFilename = nullptr;
+    io.DeltaTime = 1.0F / 60;
+    io.ConfigInputTrickleEventQueue = false;
+    io.ConfigDebugHighlightIdConflicts = true;
+    unsigned char *pixels;
+    int w, h;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+    io.Fonts->SetTexID(1);
+    GImGui->ErrorCallback = [](ImGuiContext *, void *, const char *message) {
+      ADD_FAILURE() << "ImGui API error: " << message;
+    };
+  }
+  void TearDown() override {
+    ed::DestroyEditor(editor);
+    ed::SetCurrentEditor(nullptr);
+    ImGui::DestroyContext(imgui);
+  }
+  detail::EditorContext &internal() {
+    return *reinterpret_cast<detail::EditorContext *>(editor);
+  }
+  EditorID find(llvm::StringRef operation, unsigned occurrence = 0) {
+    for (const auto &node : draft->nodes())
+      if (node.operation == operation && occurrence-- == 0)
+        return node.id;
+    ADD_FAILURE() << "missing operation " << operation.str();
+    return 0;
+  }
+  void frame() {
+    auto &io = ImGui::GetIO();
+    io.DisplaySize = size;
+    ImGui::NewFrame();
+    bool shown;
+    if (useHost)
+      shown = beginGraphEditorHost();
+    else {
+      ImGui::SetNextWindowPos(offset);
+      ImGui::SetNextWindowSize(size - offset);
+      shown = ImGui::Begin("Offset test host", nullptr,
+                           ImGuiWindowFlags_NoSavedSettings);
+    }
+    if (shown) {
+      ImGui::TextUnformatted("Toolbar");
+      ed::SetCurrentEditor(editor);
+      ed::Begin("MLIR graph", ImVec2(0, 0));
+      lastEdited = ui->draw();
+      edits += lastEdited;
+      ed::End();
+    }
+    ImGui::End();
+    if (auxiliary) {
+      ImGui::SetNextWindowPos(ImVec2(30, 30));
+      ImGui::SetNextWindowSize(ImVec2(200, 150));
+      if (ImGui::Begin("Scene preview"))
+        ImGui::Button("Preview control");
+      ImGui::End();
+    }
+    // The conflict counter is accumulated during ItemHoverable, reset by the
+    // NEXT NewFrame. The tooltip/count is latched one frame later.
+    EXPECT_LE(GImGui->HoveredIdPreviousFrameItemCount, 1);
+    EXPECT_LE(GImGui->DebugDrawIdConflictsCount, 1);
+    EXPECT_EQ(GImGui->ErrorCountCurrentFrame, 0);
+    ImGui::Render();
+    EXPECT_EQ(GImGui->StyleVarStack.Size, 0);
+    EXPECT_EQ(GImGui->CurrentWindowStack.Size, 0);
+  }
+  void settle(unsigned count = 4) {
+    while (count--)
+      frame();
+  }
+  void position(EditorID id, ImVec2 pos) {
+    Access::position(*ui, id, pos);
+    settle();
+  }
+  ImVec2 pinPoint(EditorID id, bool out, unsigned i = 0) {
+    auto *pin = internal().FindPin(Access::pin(*ui, id, out, i));
+    EXPECT_NE(pin, nullptr);
+    auto point = pin->m_Pivot.GetCenter();
+    point.x += out ? -3.0F : 3.0F; // ImRect.Max is exclusive.
+    return internal().ToScreen(point);
+  }
+  ImVec2 body(EditorID id) {
+    auto rect = internal().FindNode(Access::node(*ui, id))->m_Bounds;
+    return internal().ToScreen(rect.Min + ImVec2(30, 12));
+  }
+  void hover(ImVec2 point) {
+    ImGui::GetIO().AddMousePosEvent(point.x, point.y);
+    settle();
+  }
+  void click(ImVec2 point, int button = 0) {
+    hover(point);
+    ImGui::GetIO().AddMouseButtonEvent(button, true);
+    frame();
+    ImGui::GetIO().AddMouseButtonEvent(button, false);
+    settle();
+  }
+  void drag(ImVec2 from, ImVec2 to, int button = 0) {
+    hover(from);
+    ImGui::GetIO().AddMouseButtonEvent(button, true);
+    settle(2);
+    for (int step = 1; step <= 8; ++step) {
+      auto p = from + (to - from) * (step / 8.0F);
+      ImGui::GetIO().AddMousePosEvent(p.x, p.y);
+      frame();
+    }
+    settle();
+    ImGui::GetIO().AddMouseButtonEvent(button, false);
+    settle();
+  }
+  void key(ImGuiKey key) {
+    ImGui::GetIO().AddKeyEvent(key, true);
+    frame();
+    ImGui::GetIO().AddKeyEvent(key, false);
+    settle();
+  }
+  ImGuiWindow *popup() {
+    if (GImGui->OpenPopupStack.empty())
+      return nullptr;
+    return GImGui->OpenPopupStack.back().Window;
+  }
+  void expectIcon(EditorID id, bool out, unsigned index, bool filled) {
+    auto *pin = internal().FindPin(Access::pin(*ui, id, out, index));
+    ImRect icon = pin->m_Bounds;
+    float font = ImGui::GetFontSize();
+    if (out)
+      icon.Min.x = icon.Max.x - font;
+    else
+      icon.Max.x = icon.Min.x + font;
+    icon.Min = internal().ToScreen(icon.Min);
+    icon.Max = internal().ToScreen(icon.Max);
+    unsigned dark = 0, colored = 0;
+    auto &node = *draft->find(id);
+    auto color =
+        pinIconStyle(out ? node.resultTypes[index] : node.operandTypes[index])
+            .color;
+    auto *draw = ImGui::FindWindowByName(useHost ? "MLIR graph editor"
+                                                 : "Offset test host")
+                     ->DrawList;
+    for (const auto &vertex : draw->VtxBuffer) {
+      if (!icon.Contains(vertex.pos))
+        continue;
+      dark += vertex.col == IM_COL32(32, 32, 32, 255);
+      colored += vertex.col == color;
+    }
+    EXPECT_GT(colored, 0u);
+    if (filled)
+      EXPECT_EQ(dark, 0u);
+    else
+      EXPECT_GT(dark, 0u);
+  }
+  void panZoom(float wheel) {
+    drag(ImVec2(1150, 750), ImVec2(1080, 700), 1);
+    hover(ImVec2(700, 450));
+    ImGui::GetIO().AddMouseWheelEvent(0, wheel);
+    settle(30);
+  }
+};
+
+TEST_F(GraphEditorUIFrame, MeasuredRowsIconsAndHoverHaveNoConflicts) {
+  auto image = find("imvk.make_image"), metadata = find("imvk.image_extent");
+  auto count = find("arith.constant", 1), format = find("imvk.format_constant");
+  position(image, {100, 100});
+  position(metadata, {650, 200});
+  position(count, {100, 420});
+  position(format, {650, 480});
+  Access::handles(*ui);
+  for (auto id : {image, metadata, count, format}) {
+    hover(body(id));
+    auto &node = *draft->find(id);
+    auto bounds = internal().FindNode(Access::node(*ui, id))->m_Bounds;
+    for (unsigned i = 0; i < node.resultTypes.size(); ++i) {
+      auto *pin = internal().FindPin(Access::pin(*ui, id, true, i));
+      EXPECT_NEAR(pin->m_Bounds.Max.x,
+                  bounds.Max.x - ed::GetStyle().NodePadding.z, 1);
+      EXPECT_NEAR(pin->m_Pivot.GetWidth(), 0, .01);
+      if (i < node.inputs.size()) {
+        auto *input = internal().FindPin(Access::pin(*ui, id, false, i));
+        EXPECT_LT(input->m_Bounds.Max.x, pin->m_Bounds.Min.x);
+        EXPECT_NEAR(input->m_Bounds.Min.y, pin->m_Bounds.Min.y, 1);
+      }
+      hover(pinPoint(id, true, i));
+      EXPECT_EQ(ed::GetHoveredPin(), Access::pin(*ui, id, true, i));
+    }
+    for (unsigned i = 0; i < node.inputs.size(); ++i) {
+      hover(pinPoint(id, false, i));
+      EXPECT_EQ(ed::GetHoveredPin(), Access::pin(*ui, id, false, i));
+    }
+  }
+  mlir::Builder b(&context);
+  EXPECT_EQ(pinIconStyle(ir::ImageType::get(&context)).shape,
+            PinIconShape::square);
+  EXPECT_EQ(pinIconStyle(b.getI64Type()).color, IM_COL32(68, 201, 156, 255));
+  EXPECT_EQ(pinIconStyle(mlir::VectorType::get({3}, b.getI32Type())).shape,
+            PinIconShape::diamond);
+  EXPECT_EQ(pinIconStyle(ir::FormatType::get(&context)).shape,
+            PinIconShape::roundSquare);
+  EXPECT_EQ(pinIconStyle(b.getI32Type()).shape, PinIconShape::triangle);
+  EXPECT_EQ(pinIconStyle(b.getF32Type()).color, IM_COL32(190, 190, 190, 255));
+  auto before = ed::GetNodePosition(Access::node(*ui, metadata));
+  auto other = ed::GetNodePosition(Access::node(*ui, image));
+  drag(body(metadata), body(metadata) + ImVec2(48, 32));
+  EXPECT_GT(ed::GetNodePosition(Access::node(*ui, metadata)).x, before.x + 20);
+  EXPECT_EQ(ed::GetNodePosition(Access::node(*ui, image)).x, other.x);
+  EXPECT_EQ(edits, 0u); // Moving presentation never dirties the graph.
+}
+
+TEST_F(GraphEditorUIFrame, LongLabelsAndEveryOutputStayAlignedAtMultipleZooms) {
+  mlir::Builder b(&context);
+  auto extent = mlir::VectorType::get({3}, b.getI32Type());
+  auto imageType = ir::ImageType::get(&context);
+  auto format = ir::FormatType::get(&context);
+  auto longType = mlir::TupleType::get(
+      &context, {imageType, extent, format, b.getI64Type()});
+  // Valid builtin cast fixture with 1/N pins, including an unknown UI type.
+  auto image = *source.entry().getOps<ir::MakeImageOp>().begin();
+  auto prototype = source.builder().create<mlir::UnrealizedConversionCastOp>(
+      source.location(),
+      mlir::TypeRange{longType, imageType, b.getI64Type(), extent, format,
+                      b.getI32Type()},
+      mlir::ValueRange{image.getResult()});
+  auto asymmetric = draft->append(*prototype.getOperation());
+  auto screen =
+      draft->append(*source.screenExtent().components.getDefiningOp());
+  size = {2400, 1500};
+  settle();
+  float minScale = 10, maxScale = 0;
+  for (float wheel : {0.0F, -5.0F, -3.0F, 4.0F}) {
+    panZoom(wheel);
+    minScale = (std::min)(minScale, internal().GetView().Scale);
+    maxScale = (std::max)(maxScale, internal().GetView().Scale);
+    position(asymmetric, internal().ToCanvas({80, 120}));
+    position(screen, internal().ToCanvas({80, 900}));
+    for (auto id : {asymmetric, screen}) {
+      auto bounds = internal().FindNode(Access::node(*ui, id))->m_Bounds;
+      auto &node = *draft->find(id);
+      for (unsigned i = 0; i < node.resultTypes.size(); ++i) {
+        auto *pin = internal().FindPin(Access::pin(*ui, id, true, i));
+        EXPECT_NEAR(pin->m_Bounds.Max.x,
+                    bounds.Max.x - ed::GetStyle().NodePadding.z, 1);
+        if (i < node.inputs.size()) {
+          auto *input = internal().FindPin(Access::pin(*ui, id, false, i));
+          EXPECT_LT(input->m_Bounds.Max.x, pin->m_Bounds.Min.x);
+        }
+        hover(pinPoint(id, true, i));
+        EXPECT_EQ(ed::GetHoveredPin(), Access::pin(*ui, id, true, i));
+        expectIcon(id, true, i, false);
+      }
+      std::cout << "geometry owner=" << id
+                << " canvas-scale=" << internal().GetView().Scale
+                << " right=" << bounds.Max.x - ed::GetStyle().NodePadding.z
+                << '\n';
+    }
+  }
+  EXPECT_LT(minScale, 1);
+  EXPECT_GT(maxScale, 1);
+}
+
+TEST_F(GraphEditorUIFrame, RealLinkGesturesReplaceFanOutRejectAndDelete) {
+  auto image = find("imvk.make_image");
+  auto *node = draft->find(image);
+  auto first = *node->inputs[2];
+  auto second = *node->inputs[3];
+  auto format = find("imvk.format_constant");
+  position(first.node, {80, 120});
+  position(second.node, {80, 400});
+  position(image, {600, 220});
+  position(format, {80, 650});
+  // Input -> output and replacement of a different occupied input.
+  drag(pinPoint(image, false, 2), pinPoint(second.node, true));
+  EXPECT_EQ(draft->find(image)->inputs[2], second);
+  EXPECT_TRUE(Access::connected(*ui, second.node));
+  // Output -> input, and one result feeding two inputs.
+  drag(pinPoint(first.node, true), pinPoint(image, false, 3));
+  EXPECT_EQ(draft->find(image)->inputs[3], first);
+  drag(pinPoint(first.node, true), pinPoint(image, false, 2));
+  EXPECT_EQ(draft->find(image)->inputs[2], first);
+  EXPECT_FALSE(Access::connected(*ui, second.node));
+  expectIcon(first.node, true, 0, true);
+  expectIcon(second.node, true, 0, false);
+  expectIcon(image, false, 2, true);
+  EXPECT_TRUE(mlir::succeeded(draft->commit()));
+  auto acceptedEdits = edits;
+  EXPECT_EQ(acceptedEdits, 3u);
+  drag(pinPoint(format, true), pinPoint(image, false, 2)); // incompatible type
+  drag(pinPoint(first.node, true), pinPoint(second.node, true)); // same kind
+  drag(pinPoint(image, false, 2), pinPoint(image, false, 3));    // two inputs
+  auto clone = find("imvk.clone_image");
+  position(clone, {1000, 550});
+  drag(pinPoint(clone, true), pinPoint(clone, false)); // type-correct self-link
+  EXPECT_EQ(edits, acceptedEdits);
+  auto *link = internal().FindLink(Access::link(*ui, image, 2));
+  auto midpoint =
+      internal().ToScreen(ImCubicBezierSample(link->GetCurve(), .5F));
+  click(midpoint);
+  EXPECT_TRUE(ed::IsLinkSelected(Access::link(*ui, image, 2)));
+  key(ImGuiKey_Delete);
+  EXPECT_FALSE(draft->find(image)->inputs[2]);
+  EXPECT_EQ(edits, acceptedEdits + 1);
+  expectIcon(image, false, 2, false);
+  expectIcon(first.node, true, 0, true); // The other consumer still uses it.
+  // Deleting a producer disconnects every downstream input, leaves the others.
+  click(body(first.node));
+  key(ImGuiKey_Delete);
+  EXPECT_EQ(draft->find(first.node), nullptr);
+  EXPECT_FALSE(draft->find(image)->inputs[3]);
+  auto terminator = find("func.return");
+  position(terminator, {600, 650});
+  click(body(terminator));
+  key(ImGuiKey_Delete);
+  EXPECT_NE(draft->find(terminator), nullptr);
+}
+
+TEST_F(GraphEditorUIFrame, PopupsFollowPanZoomFilterSelectionDismissAndReopen) {
+  auto format = find("imvk.format_constant");
+  auto workload = find("imvk.host_call");
+  useHost = false;
+  offset = {45, 70};
+  position(format, {250, 220});
+  position(workload, {750, 220});
+  for (float wheel : {0.0F, -2.0F, 4.0F}) {
+    panZoom(wheel);
+    position(format, internal().ToCanvas({250, 220}));
+    position(workload, internal().ToCanvas({800, 220}));
+    for (auto id : {format, workload}) {
+      auto trigger = Access::trigger(*ui, id);
+      click(trigger.GetCenter());
+      ASSERT_NE(popup(), nullptr);
+      auto *window = popup();
+      EXPECT_GE(window->Pos.x, 0);
+      EXPECT_GE(window->Pos.y, 0);
+      EXPECT_LE(window->Pos.x + window->Size.x, size.x + 1);
+      EXPECT_LE(window->Pos.y + window->Size.y, size.y + 1);
+      EXPECT_NEAR(window->Pos.x, trigger.Min.x, 2);
+      EXPECT_NEAR(window->Size.x, trigger.GetWidth(), 2);
+      EXPECT_NEAR(window->Pos.y,
+                  trigger.Max.y + ImGui::GetStyle().ItemSpacing.y, 2);
+      std::cout << "popup owner=" << id << " zoom=" << ed::GetCurrentZoom()
+                << " trigger=" << trigger.Min.x << ',' << trigger.Max.y
+                << " popup=" << window->Pos.x << ',' << window->Pos.y << '\n';
+      key(ImGuiKey_Escape);
+      EXPECT_EQ(popup(), nullptr);
+    }
+  }
+  // Filter and select through the actual text input/list, not attribute
+  // setters.
+  click(Access::trigger(*ui, format).GetCenter());
+  ASSERT_NE(popup(), nullptr);
+  auto pos = popup()->Pos + ImGui::GetStyle().WindowPadding;
+  click(pos + ImVec2(30, ImGui::GetFrameHeight() * .5F));
+  ImGui::GetIO().AddInputCharactersUTF8("R8G8B8A8_UNORM");
+  settle();
+  click(pos + ImVec2(60, ImGui::GetFrameHeightWithSpacing() +
+                             ImGui::GetTextLineHeight() * .5F));
+  EXPECT_EQ(
+      mlir::cast<ir::FormatAttr>(draft->find(format)->attributes.get("value"))
+          .getValue(),
+      37u);
+  EXPECT_EQ(popup(), nullptr);
+  click(Access::trigger(*ui, workload).GetCenter());
+  ASSERT_NE(popup(), nullptr);
+  pos = popup()->Pos + ImGui::GetStyle().WindowPadding;
+  click(pos + ImVec2(50, ImGui::GetTextLineHeightWithSpacing() * 1.5F));
+  EXPECT_EQ(mlir::cast<mlir::FlatSymbolRefAttr>(
+                draft->find(workload)->attributes.get("callee"))
+                .getValue(),
+            "host.beta");
+  EXPECT_EQ(popup(), nullptr);
+  EXPECT_TRUE(mlir::succeeded(draft->commit()));
+  click(Access::trigger(*ui, workload).GetCenter());
+  click({1300, 800});
+  EXPECT_EQ(popup(), nullptr);
+  // Apply replaces the materialization's ImGui context while retaining the
+  // editor and semantic popup state. Reopen both kinds in the new context.
+  ImGui::DestroyContext(imgui);
+  initImGui();
+  settle(30);
+  for (auto id : {format, workload}) {
+    auto trigger = Access::trigger(*ui, id);
+    click(trigger.GetCenter());
+    ASSERT_NE(popup(), nullptr);
+    EXPECT_NEAR(popup()->Pos.y, trigger.Max.y + ImGui::GetStyle().ItemSpacing.y,
+                2);
+    key(ImGuiKey_Escape);
+  }
+}
+
+TEST_F(GraphEditorUIFrame, EdgePopupsCreationPositionAndDeletedOwner) {
+  auto format = find("imvk.format_constant");
+  panZoom(-2);
+  position(format, internal().ToCanvas({size.x - 120, size.y - 120}));
+  auto trigger = Access::trigger(*ui, format);
+  click({(trigger.Min.x + (std::min)(trigger.Max.x, size.x - 8)) * .5F,
+         trigger.GetCenter().y});
+  ASSERT_NE(popup(), nullptr);
+  EXPECT_LT(popup()->Pos.y, trigger.Min.y);
+  EXPECT_LT(popup()->Pos.x, trigger.Min.x);
+  EXPECT_LE(popup()->Pos.x + popup()->Size.x, size.x);
+  EXPECT_LE(popup()->Pos.y + popup()->Size.y, size.y);
+  key(ImGuiKey_Escape);
+  // Reopen after dragging, then remove the owner while its popup is live.
+  drag(body(format), body(format) - ImVec2(60, 30));
+  click(Access::trigger(*ui, format).GetCenter());
+  ASSERT_NE(popup(), nullptr);
+  EXPECT_TRUE(draft->erase(format));
+  settle();
+  EXPECT_EQ(popup(), nullptr);
+  std::set<EditorID> before;
+  for (const auto &node : draft->nodes())
+    before.insert(node.id);
+  ImVec2 open{450, 450};
+  auto expected = internal().ToCanvas(open);
+  click(open, 1);
+  ASSERT_NE(popup(), nullptr);
+  EXPECT_NEAR(popup()->Pos.x, open.x, 3);
+  EXPECT_NEAR(popup()->Pos.y, open.y, 3);
+  click(popup()->Pos + ImGui::GetStyle().WindowPadding + ImVec2(40, 6));
+  EXPECT_EQ(draft->nodes().size(), before.size() + 1);
+  for (const auto &node : draft->nodes()) {
+    if (before.contains(node.id))
+      continue;
+    auto actual = ed::GetNodePosition(Access::node(*ui, node.id));
+    EXPECT_NEAR(actual.x, expected.x, 1);
+    EXPECT_NEAR(actual.y, expected.y, 1);
+    settle();
+    auto retained = ed::GetNodePosition(Access::node(*ui, node.id));
+    EXPECT_EQ(actual.x, retained.x);
+    EXPECT_EQ(actual.y, retained.y);
+  }
+}
+
+TEST_F(GraphEditorUIFrame, HostTracksResizeAndLeavesAuxiliaryWindowsReachable) {
+  auto original = ImGui::GetStyle();
+  auto format = find("imvk.format_constant");
+  position(format, {400, 200});
+  click(Access::trigger(*ui, format).GetCenter());
+  ASSERT_NE(popup(), nullptr);
+  auxiliary = true;
+  for (auto dimensions : {ImVec2(800, 600), ImVec2(1700, 1000),
+                          ImVec2(420, 300), ImVec2(0, 0), ImVec2(800, 600)}) {
+    size = dimensions;
+    settle();
+    auto *host = ImGui::FindWindowByName("MLIR graph editor");
+    EXPECT_EQ(host->Pos.x, ImGui::GetMainViewport()->Pos.x);
+    EXPECT_EQ(host->Pos.y, ImGui::GetMainViewport()->Pos.y);
+    if (size.x > 0)
+      EXPECT_EQ(host->Size.x, size.x);
+    if (size.y > 0)
+      EXPECT_EQ(host->Size.y, size.y);
+    EXPECT_EQ(host->WindowBorderSize, 0);
+    EXPECT_EQ(host->WindowRounding, 0);
+    EXPECT_EQ(ImGui::GetStyle().WindowBorderSize, original.WindowBorderSize);
+    EXPECT_EQ(ImGui::GetStyle().WindowRounding, original.WindowRounding);
+  }
+  hover({60, 75});
+  EXPECT_EQ(popup(), nullptr);
+  ASSERT_NE(GImGui->HoveredWindow, nullptr);
+  EXPECT_STREQ(GImGui->HoveredWindow->Name, "Scene preview");
+}
+
+TEST_F(GraphEditorUIFrame, StableDisjointHighIDsFocusApplyFailureAndOverflow) {
+  ui.reset();
+  draft.reset();
+  uint64_t semantic = static_cast<uint64_t>(INT64_MAX) - 1000;
+  for (auto &operation : source.entry().getBody().front()) {
+    operation.setAttr("imvk.editor_id",
+                      source.builder().getI64IntegerAttr(semantic));
+    semantic += 3;
+  }
+  draft = std::make_unique<ir::editor::GraphDraft>(source.module());
+  ui = std::make_unique<GraphEditorUI>(*draft, choices);
+  // A fresh editor removes the preceding low-ID fixture's geometry.
+  ed::DestroyEditor(editor);
+  ed::Config config;
+  config.SettingsFile = nullptr;
+  editor = ed::CreateEditor(&config);
+  ed::SetCurrentEditor(editor);
+  for (const auto &node : draft->nodes())
+    Access::position(*ui, node.id, {-4000, -4000});
+  auto image = find("imvk.make_image");
+  position(image, {100, 200});
+  auto raw = Access::node(*ui, image);
+  auto handles = Access::handles(*ui);
+  EXPECT_TRUE(ui->focus(image));
+  EXPECT_TRUE(ed::IsNodeSelected(raw));
+  settle(30);
+  hover(body(image));
+  auto beforeDrag = ed::GetNodePosition(raw);
+  drag(body(image), body(image) + ImVec2(48, 32));
+  EXPECT_GT(ed::GetNodePosition(raw).x, beforeDrag.x + 20);
+  EXPECT_FALSE(ui->focus(42));
+  auto committed = draft->commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  // Replacing a materialization creates another ImGui context. The editor's
+  // semantic maps and node positions must survive it.
+  ImGui::DestroyContext(imgui);
+  initImGui();
+  settle();
+  auto input = *draft->find(image)->inputs[0];
+  draft->disconnect(image, 0);
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  EXPECT_TRUE(mlir::failed(draft->commit()));
+  EXPECT_TRUE(draft->connect(image, 0, input));
+  auto appended = draft->append(*source.integer(9).getDefiningOp());
+  settle();
+  EXPECT_TRUE(draft->erase(appended));
+  settle();
+  auto newID = draft->append(*source.integer(10).getDefiningOp());
+  EXPECT_NE(Access::node(*ui, appended), Access::node(*ui, newID));
+  ui->untangle();
+  settle();
+  EXPECT_EQ(Access::node(*ui, image), raw);
+  auto after = Access::handles(*ui);
+  EXPECT_TRUE(std::includes(after.begin(), after.end(), handles.begin(),
+                            handles.end()));
+  Access::overflow(*ui);
+}
+} // namespace
+} // namespace imvk::examples
