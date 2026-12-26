@@ -313,6 +313,20 @@ scene selection, a window resize with swapchain reconstruction, and named output
 metadata. The opt-in GPU/display CTest lane
 runs this sequence with synchronization validation and a 90-second timeout.
 
+With examples and `BUILD_TESTING` enabled, `imvk_graph_editor_ui_tests` also runs
+without a GPU or display. It submits pointer and keyboard events across frames
+using the production presentation code and pinned ImGui/node-editor. The cases
+check disjoint UI handles, pin geometry and icon fill, link gestures, popup
+coordinates, and host resizing with assertions and ID-conflict detection enabled:
+
+```sh
+cmake --build build --target imvk_graph_editor_ui_tests
+ctest --test-dir build -R '^imvk\.ui\.' --output-on-failure --no-tests=error
+```
+
+These tests supplement native pointer and DPI checks and the runtime smoke.
+SDK-only and compiler-only builds do not depend on the example UI libraries.
+
 ## Portable Windows compiler SDK
 
 The MLIR cross packages use the same LLVM/MLIR 21.1.8 revision as the
