@@ -148,7 +148,10 @@ contract. No runtime object is encoded into an attribute.
 
 `ImageMetadataAnalysis` records each image's extent, kind, format, layer count
 and mip count independently, as constant, symbolic SSA expression or unknown.
-It is an ordinary MLIR analysis and must be recomputed after structural changes.
+The conversion passes obtain it through MLIR's analysis manager and preserve the
+cache while metadata remains unchanged. Each conversion repair invalidates the
+cache before the next query; other structural passes use ordinary pass-manager
+invalidation. Cached fields must be recomputed after edits or erased SSA values.
 Unknown metadata is independent of undefined pixel contents.
 
 The compiler-only target registers these `imvk-opt` passes:
@@ -306,7 +309,8 @@ retires with the engine's frame fence.
 
 `--smoke-editor` requires at least 18 smoke frames and exercises a disconnected
 edit, repair, failed callback recording, presentation-mode changes, compatible
-scene selection and named output metadata. The opt-in GPU/display CTest lane
+scene selection, a window resize with swapchain reconstruction, and named output
+metadata. The opt-in GPU/display CTest lane
 runs this sequence with synchronization validation and a 90-second timeout.
 
 ## Portable Windows compiler SDK

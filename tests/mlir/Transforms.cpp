@@ -2,10 +2,14 @@
 #include "imvk/graph/Transforms/Metadata.hpp"
 #include "imvk/graph/Transforms/Passes.hpp"
 #include <gtest/gtest.h>
+#include <memory>
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <mlir/IR/Diagnostics.h>
+#include <mlir/IR/PatternMatch.h>
 #include <mlir/IR/Verifier.h>
+#include <mlir/Pass/PassInstrumentation.h>
 #include <mlir/Pass/PassManager.h>
+#include <vector>
 
 namespace imvk::ir {
 namespace {
@@ -70,6 +74,76 @@ TEST(Metadata, IndependentStaticAndSymbolicFields) {
   EXPECT_EQ(metadata.format.expression, format);
   EXPECT_EQ(constantUnsigned(metadata.layers.expression), 2u);
   EXPECT_EQ(analysis.get({}).extent.state(), MetadataField::State::unknown);
+}
+
+struct CountMetadataAnalysis : mlir::PassInstrumentation {
+  explicit CountMetadataAnalysis(std::shared_ptr<unsigned> count)
+      : count(std::move(count)) {}
+  void runBeforeAnalysis(llvm::StringRef, mlir::TypeID id,
+                         mlir::Operation *) override {
+    if (id == mlir::TypeID::get<ImageMetadataAnalysis>())
+      ++*count;
+  }
+  std::shared_ptr<unsigned> count;
+};
+struct ObserveMetadata
+    : mlir::PassWrapper<ObserveMetadata, mlir::OperationPass<mlir::ModuleOp>> {
+  MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ObserveMetadata)
+  explicit ObserveMetadata(std::shared_ptr<std::vector<uint32_t>> formats)
+      : formats(std::move(formats)) {}
+  void runOnOperation() override {
+    MakeImageOp image;
+    getOperation()->walk([&](MakeImageOp op) { image = op; });
+    ASSERT_TRUE(image);
+    auto format = getAnalysis<ImageMetadataAnalysis>()
+                      .get(image.getResult())
+                      .format.formatConstant();
+    ASSERT_TRUE(format);
+    formats->push_back(*format);
+    markAnalysesPreserved<ImageMetadataAnalysis>();
+  }
+  std::shared_ptr<std::vector<uint32_t>> formats;
+};
+struct ReplaceMetadataSource
+    : mlir::PassWrapper<ReplaceMetadataSource,
+                        mlir::OperationPass<mlir::ModuleOp>> {
+  MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ReplaceMetadataSource)
+  void runOnOperation() override {
+    MakeImageOp image;
+    getOperation()->walk([&](MakeImageOp op) { image = op; });
+    ASSERT_TRUE(image);
+    auto oldFormat = image.getFormat().getDefiningOp();
+    mlir::IRRewriter rewriter(&getContext());
+    rewriter.setInsertionPoint(image);
+    auto format = rewriter.create<FormatConstantOp>(
+        image.getLoc(), FormatType::get(&getContext()),
+        FormatAttr::get(&getContext(), 37));
+    auto replacement = rewriter.create<MakeImageOp>(
+        image.getLoc(), image.getType(), image.getExtent(), format,
+        image.getLayers(), image.getMips(), image.getKind());
+    rewriter.replaceOp(image, replacement.getResult());
+    ASSERT_TRUE(oldFormat->use_empty());
+    rewriter.eraseOp(oldFormat);
+    // Default pass-manager invalidation must discard cached erased SSA values.
+  }
+};
+TEST(Metadata, ConversionPassesCacheAnalysisAndRecomputeAfterErasedValues) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = graph.makeImage(graph.extent({4, 4, 1}), graph.format(97));
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"image", image}})));
+  auto count = std::make_shared<unsigned>(0);
+  auto formats = std::make_shared<std::vector<uint32_t>>();
+  mlir::PassManager manager(&context);
+  manager.addInstrumentation(std::make_unique<CountMetadataAnalysis>(count));
+  manager.addPass(createInsertFormatConversionsPass());
+  manager.addPass(createInsertImageKindConversionsPass());
+  manager.addPass(std::make_unique<ObserveMetadata>(formats));
+  manager.addPass(std::make_unique<ReplaceMetadataSource>());
+  manager.addPass(std::make_unique<ObserveMetadata>(formats));
+  ASSERT_TRUE(mlir::succeeded(manager.run(graph.module())));
+  EXPECT_EQ(*count, 2u);
+  EXPECT_EQ(*formats, (std::vector<uint32_t>{97, 37}));
 }
 
 TEST(Conversions, SharedFormatConversionsAreDeterministicAndIdempotent) {

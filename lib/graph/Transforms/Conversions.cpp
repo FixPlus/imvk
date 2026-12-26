@@ -145,10 +145,11 @@ struct InsertFormats : LogicalPass<InsertFormats> {
     mlir::IRRewriter rewriter(&getContext());
     for (;;) {
       bool changed = false;
+      const auto &analysis = getAnalysis<ImageMetadataAnalysis>();
       for (auto image : imageValues(getOperation())) {
         if (assumed(image, true))
           continue;
-        auto source = constantFormat(imageMetadata(image).format);
+        auto source = analysis.get(image).format.formatConstant();
         llvm::SmallVector<std::pair<mlir::OpOperand *, FormatConstraintAttr>>
             incompatible;
         for (auto *use : orderedUses(image)) {
@@ -193,11 +194,13 @@ struct InsertFormats : LogicalPass<InsertFormats> {
             rewriter.modifyOpInPlace(use->getOwner(),
                                      [&] { use->set(converted); });
         changed = true;
+        getAnalysisManager().invalidate({});
         break;
       }
       if (!changed)
         break;
     }
+    markAnalysesPreserved<ImageMetadataAnalysis>();
   }
 };
 uint32_t viewKind(ViewType view) {
@@ -228,12 +231,13 @@ struct InsertKinds : LogicalPass<InsertKinds> {
     mlir::IRRewriter rewriter(&getContext());
     for (;;) {
       bool changed = false;
+      const auto &analysis = getAnalysis<ImageMetadataAnalysis>();
       for (auto image : imageValues(getOperation())) {
         if (assumed(image, false))
           continue;
-        auto metadata = imageMetadata(image);
-        auto kind = constantUnsigned(metadata.kind),
-             layers = constantUnsigned(metadata.layers);
+        const auto &metadata = analysis.get(image);
+        auto kind = metadata.kind.unsignedConstant(),
+             layers = metadata.layers.unsignedConstant();
         llvm::SmallVector<std::pair<mlir::OpOperand *, uint32_t>> incompatible;
         for (auto *use : orderedUses(image)) {
           auto view = constraintFor(*use).view;
@@ -267,11 +271,13 @@ struct InsertKinds : LogicalPass<InsertKinds> {
             rewriter.modifyOpInPlace(use->getOwner(),
                                      [&] { use->set(converted); });
         changed = true;
+        getAnalysisManager().invalidate({});
         break;
       }
       if (!changed)
         break;
     }
+    markAnalysesPreserved<ImageMetadataAnalysis>();
   }
 };
 
