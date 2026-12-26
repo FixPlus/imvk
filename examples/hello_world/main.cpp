@@ -720,6 +720,9 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
   //  Main application loop.
   unsigned renderedFrames = 0;
   unsigned editStep = 0;
+  bool resizeRequested = false;
+  bool resizeObserved = false;
+  VkExtent3D resizeFrom{};
   while (!window.shouldClose() &&
          (smokeFrames == 0 || renderedFrames < smokeFrames)) {
     window.pollEvents();
@@ -727,6 +730,15 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
       allocLogger.stamp(10000);
     }
     bool recorded = false;
+    if (smokeEditor && !resizeRequested && renderedFrames >= 10) {
+      resizeFrom =
+          graphicsEngine.swapchain().get().images().front().fullInfo().extent;
+      int width, height;
+      glfwGetWindowSize(window.rawHandle(), &width, &height);
+      glfwSetWindowSize(window.rawHandle(), width + 64, height + 32);
+      window.pollEvents();
+      resizeRequested = true;
+    }
     if (smokeEditor && editStep < 8 && renderedFrames >= 2 + editStep * 2)
       ged.requestValidationEdit(editStep++);
     try {
@@ -744,8 +756,15 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
       // The editor retains the previous runtime; the failed commands were not
       // submitted. The engine consumes the acquired image before rethrowing.
     }
-    if (recorded)
+    if (recorded) {
+      if (resizeRequested) {
+        const auto extent =
+            graphicsEngine.swapchain().get().images().front().fullInfo().extent;
+        resizeObserved |= extent.width != resizeFrom.width ||
+                          extent.height != resizeFrom.height;
+      }
       ++renderedFrames;
+    }
   }
   graphicsEngine.flush();
   if (smokeFrames && renderedFrames != smokeFrames)
@@ -754,6 +773,11 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
     std::cout << "Rendered " << renderedFrames << " smoke frames\n";
   if (smokeEditor && editStep != 8)
     throw std::runtime_error("editor smoke did not complete all edits");
+  if (smokeEditor && !resizeObserved)
+    throw std::runtime_error(
+        "editor smoke did not recreate the resized swapchain");
+  if (smokeEditor)
+    std::cout << "Swapchain resize acceptance passed\n";
   if (smokeEditor)
     std::cout << "MLIR editor acceptance passed\n";
 

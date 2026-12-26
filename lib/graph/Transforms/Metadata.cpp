@@ -44,8 +44,10 @@ mlir::Attribute constantValue(mlir::Value value) {
   return field ? constantValue(field) : mlir::Attribute{};
 }
 std::optional<uint64_t> constantUnsigned(mlir::Value value) {
-  auto attr =
-      mlir::dyn_cast_if_present<mlir::IntegerAttr>(constantValue(value));
+  return MetadataField{value, constantValue(value)}.unsignedConstant();
+}
+std::optional<uint64_t> MetadataField::unsignedConstant() const {
+  auto attr = mlir::dyn_cast_if_present<mlir::IntegerAttr>(constant);
   if (!attr || attr.getValue().getBitWidth() > 64)
     return {};
   return attr.getValue().getZExtValue();
@@ -62,7 +64,10 @@ std::optional<std::array<uint32_t, 3>> constantExtent(mlir::Value value) {
   return result;
 }
 std::optional<uint32_t> constantFormat(mlir::Value value) {
-  if (auto attr = mlir::dyn_cast_if_present<FormatAttr>(constantValue(value)))
+  return MetadataField{value, constantValue(value)}.formatConstant();
+}
+std::optional<uint32_t> MetadataField::formatConstant() const {
+  if (auto attr = mlir::dyn_cast_if_present<FormatAttr>(constant))
     return attr.getValue();
   return {};
 }

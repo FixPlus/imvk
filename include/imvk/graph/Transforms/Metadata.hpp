@@ -16,6 +16,8 @@ struct MetadataField {
            : expression ? State::symbolic
                         : State::unknown;
   }
+  std::optional<uint64_t> unsignedConstant() const;
+  std::optional<uint32_t> formatConstant() const;
 };
 struct AnalyzedImageMetadata {
   MetadataField extent, kind, format, layers, mips;
@@ -28,6 +30,8 @@ std::optional<uint64_t> constantUnsigned(mlir::Value value);
 std::optional<std::array<uint32_t, 3>> constantExtent(mlir::Value value);
 std::optional<uint32_t> constantFormat(mlir::Value value);
 
+// Cached by the MLIR analysis manager. Structural rewrites invalidate it;
+// passes that rewrite within one invocation must invalidate before re-querying.
 class ImageMetadataAnalysis {
 public:
   explicit ImageMetadataAnalysis(mlir::Operation *operation);
