@@ -38,6 +38,10 @@ public:
   static bool connected(GraphEditorUI &ui, uint64_t id, unsigned i = 0) {
     return ui.connected(id, i);
   }
+  static std::string label(GraphEditorUI &ui, uint64_t id, bool output,
+                           unsigned i = 0) {
+    return ui.pinLabel(*ui.draft.find(id), output, i);
+  }
   static std::set<uintptr_t> handles(GraphEditorUI &ui) {
     std::set<uintptr_t> result;
     for (const auto &[id, handle] : ui.nodes)
@@ -69,6 +73,8 @@ protected:
   ed::EditorContext *editor = nullptr;
   ImVec2 size{1400, 900}, offset{0, 0};
   bool useHost = true, lastEdited = false, auxiliary = false;
+  bool captureText = false;
+  std::string renderedText;
   unsigned edits = 0;
   void SetUp() override {
     auto extent = source.extent({16, 8, 1});
@@ -77,7 +83,7 @@ protected:
     source.integer(2);
     source.integer(3);
     auto image = source.makeImage(extent, format);
-    source.imageExtent(image); // 1 input / 2 outputs
+    source.imageExtent(image);
     source.cloneImage(image);
     source.present(image);
     ASSERT_TRUE(mlir::succeeded(source.setOutputs({{"color", image}})));
@@ -153,9 +159,16 @@ protected:
       ImGui::TextUnformatted("Toolbar");
       ed::SetCurrentEditor(editor);
       ed::Begin("MLIR graph", ImVec2(0, 0));
+      if (captureText)
+        ImGui::LogToBuffer();
       lastEdited = ui->draw();
       edits += lastEdited;
       ed::End();
+      ui->drawPinTooltip();
+      if (captureText) {
+        renderedText = GImGui->LogBuffer.c_str();
+        ImGui::LogFinish();
+      }
     }
     ImGui::End();
     if (auxiliary) {
@@ -266,6 +279,106 @@ protected:
   }
 };
 
+TEST_F(GraphEditorUIFrame, ColoredHeaderHasOnlyOperationTitle) {
+  auto image = find("imvk.make_image");
+  position(image, {100, 100});
+  captureText = true;
+  hover(body(image));
+  EXPECT_NE(renderedText.find("imvk.make_image"), std::string::npos);
+  EXPECT_EQ(renderedText.find(" #"), std::string::npos);
+  EXPECT_EQ(renderedText.find("Type:"), std::string::npos);
+  auto bounds = internal().FindNode(Access::node(*ui, image))->m_Bounds;
+  ImRect screen{internal().ToScreen(bounds.Min),
+                internal().ToScreen(bounds.Max)};
+  ImRect header{ImVec2(FLT_MAX, FLT_MAX), ImVec2(-FLT_MAX, -FLT_MAX)};
+  auto *draw = ImGui::FindWindowByName("MLIR graph editor")->DrawList;
+  unsigned vertices = 0;
+  for (const auto &vertex : draw->VtxBuffer) {
+    if (vertex.col == IM_COL32(48, 74, 102, 255) &&
+        vertex.pos.x >= screen.Min.x - 1 && vertex.pos.x <= screen.Max.x + 1 &&
+        vertex.pos.y >= screen.Min.y - 1 && vertex.pos.y <= screen.Max.y + 1) {
+      header.Add(vertex.pos);
+      ++vertices;
+    }
+  }
+  EXPECT_GT(vertices, 4u);
+  EXPECT_NEAR(header.Min.x, screen.Min.x, 1);
+  EXPECT_NEAR(header.Max.x, screen.Max.x, 1);
+  EXPECT_NEAR(header.Min.y, screen.Min.y, 1);
+  auto input = internal().FindPin(Access::pin(*ui, image, false));
+  EXPECT_LT(header.Max.y, internal().ToScreen(input->m_Bounds.Min).y);
+  EXPECT_EQ(ed::GetStyle().NodePadding.y, 8); // The header style was scoped.
+}
+
+TEST_F(GraphEditorUIFrame,
+       SemanticPinsFollowWorkloadBindingsAndExposeTypesOnHover) {
+  auto image = *source.entry().getOps<ir::MakeImageOp>().begin();
+  ir::WorkloadContract contract;
+  contract.kind = ir::WorkloadKind::render;
+  contract.bindings = {ir::colorAttachment(),  ir::colorAttachment(),
+                       ir::depthAttachment(),  ir::sampledImage(),
+                       ir::storageImage(true), ir::combinedImageSampler()};
+  // Deliberately reorder results: result positions do not equal binding slots.
+  contract.resultBindings = {4, 2, 1, 0};
+  auto external = source.declareWorkload("render.semantic", contract);
+  ASSERT_TRUE(mlir::succeeded(external));
+  ASSERT_TRUE(mlir::succeeded(draft->addDeclaration(*external)));
+  llvm::SmallVector<mlir::Value> operands(contract.bindings.size(),
+                                          image.getResult());
+  auto results = source.call(*external, operands);
+  ASSERT_TRUE(mlir::succeeded(results));
+  auto render = draft->append(*results->front().getDefiningOp());
+  position(render, {100, 300});
+  EXPECT_EQ(Access::label(*ui, render, false, 0), "Framebuffer 0");
+  EXPECT_EQ(Access::label(*ui, render, false, 1), "Framebuffer 1");
+  EXPECT_EQ(Access::label(*ui, render, false, 2), "Depth buffer");
+  EXPECT_EQ(Access::label(*ui, render, false, 3), "Sampled image");
+  EXPECT_EQ(Access::label(*ui, render, false, 4), "Storage image");
+  EXPECT_EQ(Access::label(*ui, render, false, 5), "Combined image/sampler");
+  EXPECT_EQ(Access::label(*ui, render, true, 0), "Storage image");
+  EXPECT_EQ(Access::label(*ui, render, true, 1), "Depth buffer");
+  EXPECT_EQ(Access::label(*ui, render, true, 2), "Framebuffer 1");
+  EXPECT_EQ(Access::label(*ui, render, true, 3), "Framebuffer 0");
+  auto halfValue = source.halfExtent(source.extent({32, 16, 1}));
+  auto half = draft->append(*halfValue.components.getDefiningOp());
+  position(half, {700, 300});
+  EXPECT_EQ(Access::label(*ui, half, false), "In");
+  EXPECT_EQ(Access::label(*ui, half, true), "Out");
+  auto make = find("imvk.make_image");
+  EXPECT_EQ(Access::label(*ui, make, false, 2), "Layers");
+  EXPECT_EQ(Access::label(*ui, make, false, 3), "Mips");
+  captureText = true;
+  hover(body(render));
+  EXPECT_NE(renderedText.find("Framebuffer 0"), std::string::npos);
+  EXPECT_NE(renderedText.find("Depth buffer"), std::string::npos);
+  EXPECT_EQ(renderedText.find("!imvk.image"), std::string::npos);
+  for (float wheel : {0.0F, -2.0F, 4.0F}) {
+    panZoom(wheel);
+    position(render, internal().ToCanvas({100, 300}));
+    position(half, internal().ToCanvas({700, 300}));
+    for (bool output : {false, true}) {
+      hover(pinPoint(render, output, output ? 1 : 2));
+      EXPECT_NE(renderedText.find("Type: !imvk.image"), std::string::npos);
+      ImGuiWindow *tooltip = nullptr;
+      for (auto *window : GImGui->Windows)
+        if (window->Active && !window->Hidden &&
+            (window->Flags & ImGuiWindowFlags_Tooltip))
+          tooltip = window;
+      ASSERT_NE(tooltip, nullptr);
+      auto mouse = ImGui::GetIO().MousePos;
+      EXPECT_GE(tooltip->Pos.x, 0);
+      EXPECT_GE(tooltip->Pos.y, 0);
+      EXPECT_LT(std::abs(tooltip->Pos.x - mouse.x), 100);
+      EXPECT_LT(std::abs(tooltip->Pos.y - mouse.y), 100);
+    }
+    hover(pinPoint(half, true));
+    EXPECT_NE(renderedText.find("Type: vector<3xi32>"), std::string::npos);
+    hover(body(half));
+    EXPECT_EQ(renderedText.find("Type:"), std::string::npos);
+  }
+  EXPECT_EQ(edits, 0u);
+}
+
 TEST_F(GraphEditorUIFrame, MeasuredRowsIconsAndHoverHaveNoConflicts) {
   auto image = find("imvk.make_image"), metadata = find("imvk.image_extent");
   auto count = find("arith.constant", 1), format = find("imvk.format_constant");
@@ -314,7 +427,8 @@ TEST_F(GraphEditorUIFrame, MeasuredRowsIconsAndHoverHaveNoConflicts) {
   EXPECT_EQ(edits, 0u); // Moving presentation never dirties the graph.
 }
 
-TEST_F(GraphEditorUIFrame, LongLabelsAndEveryOutputStayAlignedAtMultipleZooms) {
+TEST_F(GraphEditorUIFrame,
+       SemanticLabelsAndEveryOutputStayAlignedAtMultipleZooms) {
   mlir::Builder b(&context);
   auto extent = mlir::VectorType::get({3}, b.getI32Type());
   auto imageType = ir::ImageType::get(&context);

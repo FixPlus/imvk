@@ -29,6 +29,9 @@ public:
       : draft(draft), choices(choices) {}
   // Called inside ed::Begin/End, with the intended editor current.
   bool draw();
+  // Called after ed::End(), before clearing the current editor, in screen
+  // space.
+  void drawPinTooltip();
   void untangle() {
     positioned.clear();
     navigate = true;
@@ -73,6 +76,8 @@ private:
   uintptr_t pin(EditorID node, bool output, unsigned index);
   uintptr_t link(EditorID node, unsigned index);
   bool connected(EditorID node, unsigned result) const;
+  std::string pinLabel(const ir::editor::DraftNode &node, bool output,
+                       unsigned index) const;
   void widget(ir::editor::DraftNode &node, float width);
   void popup(ir::editor::DraftNode &node);
   void drawNode(const ir::editor::DraftNode &node);
