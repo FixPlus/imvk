@@ -22,6 +22,13 @@ bool ordered(mlir::Operation &operation) {
          !mlir::isa<ir::MakeImageOp, ir::CloneImageOp, ir::ResizeImageOp,
                     ir::ConvertFormatOp, ir::ConvertResizeImageOp>(operation);
 }
+mlir::Location debugLocation(const DraftNode &node) {
+  return mlir::FusedLoc::get(
+      node.location.getContext(),
+      {node.location, mlir::NameLoc::get(mlir::StringAttr::get(
+                          node.location.getContext(),
+                          "editor.node." + std::to_string(node.id)))});
+}
 } // namespace
 EditorID GraphDraft::allocateID() {
   if (m_nextID >= static_cast<uint64_t>(INT64_MAX))
@@ -166,6 +173,10 @@ bool GraphDraft::erase(EditorID id) {
   return true;
 }
 mlir::FailureOr<mlir::OwningOpRef<mlir::ModuleOp>> GraphDraft::commit() const {
+  return commit([](mlir::ModuleOp) {});
+}
+mlir::FailureOr<mlir::OwningOpRef<mlir::ModuleOp>>
+GraphDraft::commit(llvm::function_ref<void(mlir::ModuleOp)> inspect) const {
   std::unordered_map<EditorID, size_t> indices;
   for (auto [index, node] : llvm::enumerate(m_nodes))
     indices.emplace(node.id, index);
@@ -181,7 +192,7 @@ mlir::FailureOr<mlir::OwningOpRef<mlir::ModuleOp>> GraphDraft::commit() const {
   for (auto [index, node] : llvm::enumerate(m_nodes)) {
     if (node.terminator) {
       if (terminator)
-        return mlir::emitError(node.location,
+        return mlir::emitError(debugLocation(node),
                                "editor graph has multiple terminators"),
                mlir::failure();
       terminator = index;
@@ -194,15 +205,16 @@ mlir::FailureOr<mlir::OwningOpRef<mlir::ModuleOp>> GraphDraft::commit() const {
       auto found = input ? indices.find(input->node) : indices.end();
       if (found == indices.end() ||
           input->result >= m_nodes[found->second].resultTypes.size())
-        return mlir::emitError(node.location)
+        return mlir::emitError(debugLocation(node))
                    << "editor node " << node.id << " has disconnected operand "
                    << operand,
                mlir::failure();
       if (node.operandTypes[operand] !=
           m_nodes[found->second].resultTypes[input->result])
-        return mlir::emitError(node.location)
+        return mlir::emitError(debugLocation(node))
                    << "editor node " << node.id
-                   << " has an incompatible operand type",
+                   << " has an incompatible operand type at operand "
+                   << operand,
                mlir::failure();
       edge(found->second, index);
     }
@@ -220,11 +232,14 @@ mlir::FailureOr<mlir::OwningOpRef<mlir::ModuleOp>> GraphDraft::commit() const {
     size_t next = 0;
     while (next != m_nodes.size() && (emitted[next] || predecessors[next]))
       ++next;
-    if (next == m_nodes.size())
-      return mlir::emitError((*m_template).getLoc(),
+    if (next == m_nodes.size()) {
+      auto blocked =
+          static_cast<size_t>(llvm::find(emitted, false) - emitted.begin());
+      return mlir::emitError(debugLocation(m_nodes[blocked]),
                              "editor connections create a cycle or conflict "
                              "with observable operation order"),
              mlir::failure();
+    }
     emitted[next] = true;
     order.push_back(next);
     for (auto successor : successors[next])
@@ -252,6 +267,7 @@ mlir::FailureOr<mlir::OwningOpRef<mlir::ModuleOp>> GraphDraft::commit() const {
     block->push_back(operation);
     operations.emplace(node.id, operation);
   }
+  inspect(*module);
   if (mlir::failed(mlir::verify(*module)))
     return mlir::failure();
   return std::move(module);

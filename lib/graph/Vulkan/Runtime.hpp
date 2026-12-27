@@ -8,6 +8,7 @@
 #include "imvk/graph/Compilation.hpp"
 #include "imvk/graph/IR/ImvkOps.hpp"
 #include "imvk/graph/Transforms/Storage.hpp"
+#include <chrono>
 #include <llvm/ADT/DenseMap.h>
 #include <unordered_map>
 
@@ -22,8 +23,12 @@ struct ImageSources {
   MatFormat format;
   MatCount layers, mips;
 };
+struct AllocationTelemetry {
+  ResourceStatistics resource;
+};
 MatImage createImage(GraphicsEngine &engine, ImageSources sources,
-                     const VkImageCreateInfo &info, bool presented);
+                     const VkImageCreateInfo &info, bool presented,
+                     std::shared_ptr<AllocationTelemetry> telemetry);
 MatImageView createImageView(GraphicsEngine &engine, MatImage image,
                              VkImageViewType type, bool singleMip);
 Scene::MaterializedDescriptor
@@ -43,6 +48,8 @@ public:
                     bool singleMip = false);
   void run(vkw::BufferRecorder &recorder, const Frame &frame);
   void dump(std::ostream &stream) const;
+  void setProfilingEnabled(bool enabled) { m_profiling = enabled; }
+  const RuntimeStatistics &statistics() const { return m_statistics; }
 
 private:
   template <typename T> const T &host(mlir::Value value) const {
@@ -62,6 +69,7 @@ private:
   struct ImageStorage {
     MatImage image;
     std::unordered_map<uint64_t, MatImageView> views;
+    std::shared_ptr<AllocationTelemetry> telemetry;
   };
   CompiledModule m_compiled;
   const MaterializationEnvironment &m_environment;
@@ -69,7 +77,18 @@ private:
   llvm::DenseMap<mlir::Value, HostValue> m_values;
   std::vector<ImageStorage> m_storage;
   std::unordered_map<std::string, mlir::Value> m_outputs;
-  std::vector<std::shared_ptr<MatNode>> m_jobs;
+  struct Job {
+    std::shared_ptr<MatNode> callback;
+    StageStatistics stage;
+    std::string location;
+  };
+  std::vector<Job> m_jobs;
+  size_t m_operation = 0;
+  bool m_profiling = false;
+  RuntimeStatistics m_statistics;
+  std::chrono::steady_clock::time_point m_previousStart{};
+  void finishStatistics(RuntimeStatistics &frame, uint64_t allocations,
+                        uint64_t reallocations);
 };
 } // namespace imvk::graph::vulkan_detail
 

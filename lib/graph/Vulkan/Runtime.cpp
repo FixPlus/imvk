@@ -2,6 +2,7 @@
 
 #include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
 
+#include "imvk/graph/Debug.hpp"
 #include "imvk/graph/Transforms/Metadata.hpp"
 #include "imvk/graph/Transforms/Passes.hpp"
 #include <mlir/Dialect/Arith/IR/Arith.h>
@@ -13,49 +14,64 @@ Runtime::Runtime(const MaterializationEnvironment &environment,
                  CompiledModule compiled, const WorkloadRegistry &registry)
     : m_compiled(std::move(compiled)), m_environment(environment) {
   std::string diagnostics;
+  uint64_t diagnosticSource = 0;
   mlir::ScopedDiagnosticHandler handler(
       m_compiled.module().getContext(), [&](mlir::Diagnostic &diagnostic) {
         llvm::raw_string_ostream stream(diagnostics);
         diagnostic.print(stream);
         stream << '\n';
+        if (!diagnosticSource &&
+            diagnostic.getSeverity() == mlir::DiagnosticSeverity::Error)
+          diagnosticSource = debug::sourceNode(diagnostic.getLocation());
         return mlir::success();
       });
   mlir::PassManager verifier(m_compiled.module().getContext());
   verifier.addPass(ir::createVerifyMaterializablePass());
   if (mlir::failed(verifier.run(m_compiled.module())))
     throw MaterializationError(MaterializationError::Code::invalidWorkflow,
-                               diagnostics);
+                               diagnostics, diagnosticSource);
   auto entry = m_compiled.entry();
   auto snapshot = registry.snapshot(entry);
   if (mlir::failed(snapshot))
     throw MaterializationError(MaterializationError::Code::missingCallback,
-                               diagnostics);
+                               diagnostics, diagnosticSource);
   m_workloads = std::move(*snapshot);
   auto resources = ir::readResourcePlan(entry);
   if (mlir::failed(resources))
     throw MaterializationError(MaterializationError::Code::invalidWorkflow,
-                               diagnostics);
+                               diagnostics, diagnosticSource);
   m_storage.resize(resources->size());
   for (auto &operation : entry.getBody().front()) {
-    if (mlir::isa<ir::MakeImageOp, ir::CloneImageOp>(operation)) {
-      auto result = operation.getResult(0);
-      addImage(result, (*resources)[*ir::storageId(result)]);
-    } else if (auto barrier = mlir::dyn_cast<ir::BarrierOp>(operation))
-      addBarrier(barrier);
-    else if (mlir::isa<ir::CopyImageOp, ir::BlitImageOp>(operation))
-      addTransfer(operation);
-    else if (mlir::isa<ir::RenderPassOp, ir::ComputePassOp, ir::CommandCallOp>(
-                 operation))
-      addWorkload(operation);
-    else if (auto returned = mlir::dyn_cast<mlir::func::ReturnOp>(operation)) {
-      for (auto [i, value] : llvm::enumerate(returned.getOperands()))
-        m_outputs.emplace(
-            entry.getResultAttrOfType<mlir::StringAttr>(i, "imvk.export_name")
-                .getValue()
-                .str(),
-            value);
-    } else if (!mlir::isa<ir::PresentOp>(operation))
-      addHostOperation(operation);
+    try {
+      if (mlir::isa<ir::MakeImageOp, ir::CloneImageOp>(operation)) {
+        auto result = operation.getResult(0);
+        addImage(result, (*resources)[*ir::storageId(result)]);
+      } else if (auto barrier = mlir::dyn_cast<ir::BarrierOp>(operation))
+        addBarrier(barrier);
+      else if (mlir::isa<ir::CopyImageOp, ir::BlitImageOp>(operation))
+        addTransfer(operation);
+      else if (mlir::isa<ir::RenderPassOp, ir::ComputePassOp,
+                         ir::CommandCallOp>(operation))
+        addWorkload(operation);
+      else if (auto returned =
+                   mlir::dyn_cast<mlir::func::ReturnOp>(operation)) {
+        for (auto [i, value] : llvm::enumerate(returned.getOperands()))
+          m_outputs.emplace(
+              entry.getResultAttrOfType<mlir::StringAttr>(i, "imvk.export_name")
+                  .getValue()
+                  .str(),
+              value);
+      } else if (!mlir::isa<ir::PresentOp>(operation))
+        addHostOperation(operation);
+    } catch (const std::exception &error) {
+      auto *typed = dynamic_cast<const MaterializationError *>(&error);
+      throw MaterializationError(
+          typed ? typed->code()
+                : MaterializationError::Code::unsupportedExecution,
+          operation.getName().getStringRef().str() + ": " + error.what(),
+          debug::sourceNode(operation.getLoc()), m_operation);
+    }
+    ++m_operation;
   }
 }
 const MatImage &Runtime::image(llvm::StringRef name) const {
@@ -102,25 +118,83 @@ void Runtime::run(vkw::BufferRecorder &recorder, const Frame &frame) {
   if (&frame.engine() != &m_environment.engine())
     throw MaterializationError(MaterializationError::Code::invalidWorkflow,
                                "graph frame belongs to a different engine");
+  using Clock = std::chrono::steady_clock;
+  auto start = Clock::now();
+  RuntimeStatistics current;
+  current.frame = m_statistics.frame + 1;
+  current.stagesMeasured = m_profiling;
+  if (m_previousStart != Clock::time_point{})
+    current.frameIntervalMilliseconds =
+        std::chrono::duration<double, std::milli>(start - m_previousStart)
+            .count();
+  m_previousStart = start;
+  uint64_t allocations = 0, reallocations = 0;
+  for (const auto &storage : m_storage)
+    if (storage.telemetry) {
+      allocations += storage.telemetry->resource.allocations;
+      reallocations += storage.telemetry->resource.reallocations;
+    }
+  auto finish = [&] {
+    current.cpuMilliseconds =
+        std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    finishStatistics(current, allocations, reallocations);
+    m_statistics = std::move(current);
+  };
   for (auto &job : m_jobs) {
-    frame.engine().retainForFrame(frame, job);
-    (*job)(recorder, frame);
+    auto stage = job.stage;
+    auto stageStart = m_profiling ? Clock::now() : Clock::time_point{};
+    auto finishStage = [&] {
+      if (m_profiling) {
+        stage.cpuMilliseconds =
+            std::chrono::duration<double, std::milli>(Clock::now() - stageStart)
+                .count();
+        current.stages.push_back(std::move(stage));
+      }
+    };
+    try {
+      frame.engine().retainForFrame(frame, job.callback);
+      (*job.callback)(recorder, frame);
+    } catch (const std::exception &error) {
+      finishStage();
+      finish();
+      auto *typed = dynamic_cast<const MaterializationError *>(&error);
+      throw MaterializationError(
+          typed ? typed->code()
+                : MaterializationError::Code::unsupportedExecution,
+          job.location + ": " + error.what(), job.stage.source,
+          job.stage.operation);
+    } catch (...) {
+      finishStage();
+      finish();
+      throw;
+    }
+    finishStage();
   }
+  current.succeeded = true;
+  finish();
+}
+void Runtime::finishStatistics(RuntimeStatistics &frame, uint64_t allocations,
+                               uint64_t reallocations) {
+  for (const auto &storage : m_storage)
+    if (storage.telemetry) {
+      const auto &resource = storage.telemetry->resource;
+      frame.resources.push_back(resource);
+      frame.allocations += resource.allocations;
+      frame.reallocations += resource.reallocations;
+      frame.liveBytes += resource.liveBytes;
+    }
+  frame.allocations -= allocations;
+  frame.reallocations -= reallocations;
+  frame.peakBytes = (std::max)(m_statistics.peakBytes, frame.liveBytes);
 }
 void Runtime::addJob(mlir::Operation &operation, MatNode job) {
   std::string location;
   llvm::raw_string_ostream stream(location);
   operation.getLoc().print(stream);
-  m_jobs.emplace_back(std::make_shared<MatNode>(
-      [location = std::move(location), job = std::move(job)](
-          vkw::BufferRecorder &recorder, const Frame &frame) mutable {
-        try {
-          job(recorder, frame);
-        } catch (const MaterializationError &error) {
-          throw MaterializationError(error.code(),
-                                     location + ": " + error.what());
-        }
-      }));
+  m_jobs.push_back({std::make_shared<MatNode>(std::move(job)),
+                    {m_operation, debug::sourceNode(operation.getLoc()),
+                     operation.getName().getStringRef().str(), 0},
+                    std::move(location)});
 }
 void Runtime::dump(std::ostream &stream) const {
   std::string text;
@@ -151,8 +225,14 @@ void Runtime::addImage(mlir::OpResult value, const ir::PlannedStorage &plan) {
   info.usage = plan.usage;
   info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-  m_storage[plan.id].image = createImage(
-      m_environment.engine(), std::move(sources), info, plan.presented);
+  auto telemetry = std::make_shared<AllocationTelemetry>();
+  telemetry->resource.storage = plan.id;
+  telemetry->resource.source = debug::sourceNode(value.getLoc());
+  telemetry->resource.external = plan.presented;
+  m_storage[plan.id].telemetry = telemetry;
+  m_storage[plan.id].image =
+      createImage(m_environment.engine(), std::move(sources), info,
+                  plan.presented, std::move(telemetry));
 }
 void Runtime::addHostOperation(mlir::Operation &operation) {
   auto &engine = m_environment.engine();

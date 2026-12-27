@@ -21,7 +21,7 @@ endif()
 find_path(IMVK_VULKAN_ENUM_HELPER_INCLUDE_DIR vulkan/vk_enum_string_helper.h
   HINTS ${IMVK_ENUM_HELPER_HINTS}
   DOC "Vulkan-Utility-Libraries headers used by the graph editor" REQUIRED)
-add_library(imvk_graph_editor_ui STATIC IMVKGraphEditorUI.cpp)
+add_library(imvk_graph_editor_ui STATIC IMVKGraphEditorUI.cpp IMVKGraphDebugUI.cpp)
 target_link_libraries(imvk_graph_editor_ui PUBLIC imvk_graph_ir imvk_imgui_ne
   PRIVATE Vulkan::Headers)
 target_include_directories(imvk_graph_editor_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

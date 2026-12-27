@@ -767,6 +767,8 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
     }
   }
   graphicsEngine.flush();
+  if (smokeEditor)
+    ged.requestValidationEdit(8);
   if (smokeFrames && renderedFrames != smokeFrames)
     throw std::runtime_error("Window closed before smoke frames completed");
   if (smokeFrames)

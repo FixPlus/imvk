@@ -49,10 +49,10 @@ gtest_add_tests(TARGET imvk_mlir_compilation_tests SOURCES Compilation.cpp
   TEST_PREFIX "imvk.mlir." TEST_LIST cases)
 set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir" TIMEOUT 30)
 
-add_executable(imvk_mlir_editor_draft_tests EditorDraft.cpp)
+add_executable(imvk_mlir_editor_draft_tests EditorDraft.cpp Debug.cpp)
 target_link_libraries(imvk_mlir_editor_draft_tests PRIVATE imvk_graph_ir GTest::gtest_main)
 imvk_apply_developer_checks(imvk_mlir_editor_draft_tests)
-gtest_add_tests(TARGET imvk_mlir_editor_draft_tests SOURCES EditorDraft.cpp
+gtest_add_tests(TARGET imvk_mlir_editor_draft_tests SOURCES EditorDraft.cpp Debug.cpp
   TEST_PREFIX "imvk.mlir." TEST_LIST cases)
 set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir;editor" TIMEOUT 30)
 

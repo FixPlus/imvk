@@ -42,6 +42,10 @@ public:
     navigate = true;
   }
   bool focus(EditorID id);
+  void highlight(EditorID id, std::optional<unsigned> operand = std::nullopt) {
+    diagnosticNode = id;
+    diagnosticOperand = operand;
+  }
 
 private:
   friend class GraphEditorUITestAccess;
@@ -76,6 +80,9 @@ private:
   std::map<EditorID, Popup> popups;
   ImVec2 createPosition{};
   bool navigate = true, edited = false;
+  EditorID diagnosticNode = 0;
+  std::optional<unsigned> diagnosticOperand;
+  bool pinError(EditorID id, bool output, unsigned index) const;
   uintptr_t allocate();
   ax::NodeEditor::NodeId nodeID(EditorID id);
   uintptr_t pin(EditorID node, bool output, unsigned index);

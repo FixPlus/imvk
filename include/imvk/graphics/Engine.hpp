@@ -111,7 +111,9 @@ public:
           }
           submitInfo.addWaitCondition(
               m_presentComplete->use(frame),
-              VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+              // Graphs can first touch the acquired image in a layout
+              // transition, transfer, compute pass, or recovery GUI pass.
+              VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
           submitInfo.addSignalTo(m_renderComplete->use(frame));
           return submitInfo;
         });

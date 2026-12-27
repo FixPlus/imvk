@@ -427,7 +427,8 @@ retires with the engine's frame fence.
 `--smoke-editor` requires at least 18 smoke frames and exercises a disconnected
 edit, repair, failed callback recording, presentation-mode changes, compatible
 scene selection, a window resize with swapchain reconstruction, and named output
-metadata. The opt-in GPU/display CTest lane
+metadata. It also renders the independent editor recovery view and reapplies
+the source graph before exiting. The opt-in GPU/display CTest lane
 runs this sequence with synchronization validation and a 90-second timeout.
 
 With examples and `BUILD_TESTING` enabled, `imvk_graph_editor_ui_tests` also runs
@@ -443,6 +444,60 @@ ctest --test-dir build -R '^imvk\.ui\.' --output-on-failure --no-tests=error
 
 These tests supplement native pointer and DPI checks and the runtime smoke.
 SDK-only and compiler-only builds do not depend on the example UI libraries.
+
+### Graph editor debugging workspace
+
+The editor places numbered source/compiled MLIR tabs to the left of the graph,
+and a tabbed inspector below it. Drag the vertical and horizontal dividers to
+resize the panels. The code panels have independent scrolling and a Copy IR
+button. The scene preview remains an auxiliary window, and F1 switches between
+the editor and the original scene.
+
+Diagnostics retain their severity, phase, message and original MLIR location.
+Selecting one focuses the source node and highlights its code line, node, pins
+and links. An explicitly named operand highlights that exact input and its
+producer; other operation errors highlight the connected context. Global errors
+do not invent a source node. Complete attempted source is captured before MLIR
+verification. An incomplete draft is shown as a labelled generic MLIR listing
+with `%missing_*` placeholders, since disconnected inputs cannot form executable
+IR. The displayed source and compiled graph describe the latest Apply attempt;
+the previous working runtime stays active when an attempt fails.
+If an active graph fails before reaching its GUI pass, a small independent
+editor-only graph presents the diagnostics so the source can still be repaired
+and applied. The Runtime tab retains the failed graph's statistics in this view.
+
+The read-only compiled graph shows every operation and typed SSA dependency.
+Image edges and pins include physical storage IDs (`S0`, `S1`, ...); the same ID
+on multiple values indicates shared storage. Source operations use blue title
+bars, storage roots teal, barriers amber, transfers/conversions purple, and other
+generated operations grey. Generated operations also carry an `inserted` label.
+Selecting a compiled node selects its IR line; the Selected operation inspector
+shows its full operation and source provenance. Graph layout/navigation remain
+available; creation, deletion and parameter editing are disabled in this view.
+
+Compilation / resources lists operation counts, barriers, copies, blits,
+logical image SSA values and unique physical storage slots. Payload estimates
+count each owned slot once and sum all mips and layers. Common uncompressed
+color formats and D16/D32 are estimated; dynamic metadata, other encodings and
+overflow remain unknown. Estimates exclude allocation alignment/padding,
+frames-in-flight copies, and external swapchain memory. They are not Vulkan
+allocation sizes. Compilation and materialization CPU durations are separate.
+
+Runtime shows frame interval, total CPU command-recording time, optional CPU
+time per executed operation, a bounded 240-frame history, actual image metadata,
+allocation/replacement counts and allocator bytes. These stage timings include
+callbacks and lazy resource creation; they do not measure GPU execution. The
+editor enables detailed collection by default; disable it with Collect CPU stage
+timings. SDK callers opt in through `MaterializationContext::setProfilingEnabled`;
+`statistics()` returns the latest completed or failed recording snapshot.
+
+Owned allocation bytes come from `vkw::Allocation::allocationSize()`. They include
+all frames-in-flight image copies and retired copies until deferred destruction.
+An initial allocation of each copy is counted once; recreating an existing copy
+also counts as a replacement. Per-resource peak bytes include such overlaps;
+the aggregate peak is the maximum observed at frame end. Swapchain memory,
+image views, callback-private resources and unused allocator block space are
+excluded. Failed recordings retain their executed-stage and allocation data.
 
 ## Portable Windows compiler SDK
 

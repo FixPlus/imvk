@@ -5,12 +5,115 @@
 
 #include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
 
+#include "imvk/graph/IR/Draft.hpp"
 #include "imvk/graph/IR/ImvkDialect.hpp"
 #include <mlir/IR/Diagnostics.h>
 #include <mlir/Parser/Parser.h>
 #include <thread>
 
 namespace imvk::test {
+TEST_F(VulkanTest, MlirMaterializationDiagnosticsKeepSourceProvenance) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  auto declaration = source.declareWorkload("missing", {});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(source.call(*declaration)));
+  ir::editor::GraphDraft draft(source.module());
+  uint64_t commandID = 0;
+  for (const auto &node : draft.nodes())
+    if (node.is<ir::CommandCallOp>())
+      commandID = node.id;
+  auto committed = draft.commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  graph::WorkloadRegistry registry;
+  try {
+    graph::MaterializationContext runtime(environment, **committed, registry);
+    FAIL() << "missing callback accepted";
+  } catch (const graph::MaterializationError &error) {
+    EXPECT_EQ(error.code(), graph::MaterializationError::Code::missingCallback);
+    EXPECT_NE(commandID, 0u);
+    EXPECT_EQ(error.sourceNode(), commandID);
+  }
+}
+TEST_F(VulkanTest,
+       MlirRuntimeTelemetryCountsAllocationLifetimeChurnAndFailedStages) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  uint64_t layers = 1;
+  bool fail = false;
+  graph::WorkloadRegistry registry;
+  registry.setHostInteger("layers", [&] { return layers; });
+  registry.setCommand("inspect", downloadContract(),
+                      [&](const auto &, auto images) -> graph::MatNode {
+                        auto image = images.front();
+                        return [&, image](auto &, const Frame &frame) {
+                          image->useImage(frame);
+                          if (fail)
+                            throw std::runtime_error(
+                                "telemetry callback failure");
+                        };
+                      });
+  ir::GraphBuilder source(context);
+  auto declaration = source.declareWorkload(
+      "layers", {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  auto currentLayers = source.call(*declaration)->front();
+  auto image =
+      source.makeImage(source.extent({8, 8, 1}),
+                       source.format(VK_FORMAT_R32_UINT), currentLayers);
+  commandImage(source, "inspect", downloadContract(), image);
+  ir::editor::GraphDraft draft(source.module());
+  uint64_t commandID = 0;
+  for (const auto &node : draft.nodes())
+    if (node.is<ir::CommandCallOp>())
+      commandID = node.id;
+  auto committed = draft.commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  graph::MaterializationContext runtime(environment, **committed, registry);
+  runtime.setProfilingEnabled(true);
+  executeGraph(engine, environment, runtime);
+  auto first = runtime.statistics();
+  EXPECT_TRUE(first.succeeded);
+  EXPECT_GT(first.allocations, 0u);
+  EXPECT_EQ(first.reallocations, 0u);
+  EXPECT_GE(first.liveBytes, 8u * 8 * 4);
+  ASSERT_EQ(first.resources.size(), 1u);
+  EXPECT_EQ(first.resources[0].extent, (std::array<uint32_t, 3>{8, 8, 1}));
+  EXPECT_FALSE(first.stages.empty());
+  for (const auto &stage : first.stages)
+    EXPECT_GE(stage.cpuMilliseconds, 0);
+  executeGraph(engine, environment, runtime);
+  EXPECT_EQ(runtime.statistics().allocations, 0u);
+  EXPECT_EQ(runtime.statistics().reallocations, 0u);
+  layers = 2;
+  executeGraph(engine, environment, runtime);
+  auto resized = runtime.statistics();
+  EXPECT_GT(resized.allocations, 0u);
+  EXPECT_EQ(resized.reallocations, resized.allocations);
+  EXPECT_EQ(resized.resources[0].layers, 2u);
+  EXPECT_GT(resized.resources[0].allocations, first.resources[0].allocations);
+  fail = true;
+  try {
+    executeGraph(engine, environment, runtime);
+    FAIL() << "callback failure was not reported";
+  } catch (const graph::MaterializationError &error) {
+    EXPECT_EQ(error.sourceNode(), commandID);
+    EXPECT_TRUE(error.operation().has_value());
+    EXPECT_NE(std::string(error.what()).find("telemetry callback failure"),
+              std::string::npos);
+  }
+  EXPECT_FALSE(runtime.statistics().succeeded);
+  EXPECT_FALSE(runtime.statistics().stages.empty());
+  fail = false;
+  runtime.setProfilingEnabled(false);
+  executeGraph(engine, environment, runtime);
+  EXPECT_TRUE(runtime.statistics().succeeded);
+  EXPECT_TRUE(runtime.statistics().stages.empty());
+  EXPECT_EQ(runtime.statistics().allocations, 0u);
+}
 TEST_F(VulkanTest, MlirMultiMipCopiesAndOldExportsPreserveGpuContents) {
   GraphicsEngine engine(state->context, {});
   GraphTestEnvironment environment(engine);

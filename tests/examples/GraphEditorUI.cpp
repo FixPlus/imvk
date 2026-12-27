@@ -1,6 +1,9 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
+#include "IMVKGraphDebugUI.hpp"
 #include "IMVKGraphEditorUI.hpp"
+#include "imvk/graph/Compilation.hpp"
 #include "imvk/graph/IR/Builders.hpp"
+#include <cstring>
 #include <gtest/gtest.h>
 #include <imgui_internal.h>
 #include <imgui_node_editor_internal.h>
@@ -58,6 +61,27 @@ public:
     EXPECT_EQ(ui.allocate(), (std::numeric_limits<uintptr_t>::max)());
     EXPECT_THROW(ui.allocate(), std::overflow_error);
   }
+  static bool pinError(GraphEditorUI &ui, uint64_t id, bool output,
+                       unsigned index) {
+    return ui.pinError(id, output, index);
+  }
+};
+class GraphDebugUITestAccess {
+public:
+  static void compiledTab(GraphDebugUI &ui) { ui.requestGraphTab = 1; }
+  static void runtimeTab(GraphDebugUI &ui) { ui.requestDiagnostics = false; }
+  static size_t history(GraphDebugUI &ui) { return ui.history.size(); }
+  static auto &compiled(GraphDebugUI &ui) { return ui.compiled; }
+  static auto &diagnostics(GraphDebugUI &ui) { return ui.diagnostics; }
+  static auto selection(GraphDebugUI &ui) { return ui.selectedSource; }
+  static void select(GraphDebugUI &ui, size_t index) {
+    ui.selectDiagnostic(index);
+  }
+  static auto *editor(GraphDebugUI &ui) { return ui.compiledEditor; }
+  static void ratios(GraphDebugUI &ui, float source, float bottom) {
+    ui.sourceRatio = source;
+    ui.bottomRatio = bottom;
+  }
 };
 namespace {
 using Access = GraphEditorUITestAccess;
@@ -69,6 +93,7 @@ protected:
   GraphEditorUI::Choices choices;
   std::unique_ptr<ir::editor::GraphDraft> draft;
   std::unique_ptr<GraphEditorUI> ui;
+  std::unique_ptr<GraphDebugUI> workspace;
   ImGuiContext *imgui = nullptr;
   ed::EditorContext *editor = nullptr;
   ImVec2 size{1400, 900}, offset{0, 0};
@@ -128,6 +153,7 @@ protected:
     };
   }
   void TearDown() override {
+    workspace.reset();
     ed::DestroyEditor(editor);
     ed::SetCurrentEditor(nullptr);
     ImGui::DestroyContext(imgui);
@@ -157,17 +183,28 @@ protected:
     }
     if (shown) {
       ImGui::TextUnformatted("Toolbar");
-      ed::SetCurrentEditor(editor);
-      ed::Begin("MLIR graph", ImVec2(0, 0));
-      if (captureText)
-        ImGui::LogToBuffer();
-      lastEdited = ui->draw();
-      edits += lastEdited;
-      ed::End();
-      ui->drawPinTooltip();
-      if (captureText) {
-        renderedText = GImGui->LogBuffer.c_str();
-        ImGui::LogFinish();
+      if (workspace) {
+        if (captureText)
+          ImGui::LogToBuffer();
+        lastEdited = workspace->drawPanels(*ui, editor);
+        edits += lastEdited;
+        if (captureText) {
+          renderedText = GImGui->LogBuffer.c_str();
+          ImGui::LogFinish();
+        }
+      } else {
+        ed::SetCurrentEditor(editor);
+        ed::Begin("MLIR graph", ImVec2(0, 0));
+        if (captureText)
+          ImGui::LogToBuffer();
+        lastEdited = ui->draw();
+        edits += lastEdited;
+        ed::End();
+        ui->drawPinTooltip();
+        if (captureText) {
+          renderedText = GImGui->LogBuffer.c_str();
+          ImGui::LogFinish();
+        }
       }
     }
     ImGui::End();
@@ -738,6 +775,125 @@ TEST_F(GraphEditorUIFrame, StableDisjointHighIDsFocusApplyFailureAndOverflow) {
   EXPECT_TRUE(std::includes(after.begin(), after.end(), handles.begin(),
                             handles.end()));
   Access::overflow(*ui);
+}
+TEST_F(GraphEditorUIFrame,
+       WorkspaceResizesAndDiagnosticsHighlightExactPinsAndLinks) {
+  workspace = std::make_unique<GraphDebugUI>();
+  auto committed = draft->commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  workspace->beginAttempt(graph::debug::source(**committed));
+  auto compiled = graph::compile(**committed);
+  ASSERT_TRUE(mlir::succeeded(compiled));
+  workspace->setCompilation(graph::debug::inspect(compiled->module()));
+  auto image = find("imvk.make_image");
+  auto producer = *draft->find(image)->inputs[1];
+  GraphDiagnostic diagnostic{"Compilation", "invalid operand 1", ""};
+  diagnostic.source = image;
+  diagnostic.operand = 1;
+  workspace->addDiagnostic(std::move(diagnostic));
+  for (auto dimensions :
+       {ImVec2(1400, 900), ImVec2(800, 600), ImVec2(1800, 1100)}) {
+    size = dimensions;
+    settle();
+    EXPECT_EQ(GraphDebugUITestAccess::selection(*workspace), image);
+    EXPECT_TRUE(Access::pinError(*ui, image, false, 1));
+    EXPECT_FALSE(Access::pinError(*ui, image, false, 0));
+    EXPECT_TRUE(Access::pinError(*ui, producer.node, true, producer.result));
+    unsigned panels = 0;
+    for (auto *window : GImGui->Windows) {
+      auto *leaf = std::strrchr(window->Name, '/');
+      if (window->Active && leaf &&
+          (std::strstr(leaf, "/Code panel_") ||
+           std::strstr(leaf, "/Graph panel_") ||
+           std::strstr(leaf, "/Debug inspector_"))) {
+        EXPECT_GT(window->Size.x, 100);
+        EXPECT_GT(window->Size.y, 100);
+        EXPECT_GE(window->Pos.x, 0);
+        EXPECT_LE(window->Pos.x + window->Size.x, size.x + 1);
+        EXPECT_LE(window->Pos.y + window->Size.y, size.y + 1);
+        ++panels;
+      }
+    }
+    EXPECT_EQ(panels, 3u);
+  }
+}
+TEST_F(GraphEditorUIFrame, CompiledWorkspaceRejectsDeleteAndConnectionEditing) {
+  workspace = std::make_unique<GraphDebugUI>();
+  auto committed = draft->commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  workspace->beginAttempt(graph::debug::source(**committed));
+  auto compiled = graph::compile(**committed);
+  ASSERT_TRUE(mlir::succeeded(compiled));
+  workspace->setCompilation(graph::debug::inspect(compiled->module()));
+  GraphDebugUITestAccess::compiledTab(*workspace);
+  settle();
+  const auto ir = GraphDebugUITestAccess::compiled(*workspace).ir.text;
+  auto count = draft->nodes().size();
+  auto *compiledContext = reinterpret_cast<detail::EditorContext *>(
+      GraphDebugUITestAccess::editor(*workspace));
+  ed::SetCurrentEditor(GraphDebugUITestAccess::editor(*workspace));
+  auto nodes = ed::GetNodeCount();
+  // The graph is still a real node-editor canvas; delete has no mutation path.
+  ed::SetCurrentEditor(GraphDebugUITestAccess::editor(*workspace));
+  ed::NodeId first;
+  ASSERT_GT(ed::GetOrderedNodeIds(&first, 1), 0);
+  ed::SelectNode(first);
+  auto bounds = compiledContext->FindNode(first)->m_Bounds;
+  auto from = compiledContext->ToScreen(bounds.GetCenter());
+  click(from);
+  key(ImGuiKey_Delete);
+  drag(from, from + ImVec2(40, 35));
+  EXPECT_EQ(draft->nodes().size(), count);
+  EXPECT_EQ(GraphDebugUITestAccess::compiled(*workspace).ir.text, ir);
+  ed::SetCurrentEditor(GraphDebugUITestAccess::editor(*workspace));
+  EXPECT_EQ(ed::GetNodeCount(), nodes);
+  ed::SetCurrentEditor(editor);
+}
+TEST_F(GraphEditorUIFrame, WorkspaceKeepsFailedAttemptAndBoundsRuntimeHistory) {
+  workspace = std::make_unique<GraphDebugUI>();
+  workspace->beginAttempt(graph::debug::source(*draft));
+  auto image = find("imvk.make_image");
+  GraphDiagnostic error{"Materialization", "callback failed", "editor.node"};
+  error.source = image;
+  workspace->addDiagnostic(error);
+  graph::RuntimeStatistics statistics;
+  statistics.stagesMeasured = true;
+  statistics.stages.push_back({1, image, "test CPU stage", .25});
+  graph::ResourceStatistics resource;
+  resource.extent = {800, 600, 1};
+  resource.format = 37;
+  resource.liveBytes = 800 * 600 * 4;
+  statistics.resources.push_back(resource);
+  for (unsigned i = 0; i < 300; ++i) {
+    statistics.frame = i + 1;
+    statistics.succeeded = i != 299;
+    statistics.cpuMilliseconds = 1;
+    workspace->recordRuntime(statistics);
+  }
+  settle();
+  EXPECT_EQ(GraphDebugUITestAccess::history(*workspace), 240u);
+  ASSERT_EQ(GraphDebugUITestAccess::diagnostics(*workspace).size(), 1u);
+  EXPECT_EQ(GraphDebugUITestAccess::diagnostics(*workspace)[0].message,
+            "callback failed");
+  EXPECT_EQ(GraphDebugUITestAccess::selection(*workspace), image);
+  auto selectTab = [&](const char *name) {
+    bool selected = false;
+    for (int i = 0; i < GImGui->TabBars.GetBufSize(); ++i) {
+      auto *bar = GImGui->TabBars.GetByIndex(i);
+      for (auto &tab : bar->Tabs)
+        if (std::strcmp(ImGui::TabBarGetTabName(bar, &tab), name) == 0) {
+          bar->NextSelectedTabId = tab.ID;
+          selected = true;
+        }
+    }
+    EXPECT_TRUE(selected);
+    captureText = true;
+    settle();
+  };
+  selectTab("Runtime");
+  EXPECT_NE(renderedText.find("CPU recording"), std::string::npos);
+  selectTab("Compilation / resources");
+  EXPECT_NE(renderedText.find("Known owned image payload"), std::string::npos);
 }
 } // namespace
 } // namespace imvk::examples
