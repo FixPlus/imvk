@@ -1,5 +1,6 @@
 #include "imvk/graph/Materialization.hpp"
 #include "Vulkan/Runtime.hpp"
+#include "imvk/graph/Debug.hpp"
 #include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
 #include <mlir/IR/Diagnostics.h>
 namespace imvk::graph {
@@ -65,6 +66,12 @@ void MaterializationContext::run(vkw::BufferRecorder &recorder,
 void MaterializationContext::dumpResourcePlan(std::ostream &os) const {
   m_moduleRuntime->dump(os);
 }
+void MaterializationContext::setProfilingEnabled(bool enabled) {
+  m_moduleRuntime->setProfilingEnabled(enabled);
+}
+const RuntimeStatistics &MaterializationContext::statistics() const {
+  return m_moduleRuntime->statistics();
+}
 namespace {
 CompiledModule compileOrThrow(mlir::ModuleOp source,
                               const CompileOptions &options) {
@@ -72,17 +79,21 @@ CompiledModule compileOrThrow(mlir::ModuleOp source,
     throw MaterializationError(MaterializationError::Code::invalidWorkflow,
                                "graph source module must not be null");
   std::string diagnostics;
+  uint64_t sourceNode = 0;
   mlir::ScopedDiagnosticHandler handler(
       source.getContext(), [&](mlir::Diagnostic &diagnostic) {
         llvm::raw_string_ostream stream(diagnostics);
         diagnostic.print(stream);
         stream << '\n';
+        if (!sourceNode &&
+            diagnostic.getSeverity() == mlir::DiagnosticSeverity::Error)
+          sourceNode = debug::sourceNode(diagnostic.getLocation());
         return mlir::success();
       });
   auto compiled = compile(source, options);
   if (mlir::failed(compiled))
     throw MaterializationError(MaterializationError::Code::invalidWorkflow,
-                               diagnostics);
+                               diagnostics, sourceNode);
   return std::move(*compiled);
 }
 } // namespace

@@ -1,6 +1,7 @@
 #pragma once
 #include "imvk/base/Object.hpp"
 #include "imvk/graph/Compilation.hpp"
+#include "imvk/graph/RuntimeStatistics.hpp"
 #include "imvk/graphics/Engine.hpp"
 #include <boost/compat/move_only_function.hpp>
 #include <cassert>
@@ -22,12 +23,18 @@ public:
     missingCallback,
     invalidDynamicValue
   };
-  MaterializationError(Code code, std::string message)
-      : std::runtime_error(std::move(message)), m_code(code) {}
+  MaterializationError(Code code, std::string message, uint64_t source = 0,
+                       std::optional<size_t> operation = std::nullopt)
+      : std::runtime_error(std::move(message)), m_code(code), m_source(source),
+        m_operation(operation) {}
   Code code() const noexcept { return m_code; }
+  uint64_t sourceNode() const noexcept { return m_source; }
+  std::optional<size_t> operation() const noexcept { return m_operation; }
 
 private:
   Code m_code;
+  uint64_t m_source;
+  std::optional<size_t> m_operation;
 };
 
 class MaterializationContext;
@@ -177,6 +184,10 @@ public:
   void run(vkw::BufferRecorder &recorder, const Frame &frame);
   const MaterializationEnvironment &env() const { return m_env; }
   void dumpResourcePlan(std::ostream &os) const;
+  void setProfilingEnabled(bool enabled);
+  // Engine-thread inspection between run() calls. The next run replaces this
+  // snapshot; copy it to retain a particular frame.
+  const RuntimeStatistics &statistics() const;
 
 private:
   const MaterializationEnvironment &m_env;

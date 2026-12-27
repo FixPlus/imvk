@@ -56,11 +56,13 @@ float pinWidth(const std::string &label) {
   return ImGui::CalcTextSize(label.c_str()).x +
          ImGui::GetStyle().ItemInnerSpacing.x + iconSize();
 }
-void drawPinIcon(mlir::Type type, bool connected) {
+void drawPinIcon(mlir::Type type, bool connected, bool error = false) {
   const float size = iconSize();
   auto start = ImGui::GetCursorScreenPos();
   ImVec2 center{start.x + size * .5F, start.y + size * .5F};
   auto style = pinIconStyle(type);
+  if (error)
+    style.color = IM_COL32(255, 80, 80, 255);
   auto *draw = ImGui::GetWindowDrawList();
   auto fill = connected ? style.color : IM_COL32(32, 32, 32, 255);
   float radius = size * .36F;
@@ -492,6 +494,10 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
                        in + out + (in && out ? ImGui::GetFontSize() * 2 : 0));
   }
   ed::PushStyleVar(ed::StyleVar_NodePadding, ImVec4(8, 4, 8, 8));
+  if (node.id == diagnosticNode) {
+    ed::PushStyleColor(ed::StyleColor_NodeBorder, ImColor(255, 80, 80));
+    ed::PushStyleVar(ed::StyleVar_NodeBorderWidth, 3.0F);
+  }
   ed::BeginNode(nodeID(node.id));
   ImGui::PushID(std::to_string(node.id).c_str());
   float origin = ImGui::GetCursorPosX();
@@ -511,7 +517,8 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
       ed::BeginPin(ed::PinId(pin(node.id, false, i)), ed::PinKind::Input);
       ed::PinPivotAlignment(ImVec2(0, .5F));
       ed::PinPivotSize(ImVec2(0, 0));
-      drawPinIcon(node.operandTypes[i], node.inputs[i].has_value());
+      drawPinIcon(node.operandTypes[i], node.inputs[i].has_value(),
+                  pinError(node.id, false, i));
       ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
       ImGui::TextUnformatted(inputs[i].c_str());
       ed::EndPin();
@@ -523,17 +530,24 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
       ed::PinPivotSize(ImVec2(0, 0));
       ImGui::TextUnformatted(outputs[i].c_str());
       ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
-      drawPinIcon(node.resultTypes[i], connected(node.id, i));
+      drawPinIcon(node.resultTypes[i], connected(node.id, i),
+                  pinError(node.id, true, i));
       ed::EndPin();
     }
   }
   ImGui::PopID();
   ed::EndNode();
+  if (node.id == diagnosticNode) {
+    ed::PopStyleVar();
+    ed::PopStyleColor();
+  }
   if (ImGui::IsItemVisible()) {
     ImVec2 min{titleStart.x - 8, titleStart.y - 4};
     ImVec2 max{titleEnd.x + 8, titleEnd.y + 4};
     auto *draw = ed::GetNodeBackgroundDrawList(nodeID(node.id));
-    draw->AddRectFilled(min, max, IM_COL32(48, 74, 102, 255),
+    draw->AddRectFilled(min, max,
+                        node.id == diagnosticNode ? IM_COL32(135, 40, 40, 255)
+                                                  : IM_COL32(48, 74, 102, 255),
                         ed::GetStyle().NodeRounding,
                         ImDrawFlags_RoundCornersTop);
     draw->AddLine(ImVec2(min.x, max.y), max, IM_COL32(255, 255, 255, 32));
@@ -609,7 +623,12 @@ void GraphEditorUI::links() {
       if (input)
         ed::Link(ed::LinkId(link(node.id, static_cast<unsigned>(index))),
                  ed::PinId(pin(input->node, true, input->result)),
-                 ed::PinId(pin(node.id, false, index)));
+                 ed::PinId(pin(node.id, false, index)),
+                 pinError(node.id, false, static_cast<unsigned>(index))
+                     ? ImColor(255, 80, 80)
+                     : ImColor(255, 255, 255),
+                 pinError(node.id, false, static_cast<unsigned>(index)) ? 3.0F
+                                                                        : 1.0F);
   if (ed::BeginCreate()) {
     ed::PinId a, b;
     if (ed::QueryNewLink(&a, &b) && a && b) {
@@ -665,6 +684,27 @@ void GraphEditorUI::links() {
     }
   }
   ed::EndDelete();
+}
+bool GraphEditorUI::pinError(EditorID id, bool output, unsigned index) const {
+  if (!diagnosticNode)
+    return false;
+  if (id == diagnosticNode &&
+      (!diagnosticOperand || (!output && index == *diagnosticOperand)))
+    return true;
+  if (output) {
+    auto *node = draft.find(diagnosticNode);
+    if (node)
+      for (unsigned i = 0; i < node->inputs.size(); ++i)
+        if ((!diagnosticOperand || i == *diagnosticOperand) &&
+            node->inputs[i] && node->inputs[i]->node == id &&
+            node->inputs[i]->result == index)
+          return true;
+  } else if (!diagnosticOperand) {
+    auto *node = draft.find(id);
+    return node && index < node->inputs.size() && node->inputs[index] &&
+           node->inputs[index]->node == diagnosticNode;
+  }
+  return false;
 }
 void GraphEditorUI::createMenu() {
   ir::GraphBuilder prototype(*draft.context());

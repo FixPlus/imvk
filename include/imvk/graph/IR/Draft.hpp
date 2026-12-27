@@ -50,6 +50,10 @@ public:
   void disconnect(EditorID consumer, unsigned operand);
   bool erase(EditorID id);
   mlir::FailureOr<mlir::OwningOpRef<mlir::ModuleOp>> commit() const;
+  // Inspect the complete attempted IR before verification, including on
+  // failure.
+  mlir::FailureOr<mlir::OwningOpRef<mlir::ModuleOp>>
+  commit(llvm::function_ref<void(mlir::ModuleOp)> inspect) const;
   mlir::MLIRContext *context() const { return (*m_template).getContext(); }
   llvm::StringRef entryName() const { return m_entry; }
 

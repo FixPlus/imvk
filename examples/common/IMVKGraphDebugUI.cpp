@@ -1,0 +1,634 @@
+#include "IMVKGraphDebugUI.hpp"
+#include <algorithm>
+#include <cfloat>
+#include <charconv>
+#include <cstdio>
+#include <string_view>
+
+namespace ed = ax::NodeEditor;
+namespace imvk::examples {
+namespace {
+constexpr ImU32 errorColor = IM_COL32(255, 85, 85, 255);
+constexpr ImU32 resourceColor = IM_COL32(80, 190, 220, 255);
+const char *severityName(mlir::DiagnosticSeverity severity) {
+  switch (severity) {
+  case mlir::DiagnosticSeverity::Error:
+    return "Error";
+  case mlir::DiagnosticSeverity::Warning:
+    return "Warning";
+  case mlir::DiagnosticSeverity::Remark:
+    return "Remark";
+  case mlir::DiagnosticSeverity::Note:
+    return "Note";
+  }
+  return "Diagnostic";
+}
+const char *kindName(graph::debug::NodeKind kind) {
+  using K = graph::debug::NodeKind;
+  switch (kind) {
+  case K::source:
+    return "Source";
+  case K::allocation:
+    return "Allocation";
+  case K::barrier:
+    return "Barrier";
+  case K::transfer:
+    return "Copy / conversion";
+  case K::generated:
+    return "Generated";
+  }
+  return "Operation";
+}
+ImU32 kindColor(graph::debug::NodeKind kind) {
+  using K = graph::debug::NodeKind;
+  switch (kind) {
+  case K::source:
+    return IM_COL32(48, 74, 102, 255);
+  case K::allocation:
+    return IM_COL32(35, 100, 100, 255);
+  case K::barrier:
+    return IM_COL32(150, 100, 35, 255);
+  case K::transfer:
+    return IM_COL32(110, 65, 145, 255);
+  case K::generated:
+    return IM_COL32(80, 85, 95, 255);
+  }
+  return 0;
+}
+void bytes(uint64_t value) {
+  ImGui::Text("%.3f MiB\n%llu B", static_cast<double>(value) / 1048576,
+              static_cast<unsigned long long>(value));
+}
+void splitter(const char *id, bool vertical, float &ratio, float full) {
+  ImGui::InvisibleButton(id,
+                         vertical ? ImVec2(6, -FLT_MIN) : ImVec2(-FLT_MIN, 6));
+  if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+    ImGui::SetMouseCursor(vertical ? ImGuiMouseCursor_ResizeEW
+                                   : ImGuiMouseCursor_ResizeNS);
+  if (ImGui::IsItemActive() && full > 0) {
+    auto delta =
+        vertical ? ImGui::GetIO().MouseDelta.x : -ImGui::GetIO().MouseDelta.y;
+    ratio = std::clamp(ratio + delta / full, .15F, .70F);
+  }
+  ImGui::GetWindowDrawList()->AddRectFilled(
+      ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+      ImGui::GetColorU32(ImGui::IsItemActive() ? ImGuiCol_SeparatorActive
+                                               : ImGuiCol_Separator));
+}
+std::optional<unsigned> operandIndex(const std::string &message) {
+  // Only identify an exact pin if the diagnostic actually names an operand.
+  auto offset = message.find("operand ");
+  if (offset == std::string::npos)
+    offset = message.find("operand #");
+  if (offset == std::string::npos)
+    return std::nullopt;
+  offset += 8;
+  if (offset < message.size() && message[offset] == '#')
+    ++offset;
+  unsigned value;
+  auto result = std::from_chars(message.data() + offset,
+                                message.data() + message.size(), value);
+  return result.ec == std::errc{} ? std::optional(value) : std::nullopt;
+}
+} // namespace
+GraphDiagnostic graphDiagnostic(mlir::Diagnostic &diagnostic,
+                                const std::string &phase) {
+  GraphDiagnostic result;
+  result.phase = phase;
+  result.severity = diagnostic.getSeverity();
+  llvm::raw_string_ostream message(result.message), location(result.location);
+  diagnostic.print(message);
+  diagnostic.getLocation().print(location);
+  result.source = graph::debug::sourceNode(diagnostic.getLocation());
+  result.operand = operandIndex(result.message);
+  return result;
+}
+GraphDebugUI::GraphDebugUI() {
+  ed::Config config;
+  config.SettingsFile = nullptr;
+  compiledEditor = ed::CreateEditor(&config);
+}
+GraphDebugUI::~GraphDebugUI() { ed::DestroyEditor(compiledEditor); }
+void GraphDebugUI::clearSelection() {
+  selectedDiagnostic.reset();
+  selectedOperation.reset();
+  selectedSource = 0;
+}
+void GraphDebugUI::beginAttempt(graph::debug::Source source) {
+  sourceIR = std::move(source);
+  diagnostics.clear();
+  clearSelection();
+  setCompilation({});
+  compilationMilliseconds = materializationMilliseconds = 0;
+  status = "Compiling latest attempt";
+}
+void GraphDebugUI::setCompilation(graph::debug::Compilation compilation) {
+  compiled = std::move(compilation);
+  handles.clear();
+  // Discard stale operation selection and IDs when the inspected plan changes.
+  selectedOperation.reset();
+  ed::DestroyEditor(compiledEditor);
+  ed::Config config;
+  config.SettingsFile = nullptr;
+  compiledEditor = ed::CreateEditor(&config);
+  uintptr_t id = 1;
+  for (const auto &node : compiled.nodes) {
+    Handles view{ed::NodeId(id++), {}, {}};
+    for (size_t i = 0; i < node.inputs.size(); ++i)
+      view.inputs.emplace_back(id++);
+    for (size_t i = 0; i < node.outputs.size(); ++i)
+      view.outputs.emplace_back(id++);
+    handles.push_back(std::move(view));
+  }
+  layoutCompiled = true;
+}
+void GraphDebugUI::addDiagnostic(GraphDiagnostic diagnostic) {
+  diagnostics.push_back(std::move(diagnostic));
+  if (!selectedDiagnostic &&
+      diagnostics.back().severity == mlir::DiagnosticSeverity::Error)
+    selectDiagnostic(diagnostics.size() - 1);
+}
+void GraphDebugUI::selectDiagnostic(size_t index) {
+  selectedDiagnostic = index;
+  const auto &diagnostic = diagnostics[index];
+  selectedSource = diagnostic.source;
+  selectedOperation = diagnostic.operation;
+  if (!selectedOperation && selectedSource)
+    for (size_t i = 0; i < compiled.nodes.size(); ++i)
+      if (compiled.nodes[i].source == selectedSource) {
+        selectedOperation = i;
+        break;
+      }
+  focusSource = selectedSource != 0;
+  focusCompiled = selectedOperation.has_value();
+  scrollSource = scrollCompiled = true;
+  requestCodeTab = 0;
+  requestGraphTab = 0;
+  requestDiagnostics = true;
+}
+void GraphDebugUI::selectOperation(size_t index) {
+  selectedOperation = index;
+  selectedSource = compiled.nodes[index].source;
+  selectedDiagnostic.reset();
+  scrollSource = scrollCompiled = true;
+  requestCodeTab = 1;
+}
+void GraphDebugUI::recordRuntime(const graph::RuntimeStatistics &statistics) {
+  runtime = statistics;
+  history.push_back({static_cast<float>(statistics.frameIntervalMilliseconds),
+                     static_cast<float>(statistics.cpuMilliseconds),
+                     static_cast<float>(statistics.allocations)});
+  if (history.size() > 240)
+    history.pop_front();
+}
+void GraphDebugUI::drawCode(const graph::debug::Source &source, bool final) {
+  ImGui::PushID(final ? "compiled" : "source");
+  if (ImGui::SmallButton("Copy IR"))
+    ImGui::SetClipboardText(source.text.c_str());
+  ImGui::PopID();
+  unsigned selectedLine = 0;
+  if (final && selectedOperation && *selectedOperation < compiled.nodes.size())
+    selectedLine = compiled.nodes[*selectedOperation].position.line;
+  else if (auto found = source.nodes.find(selectedSource);
+           found != source.nodes.end())
+    selectedLine = found->second.line;
+  bool &scroll = final ? scrollCompiled : scrollSource;
+  if (ImGui::BeginChild(final ? "Compiled code" : "Source code", ImVec2(0, 0),
+                        ImGuiChildFlags_None,
+                        ImGuiWindowFlags_HorizontalScrollbar)) {
+    std::vector<std::string_view> lines;
+    std::string_view remaining(source.text);
+    while (!remaining.empty()) {
+      auto end = remaining.find('\n');
+      lines.push_back(remaining.substr(0, end));
+      if (end == std::string_view::npos)
+        break;
+      remaining.remove_prefix(end + 1);
+    }
+    if (lines.empty())
+      ImGui::TextDisabled("No IR available for this attempt.");
+    if (scroll && selectedLine) {
+      ImGui::SetScrollY((selectedLine - 1) *
+                        ImGui::GetTextLineHeightWithSpacing());
+      scroll = false;
+    }
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(lines.size()));
+    while (clipper.Step())
+      for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+        ImGui::PushID(i);
+        bool selected = static_cast<unsigned>(i + 1) == selectedLine;
+        auto start = ImGui::GetCursorScreenPos();
+        if (selected)
+          ImGui::GetWindowDrawList()->AddRectFilled(
+              start,
+              ImVec2(start.x +
+                         (std::max)(ImGui::GetContentRegionAvail().x, 600.0F),
+                     start.y + ImGui::GetTextLineHeightWithSpacing()),
+              IM_COL32(110, 50, 35, 160));
+        ImGui::TextDisabled("%5d", i + 1);
+        ImGui::SameLine();
+        ImGui::TextUnformatted(lines[i].data(),
+                               lines[i].data() + lines[i].size());
+        if (ImGui::IsItemClicked()) {
+          if (final) {
+            for (size_t n = 0; n < compiled.nodes.size(); ++n)
+              if (compiled.nodes[n].position.line ==
+                  static_cast<unsigned>(i + 1)) {
+                selectOperation(n);
+                focusCompiled = true;
+                requestGraphTab = 1;
+                break;
+              }
+          } else
+            for (auto &[id, pos] : source.nodes)
+              if (pos.line == static_cast<unsigned>(i + 1)) {
+                clearSelection();
+                selectedSource = id;
+                focusSource = true;
+                requestGraphTab = 0;
+                break;
+              }
+        }
+        ImGui::PopID();
+      }
+  }
+  ImGui::EndChild();
+}
+void GraphDebugUI::drawCompiled() {
+  ImGui::TextDisabled("Read only | blue: source | teal: storage | amber: "
+                      "barrier | purple: transfer");
+  if (ImGui::Button("Fit compiled graph"))
+    layoutCompiled = true;
+  ImGui::SameLine();
+  ImGui::TextDisabled("Image edges carry physical storage IDs [S#].");
+  ed::SetCurrentEditor(compiledEditor);
+  ed::Begin("Compiled graph", ImVec2(0, 0));
+  std::vector<size_t> ranks(compiled.nodes.size());
+  for (const auto &edge : compiled.edges)
+    ranks[edge.consumer] =
+        (std::max)(ranks[edge.consumer], ranks[edge.producer] + 1);
+  std::map<size_t, float> lanes;
+  for (size_t i = 0; i < compiled.nodes.size(); ++i) {
+    const auto &node = compiled.nodes[i];
+    const auto &view = handles[i];
+    bool error = selectedDiagnostic &&
+                 ((selectedOperation && *selectedOperation == i) ||
+                  (selectedSource && selectedSource == node.source));
+    if (error) {
+      ed::PushStyleColor(ed::StyleColor_NodeBorder, ImColor(errorColor));
+      ed::PushStyleVar(ed::StyleVar_NodeBorderWidth, 3.0F);
+    }
+    ed::BeginNode(view.node);
+    auto start = ImGui::GetCursorScreenPos();
+    ImGui::Text("%zu: %s", i, node.operation.c_str());
+    auto titleEnd = ImGui::GetItemRectMax();
+    ImGui::TextDisabled("%s%s | source %llu", kindName(node.kind),
+                        node.inserted ? " (inserted)" : "",
+                        static_cast<unsigned long long>(node.source));
+    for (unsigned p = 0; p < node.inputs.size(); ++p) {
+      ed::BeginPin(view.inputs[p], ed::PinKind::Input);
+      ImGui::Text("-> in %u: %s", p, node.inputs[p].label.c_str());
+      ed::EndPin();
+    }
+    for (unsigned p = 0; p < node.outputs.size(); ++p) {
+      ed::BeginPin(view.outputs[p], ed::PinKind::Output);
+      ImGui::Text("out %u: %s ->", p, node.outputs[p].label.c_str());
+      ed::EndPin();
+    }
+    ed::EndNode();
+    auto *draw = ed::GetNodeBackgroundDrawList(view.node);
+    draw->AddRectFilled(
+        ImVec2(start.x - 8, start.y - 4),
+        ImVec2((std::max)(titleEnd.x,
+                          start.x + ed::GetNodeSize(view.node).x - 16) +
+                   8,
+               titleEnd.y + 3),
+        error ? IM_COL32(135, 40, 40, 255) : kindColor(node.kind),
+        ed::GetStyle().NodeRounding, ImDrawFlags_RoundCornersTop);
+    if (error) {
+      ed::PopStyleVar();
+      ed::PopStyleColor();
+    }
+    if (layoutCompiled) {
+      ed::SetNodePosition(view.node, ImVec2(static_cast<float>(ranks[i] * 430),
+                                            lanes[ranks[i]]));
+      lanes[ranks[i]] += ed::GetNodeSize(view.node).y + 55;
+    }
+  }
+  uintptr_t linkID = handles.empty() ? 1
+                                     : handles.back().node.Get() +
+                                           handles.back().inputs.size() +
+                                           handles.back().outputs.size() + 1;
+  for (const auto &edge : compiled.edges) {
+    auto storage = compiled.nodes[edge.producer].outputs[edge.result].storage;
+    bool affected = selectedOperation && (*selectedOperation == edge.consumer ||
+                                          *selectedOperation == edge.producer);
+    auto color = selectedDiagnostic && affected ? errorColor
+                 : storage                      ? resourceColor
+                                                : IM_COL32(155, 155, 160, 180);
+    ed::Link(ed::LinkId(linkID++), handles[edge.producer].outputs[edge.result],
+             handles[edge.consumer].inputs[edge.operand], ImColor(color),
+             affected ? 3.0F : 1.5F);
+  }
+  // No BeginCreate/BeginDelete or editable widgets: navigation/selection only.
+  if (layoutCompiled) {
+    ed::NavigateToContent(0);
+    layoutCompiled = false;
+  }
+  if (focusCompiled && selectedOperation &&
+      *selectedOperation < handles.size()) {
+    ed::SelectNode(handles[*selectedOperation].node);
+    ed::NavigateToSelection();
+    focusCompiled = false;
+  }
+  ed::NodeId selected;
+  if (ed::GetSelectedNodes(&selected, 1) == 1)
+    for (size_t i = 0; i < handles.size(); ++i)
+      if (handles[i].node == selected && selectedOperation != i) {
+        selectOperation(i);
+        break;
+      }
+  ed::End();
+  ed::SetCurrentEditor(nullptr);
+}
+void GraphDebugUI::drawDiagnostics() {
+  ImGui::TextWrapped("%s", status.c_str());
+  ImGui::TextDisabled("Select a diagnostic to focus its code and graph. Global "
+                      "errors have no node.");
+  for (size_t i = 0; i < diagnostics.size(); ++i) {
+    const auto &diagnostic = diagnostics[i];
+    ImGui::PushID(static_cast<int>(i));
+    if (diagnostic.severity == mlir::DiagnosticSeverity::Error)
+      ImGui::PushStyleColor(ImGuiCol_Text, errorColor);
+    auto label = std::string(severityName(diagnostic.severity)) + " | " +
+                 diagnostic.phase;
+    auto found = sourceIR.nodes.find(diagnostic.source);
+    if (found != sourceIR.nodes.end())
+      label += " | source:" + std::to_string(found->second.line) + ":" +
+               std::to_string(found->second.column);
+    if (diagnostic.operation && *diagnostic.operation < compiled.nodes.size())
+      label +=
+          " | compiled:" +
+          std::to_string(compiled.nodes[*diagnostic.operation].position.line);
+    if (diagnostic.source)
+      label += " | node " + std::to_string(diagnostic.source);
+    if (ImGui::Selectable(label.c_str(), selectedDiagnostic == i))
+      selectDiagnostic(i);
+    if (diagnostic.severity == mlir::DiagnosticSeverity::Error)
+      ImGui::PopStyleColor();
+    ImGui::TextWrapped("%s", diagnostic.message.c_str());
+    if (!diagnostic.location.empty())
+      ImGui::TextDisabled("%s", diagnostic.location.c_str());
+    ImGui::Separator();
+    ImGui::PopID();
+  }
+}
+void GraphDebugUI::drawCompilation() {
+  ImGui::Text("Latest attempt | compilation %.3f ms | materialization %.3f ms",
+              compilationMilliseconds, materializationMilliseconds);
+  ImGui::Text("%zu operations | %zu image SSA values | %zu storage slots",
+              compiled.nodes.size(), compiled.images,
+              compiled.resources.size());
+  ImGui::Text("%zu barriers | %zu copies | %zu blits / conversions",
+              compiled.barriers, compiled.copies, compiled.blits);
+  ImGui::TextUnformatted("Known owned image payload (one copy per storage):");
+  ImGui::SameLine();
+  bytes(compiled.knownOwnedBytes);
+  ImGui::TextWrapped(
+      "%zu owned slots have unknown size. Estimates exclude allocator padding, "
+      "frames-in-flight copies and external swapchain memory.",
+      compiled.unknownOwnedResources);
+  if (ImGui::BeginTable("Static resources", 5,
+                        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                            ImGuiTableFlags_Resizable)) {
+    for (auto title :
+         {"Storage", "Ownership", "Metadata", "Payload estimate", "Usage"})
+      ImGui::TableSetupColumn(title);
+    ImGui::TableHeadersRow();
+    for (const auto &resource : compiled.resources) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::Text("S%lld", static_cast<long long>(resource.id));
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(resource.external ? "External swapchain"
+                                               : "Owned");
+      ImGui::TableNextColumn();
+      ImGui::TextWrapped("%s", resource.description.c_str());
+      ImGui::TableNextColumn();
+      if (resource.estimatedBytes)
+        bytes(*resource.estimatedBytes);
+      else
+        ImGui::TextDisabled("Unknown / dynamic");
+      ImGui::TableNextColumn();
+      ImGui::Text("0x%x", resource.usage);
+    }
+    ImGui::EndTable();
+  }
+  if (ImGui::TreeNode("Operation counts")) {
+    for (const auto &[name, count] : compiled.operations)
+      ImGui::Text("%s: %zu", name.c_str(), count);
+    ImGui::TreePop();
+  }
+}
+void GraphDebugUI::drawRuntime() {
+  ImGui::Checkbox("Collect CPU stage timings", &profiling);
+  ImGui::TextDisabled("CPU command recording and callbacks. GPU execution "
+                      "timing is not measured.");
+  ImGui::Text("Frame interval %.3f ms | CPU recording %.3f ms | %s frame %llu",
+              runtime.frameIntervalMilliseconds, runtime.cpuMilliseconds,
+              runtime.succeeded ? "completed" : "failed / pending",
+              static_cast<unsigned long long>(runtime.frame));
+  ImGui::Text("This frame: %llu allocations, %llu replacements",
+              static_cast<unsigned long long>(runtime.allocations),
+              static_cast<unsigned long long>(runtime.reallocations));
+  ImGui::TextUnformatted("Live owned allocations:");
+  ImGui::SameLine();
+  bytes(runtime.liveBytes);
+  ImGui::TextUnformatted("Peak observed at frame end:");
+  ImGui::SameLine();
+  bytes(runtime.peakBytes);
+  ImGui::TextWrapped("Allocator bytes include all frames-in-flight copies and "
+                     "deferred image destruction for this materialization. "
+                     "External swapchain, callbacks' private resources, views "
+                     "and allocator reserved block space are excluded.");
+  if (!history.empty()) {
+    std::vector<float> intervals, recording, allocations;
+    for (const auto &sample : history) {
+      intervals.push_back(sample.interval);
+      recording.push_back(sample.recording);
+      allocations.push_back(sample.allocations);
+    }
+    ImGui::PlotLines("Frame interval (ms)", intervals.data(),
+                     static_cast<int>(intervals.size()), 0, nullptr, 0, FLT_MAX,
+                     ImVec2(0, 45));
+    ImGui::PlotLines("CPU recording (ms)", recording.data(),
+                     static_cast<int>(recording.size()), 0, nullptr, 0, FLT_MAX,
+                     ImVec2(0, 45));
+    ImGui::PlotHistogram("Allocations / frame", allocations.data(),
+                         static_cast<int>(allocations.size()), 0, nullptr, 0,
+                         FLT_MAX, ImVec2(0, 35));
+  }
+  if (ImGui::BeginTable("Live resources", 5,
+                        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                            ImGuiTableFlags_Resizable)) {
+    for (auto title : {"Storage", "Actual metadata", "Live copies / bytes",
+                       "Total allocations / replacements", "Peak bytes"})
+      ImGui::TableSetupColumn(title);
+    ImGui::TableHeadersRow();
+    for (const auto &resource : runtime.resources) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::Text("S%lld%s", static_cast<long long>(resource.storage),
+                  resource.external ? " (external)" : "");
+      ImGui::TableNextColumn();
+      ImGui::Text("%u x %u x %u, fmt %u\n%u layers, %u mips",
+                  resource.extent[0], resource.extent[1], resource.extent[2],
+                  resource.format, resource.layers, resource.mips);
+      ImGui::TableNextColumn();
+      ImGui::Text("%llu copies",
+                  static_cast<unsigned long long>(resource.liveAllocations));
+      bytes(resource.liveBytes);
+      ImGui::TableNextColumn();
+      ImGui::Text("%llu / %llu",
+                  static_cast<unsigned long long>(resource.allocations),
+                  static_cast<unsigned long long>(resource.reallocations));
+      ImGui::TableNextColumn();
+      bytes(resource.peakBytes);
+    }
+    ImGui::EndTable();
+  }
+  if (runtime.stagesMeasured &&
+      ImGui::BeginTable("CPU stages", 3,
+                        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                            ImGuiTableFlags_Resizable)) {
+    for (auto title : {"Compiled operation", "Source node", "CPU milliseconds"})
+      ImGui::TableSetupColumn(title);
+    ImGui::TableHeadersRow();
+    for (const auto &stage : runtime.stages) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::Text("%zu: %s", stage.operation, stage.name.c_str());
+      ImGui::TableNextColumn();
+      ImGui::Text("%llu", static_cast<unsigned long long>(stage.source));
+      ImGui::TableNextColumn();
+      ImGui::Text("%.4f", stage.cpuMilliseconds);
+    }
+    ImGui::EndTable();
+  }
+}
+bool GraphDebugUI::drawPanels(GraphEditorUI &ui, ed::EditorContext *editor) {
+  bool edited = false;
+  auto available = ImGui::GetContentRegionAvail();
+  float top = (std::max)(1.0F, available.y * (1 - bottomRatio) - 6);
+  if (ImGui::BeginChild("Editor upper panels", ImVec2(0, top))) {
+    float width = (std::max)(1.0F, ImGui::GetContentRegionAvail().x - 14);
+    if (ImGui::BeginChild("Code panel", ImVec2(width * sourceRatio, 0),
+                          ImGuiChildFlags_Borders)) {
+      if (ImGui::BeginTabBar("IR tabs")) {
+        if (ImGui::BeginTabItem(
+                "Source MLIR", nullptr,
+                requestCodeTab == 0 ? ImGuiTabItemFlags_SetSelected : 0)) {
+          if (requestCodeTab == 0)
+            requestCodeTab = -1;
+          drawCode(sourceIR, false);
+          ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(
+                "Compiled MLIR", nullptr,
+                requestCodeTab == 1 ? ImGuiTabItemFlags_SetSelected : 0)) {
+          if (requestCodeTab == 1)
+            requestCodeTab = -1;
+          drawCode(compiled.ir, true);
+          ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+      }
+    }
+    ImGui::EndChild();
+    ImGui::SameLine(0, 4);
+    splitter("Source divider", true, sourceRatio, width);
+    ImGui::SameLine(0, 4);
+    if (ImGui::BeginChild("Graph panel", ImVec2(0, 0),
+                          ImGuiChildFlags_Borders)) {
+      if (ImGui::BeginTabBar("Graph tabs")) {
+        if (ImGui::BeginTabItem(
+                "Editable source", nullptr,
+                requestGraphTab == 0 ? ImGuiTabItemFlags_SetSelected : 0)) {
+          if (requestGraphTab == 0)
+            requestGraphTab = -1;
+          ed::SetCurrentEditor(editor);
+          if (selectedDiagnostic && selectedSource)
+            ui.highlight(selectedSource,
+                         diagnostics[*selectedDiagnostic].operand);
+          else
+            ui.highlight(0);
+          ed::Begin("MLIR graph", ImVec2(0, 0));
+          if (ui.draw()) {
+            status = "Draft changed; diagnostics and compiled graph refer to "
+                     "the last Apply.";
+            clearSelection();
+            // The caller observes this through the existing draw return path.
+            edited = true;
+          }
+          if (focusSource) {
+            ui.focus(selectedSource);
+            focusSource = false;
+          }
+          ed::End();
+          ui.drawPinTooltip();
+          ed::SetCurrentEditor(nullptr);
+          ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(
+                "Compiled graph", nullptr,
+                requestGraphTab == 1 ? ImGuiTabItemFlags_SetSelected : 0)) {
+          if (requestGraphTab == 1)
+            requestGraphTab = -1;
+          drawCompiled();
+          ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+      }
+    }
+    ImGui::EndChild();
+  }
+  ImGui::EndChild();
+  splitter("Inspector divider", false, bottomRatio, available.y);
+  if (ImGui::BeginChild("Debug inspector", ImVec2(0, 0),
+                        ImGuiChildFlags_Borders)) {
+    if (ImGui::BeginTabBar("Inspector tabs")) {
+      if (ImGui::BeginTabItem("Diagnostics", nullptr,
+                              requestDiagnostics ? ImGuiTabItemFlags_SetSelected
+                                                 : 0)) {
+        requestDiagnostics = false;
+        drawDiagnostics();
+        ImGui::EndTabItem();
+      }
+      if (ImGui::BeginTabItem("Compilation / resources")) {
+        drawCompilation();
+        ImGui::EndTabItem();
+      }
+      if (ImGui::BeginTabItem("Runtime")) {
+        drawRuntime();
+        ImGui::EndTabItem();
+      }
+      if (ImGui::BeginTabItem("Selected operation")) {
+        if (selectedOperation && *selectedOperation < compiled.nodes.size()) {
+          const auto &node = compiled.nodes[*selectedOperation];
+          ImGui::Text("Compiled operation %zu | source node %llu | line %u:%u",
+                      *selectedOperation,
+                      static_cast<unsigned long long>(node.source),
+                      node.position.line, node.position.column);
+          ImGui::TextWrapped("%s", node.detail.c_str());
+        } else
+          ImGui::TextDisabled("Select a compiled node or diagnostic.");
+        ImGui::EndTabItem();
+      }
+      ImGui::EndTabBar();
+    }
+  }
+  ImGui::EndChild();
+  return edited;
+}
+} // namespace imvk::examples

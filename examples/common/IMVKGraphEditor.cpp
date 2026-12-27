@@ -1,4 +1,5 @@
 #include "IMVKGraphEditor.hpp"
+#include "IMVKGraphDebugUI.hpp"
 #include "IMVKGraphEditorUI.hpp"
 #include "imvk/graph/Workloads.hpp"
 
@@ -11,7 +12,7 @@
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <mlir/IR/Diagnostics.h>
 
-#include <charconv>
+#include <chrono>
 #include <map>
 
 namespace ed = ax::NodeEditor;
@@ -93,17 +94,21 @@ struct GraphEditor::Impl {
   graph::Scene guiPreview, guiEmpty;
   Editor editor = makeEditor();
   std::unique_ptr<graph::MaterializationContext> active, candidate;
+  std::unique_ptr<graph::MaterializationContext> recovery;
   std::string diagnostics, sourceText, finalText, pendingSource, pendingFinal;
   GraphEditorUI ui{draft, choices};
+  GraphDebugUI debugUI;
   bool dirty = false, requested = false, showOriginal = false,
        activeOriginal = false;
-  bool candidateOriginal = false, switchKeyDown = false, showSource = false,
-       showFinal = false;
+  bool candidateOriginal = false, switchKeyDown = false;
   bool linearPreview = true;
+  bool activeFailed = false;
+  VkImageUsageFlags recoveryUsage = 0;
   VkImageUsageFlags activeUsage, savedUsage;
   std::optional<std::pair<EditorID, DraftPin>> validationDisconnected;
   unsigned validationPromotions = 0;
   unsigned validationFailures = 0;
+  unsigned validationRecoveryFrames = 0;
   uint64_t revision = 0, candidateRevision = 0;
   bool injectFailure = false;
   std::optional<ir::WorkloadContract> validationSceneContract;
@@ -160,7 +165,7 @@ struct GraphEditor::Impl {
     if (!candidate)
       throw std::runtime_error(diagnostics);
   }
-  void injectGui(mlir::ModuleOp module) {
+  void injectGui(mlir::ModuleOp module, bool allowInjectedFailure = true) {
     auto entry = module.lookupSymbol<mlir::func::FuncOp>(draft.entryName());
     auto returned = mlir::cast<mlir::func::ReturnOp>(
         entry.getBody().front().getTerminator());
@@ -191,7 +196,7 @@ struct GraphEditor::Impl {
         one, one, kind);
     auto compatible = builder.create<ir::AssumeCompatibleFormatOp>(
         location, screen.getType(), screen);
-    if (injectFailure) {
+    if (injectFailure && allowInjectedFailure) {
       auto failure = declaration(module, "editor.validation.failure", {});
       call(builder, location, failure, {});
     }
@@ -206,35 +211,89 @@ struct GraphEditor::Impl {
     else
       builder.create<ir::PresentOp>(location, shown);
   }
+  void prepareRecovery() {
+    // Keep diagnostics editable even if a dynamic resource/callback fails
+    // before the active graph reaches its GUI pass.
+    auto usage = environment.engine().swapchainUsage();
+    ir::GraphBuilder empty(*draft.context(), draft.entryName());
+    injectGui(empty.module(), false);
+    recovery = std::make_unique<graph::MaterializationContext>(
+        environment, empty.module(), registry);
+    recoveryUsage = usage | environment.engine().swapchainUsage();
+    environment.engine().setSwapchainUsage(recoveryUsage);
+  }
   void prepare() {
     requested = false;
     diagnostics.clear();
+    debugUI.beginAttempt(graph::debug::source(draft));
     savedUsage = environment.engine().swapchainUsage();
+    std::string phase = "Draft validation";
     mlir::ScopedDiagnosticHandler handler(
         draft.context(), [&](mlir::Diagnostic &diagnostic) {
           llvm::raw_string_ostream stream(diagnostics);
           diagnostic.print(stream);
           stream << '\n';
+          debugUI.addDiagnostic(graphDiagnostic(diagnostic, phase));
+          for (auto &note : diagnostic.getNotes())
+            debugUI.addDiagnostic(graphDiagnostic(note, phase));
           return mlir::success();
         });
     try {
-      auto source = draft.commit();
+      auto source = draft.commit([&](mlir::ModuleOp module) {
+        debugUI.setSource(graph::debug::source(module));
+      });
       if (mlir::failed(source)) {
+        debugUI.status =
+            "Draft validation failed; previous graph remains active.";
         showOriginal = activeOriginal;
         return;
       }
       pendingSource = text(**source);
+      debugUI.setSource(graph::debug::source(**source));
       if (!showOriginal)
         injectGui(**source);
+      phase = "Compilation";
+      auto start = std::chrono::steady_clock::now();
+      auto compiled =
+          graph::compile(**source, {.entry = draft.entryName().str()});
+      debugUI.compilationMilliseconds =
+          std::chrono::duration<double, std::milli>(
+              std::chrono::steady_clock::now() - start)
+              .count();
+      if (mlir::failed(compiled)) {
+        debugUI.status = "Compilation failed; previous graph remains active.";
+        environment.engine().setSwapchainUsage(savedUsage);
+        showOriginal = activeOriginal;
+        return;
+      }
+      debugUI.setCompilation(
+          graph::debug::inspect(compiled->module(), draft.entryName()));
+      phase = "Materialization";
+      start = std::chrono::steady_clock::now();
       auto next = std::make_unique<graph::MaterializationContext>(
-          environment, **source, registry);
+          environment, std::move(*compiled), registry);
+      debugUI.materializationMilliseconds =
+          std::chrono::duration<double, std::milli>(
+              std::chrono::steady_clock::now() - start)
+              .count();
+      next->setProfilingEnabled(debugUI.profiling);
       pendingFinal = text(next->compiledModule().module());
       candidate = std::move(next);
       candidateOriginal = showOriginal;
       candidateRevision = revision;
       injectFailure = false;
+      debugUI.status =
+          "Compiled and materialized; awaiting first successful recording.";
     } catch (const std::exception &error) {
       diagnostics += error.what();
+      auto *typed = dynamic_cast<const graph::MaterializationError *>(&error);
+      GraphDiagnostic diagnostic{phase, error.what(), ""};
+      if (typed) {
+        diagnostic.source = typed->sourceNode();
+        diagnostic.operation = typed->operation();
+      }
+      debugUI.addDiagnostic(std::move(diagnostic));
+      debugUI.status = phase + " failed; previous graph remains active.";
       environment.engine().setSwapchainUsage(savedUsage);
       showOriginal = activeOriginal;
     }
@@ -249,10 +308,22 @@ struct GraphEditor::Impl {
     switchKeyDown = key;
     if (candidate) {
       try {
+        candidate->setProfilingEnabled(debugUI.profiling);
         candidate->run(commands, frame);
       } catch (const std::exception &error) {
+        debugUI.recordRuntime(candidate->statistics());
+        GraphDiagnostic diagnostic{"First recording", error.what(), ""};
+        if (auto *typed =
+                dynamic_cast<const graph::MaterializationError *>(&error)) {
+          diagnostic.source = typed->sourceNode();
+          diagnostic.operation = typed->operation();
+        }
+        debugUI.addDiagnostic(std::move(diagnostic));
+        debugUI.status =
+            "Candidate recording failed; previous graph remains active.";
         candidate.reset();
-        environment.engine().setSwapchainUsage(activeUsage);
+        environment.engine().setSwapchainUsage(activeFailed ? recoveryUsage
+                                                            : activeUsage);
         diagnostics = error.what();
         ++validationFailures;
         showOriginal = activeOriginal;
@@ -261,14 +332,41 @@ struct GraphEditor::Impl {
         throw RecordingCancelled(diagnostics);
       }
       active = std::move(candidate);
+      activeFailed = false;
+      recovery.reset();
       activeOriginal = candidateOriginal;
       activeUsage = environment.engine().swapchainUsage();
       sourceText = std::move(pendingSource);
       finalText = std::move(pendingFinal);
       dirty = revision != candidateRevision;
       ++validationPromotions;
-    } else
-      active->run(commands, frame);
+      debugUI.recordRuntime(active->statistics());
+      debugUI.status = dirty ? "Latest Apply is active; draft has newer edits."
+                             : "Latest Apply is active.";
+    } else if (activeFailed) {
+      recovery->run(commands, frame);
+      ++validationRecoveryFrames;
+    } else {
+      active->setProfilingEnabled(debugUI.profiling);
+      try {
+        active->run(commands, frame);
+        debugUI.recordRuntime(active->statistics());
+      } catch (const std::exception &error) {
+        debugUI.recordRuntime(active->statistics());
+        GraphDiagnostic diagnostic{"Recording", error.what(), ""};
+        if (auto *typed =
+                dynamic_cast<const graph::MaterializationError *>(&error))
+          diagnostic.source = typed->sourceNode();
+        debugUI.addDiagnostic(std::move(diagnostic));
+        diagnostics = error.what();
+        debugUI.status =
+            "Active graph recording failed; editor recovery view is active.";
+        if (!recovery)
+          prepareRecovery();
+        activeFailed = true;
+        throw RecordingCancelled(diagnostics);
+      }
+    }
     // Swapchain usage is applied on the next acquire, after this frame records.
     if (requested)
       prepare();
@@ -284,34 +382,10 @@ struct GraphEditor::Impl {
       if (ImGui::Button("Untangle")) {
         ui.untangle();
       }
-      ImGui::SameLine();
-      ImGui::Checkbox("Source MLIR", &showSource);
-      ImGui::SameLine();
-      ImGui::Checkbox("Compiled MLIR", &showFinal);
       ImGui::TextDisabled("F1: switch between editor and original scene");
-      if (!diagnostics.empty()) {
-        ImGui::TextWrapped("%s", diagnostics.c_str());
-        if (ImGui::Button("Focus diagnostic node")) {
-          auto offset = diagnostics.find("editor.node.");
-          if (offset != std::string::npos) {
-            offset += std::string_view("editor.node.").size();
-            EditorID id = 0;
-            std::from_chars(diagnostics.data() + offset,
-                            diagnostics.data() + diagnostics.size(), id);
-            ed::SetCurrentEditor(editor.get());
-            ui.focus(id);
-          }
-        }
-      }
-      ed::SetCurrentEditor(editor.get());
-      ed::Begin("MLIR graph", ImVec2(0, 0));
-      if (ui.draw()) {
+      if (debugUI.drawPanels(ui, editor.get())) {
         changed();
-        diagnostics.clear();
       }
-      ed::End();
-      ui.drawPinTooltip();
-      ed::SetCurrentEditor(nullptr);
     }
     ImGui::End();
     if (ImGui::Begin("Scene preview")) {
@@ -326,18 +400,6 @@ struct GraphEditor::Impl {
         ImGui::TextDisabled("No exported or presented image");
     }
     ImGui::End();
-    if (showSource) {
-      if (ImGui::Begin("Last committed source MLIR", &showSource,
-                       ImGuiWindowFlags_HorizontalScrollbar))
-        ImGui::TextUnformatted(sourceText.c_str());
-      ImGui::End();
-    }
-    if (showFinal) {
-      if (ImGui::Begin("Compiled MLIR and resource plan", &showFinal,
-                       ImGuiWindowFlags_HorizontalScrollbar))
-        ImGui::TextUnformatted(finalText.c_str());
-      ImGui::End();
-    }
   }
   void validationEdit(unsigned step) {
     if (step == 0) {
@@ -425,6 +487,13 @@ struct GraphEditor::Impl {
           texture.format != VK_FORMAT_R8G8B8A8_UNORM)
         throw std::runtime_error(
             "named default graph outputs do not match their runtime metadata");
+      prepareRecovery();
+      activeFailed = true;
+      requested = true;
+    } else if (step == 8 && (validationRecoveryFrames != 1 || activeFailed ||
+                             candidate || validationPromotions < 7)) {
+      throw std::runtime_error(
+          "editor recovery view did not reapply the source graph");
     }
   }
 };
