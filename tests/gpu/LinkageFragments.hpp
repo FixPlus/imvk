@@ -1,7 +1,8 @@
 #pragma once
 #include <array>
 // Project example fragments compiled by the pinned linkage-enabled compiler.
-// Sources: examples/shaders/general.vert and examples/shaders/box.gm.vert.
+// Sources: utils/shaders/general.vert and
+// tools/graph_editor/shaders/box.gm.vert.
 namespace imvk::test {
 inline constexpr std::array<unsigned, 203> generalVertex{
     0x07230203, 0x00010000, 0x00080008, 0x00000013, 0x00000000, 0x00020011,

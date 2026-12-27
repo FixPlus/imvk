@@ -382,11 +382,10 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
     width = (std::max)(width, ImGui::GetFontSize() * 20);
   if (isFormatConstant(node)) {
     auto value = formatValue(node);
-    width = (std::max)(width, ImGui::CalcTextSize(
-                                  string_VkFormat(static_cast<VkFormat>(value)))
-                                      .x +
-                                  ImGui::GetFrameHeight() +
-                                  ImGui::GetStyle().FramePadding.x * 2);
+    width = (std::max)(
+        width,
+        ImGui::CalcTextSize(string_VkFormat(static_cast<VkFormat>(value))).x +
+            ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2);
   } else if (auto symbol = mlir::dyn_cast_or_null<mlir::FlatSymbolRefAttr>(
                  node.attributes.get("callee")))
     width = (std::max)(width,

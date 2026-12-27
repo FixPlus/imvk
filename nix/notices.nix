@@ -25,17 +25,17 @@ let
     (source "GLM" glm [ "copying.txt" ])
     (source "Vulkan-Utility-Libraries" vulkan-utility-libraries [ "LICENSE*" ])
     { name = "Dear-ImGui"; version = "e0537bf72bd6da11a62b47020fd97cf5da0e3110";
-      source = "${../examples/external/imgui/LICENSE.txt}"; filename = "LICENSE.txt"; }
+      source = "${../utils/external/imgui/LICENSE.txt}"; filename = "LICENSE.txt"; }
     { name = "imgui-node-editor"; version = "dc25ac43ac42d74089acbe599727030da3730e80";
-      source = "${../examples/external/imgui-node-editor/LICENSE}"; filename = "LICENSE"; }
+      source = "${../utils/external/imgui-node-editor/LICENSE}"; filename = "LICENSE"; }
     { name = "tinygltf"; version = "0d9ce1a9561688c6c6e7471430d15a50a0b15f1a";
-      source = "${../examples/external/tinygltf/LICENSE}"; filename = "LICENSE"; }
+      source = "${../utils/external/tinygltf/LICENSE}"; filename = "LICENSE"; }
     { name = "tinygltf-json-attributions"; version = "tinygltf-pinned-source";
-      source = "${../examples/external/tinygltf/tinygltf_json_c.h}";
+      source = "${../utils/external/tinygltf/tinygltf_json_c.h}";
       filename = "tinygltf_json_c.h";
       section = "first-comment"; }
     { name = "stb_image"; version = "2.28";
-      source = "${../examples/common/stb_image.h}"; filename = "stb_image.h"; section = "stb"; }
+      source = "${../utils/stb_image.h}"; filename = "stb_image.h"; section = "stb"; }
   ];
   manifest = writeText "imvk-notice-sources.json" (builtins.toJSON entries);
 in runCommand "imvk-third-party-notices" {

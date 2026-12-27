@@ -1,11 +1,11 @@
 [submodule "external/imgui"]
-	path = examples/external/imgui
+	path = utils/external/imgui
 	url = https://github.com/ocornut/imgui.git
 [submodule "examples/external/imgui-node-editor"]
-	path = examples/external/imgui-node-editor
+	path = utils/external/imgui-node-editor
 	url = https://github.com/FixPlus/imgui-node-editor.git
 	branch = 0.9.3
 [submodule "examples/external/tinygltf"]
-	path = examples/external/tinygltf
+	path = utils/external/tinygltf
 	url = https://github.com/FixPlus/tinygltf.git
 	branch = release

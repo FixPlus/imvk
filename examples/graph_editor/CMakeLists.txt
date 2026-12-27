@@ -1,3 +1,0 @@
-add_executable(graph_editor main.cpp)
-
-target_link_libraries(graph_editor PUBLIC imvk_examples_lib)
