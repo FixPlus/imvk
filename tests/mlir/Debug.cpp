@@ -18,9 +18,9 @@ std::string_view line(const std::string &text, unsigned number) {
   return result.substr(0, result.find('\n'));
 }
 TEST(GraphDebug, PrintedLocationsMatchPlainIRAndKeepDetachedData) {
-  mlir::MLIRContext context;
   Compilation inspection;
   {
+    mlir::MLIRContext context;
     ir::GraphBuilder builder(context);
     auto image =
         builder.makeImage(builder.extent({16, 8, 1}), builder.format(37));
@@ -52,6 +52,63 @@ TEST(GraphDebug, PrintedLocationsMatchPlainIRAndKeepDetachedData) {
   ASSERT_EQ(inspection.resources.size(), 1u);
   EXPECT_EQ(inspection.resources[0].estimatedBytes, 16u * 8 * 4);
   EXPECT_EQ(inspection.knownOwnedBytes, 16u * 8 * 4);
+}
+TEST(GraphDebug, CompiledPinsKeepWorkloadSemanticsAndDetachedTypeInformation) {
+  Compilation inspection;
+  {
+    mlir::MLIRContext context;
+    ir::GraphBuilder source(context);
+    auto image = [&] {
+      return source.makeImage(source.extent({16, 8, 1}), source.format(37));
+    };
+    auto a = image(), b = image(), sampled = image();
+    auto external = source.declareWorkload(
+        "semantic", {ir::WorkloadKind::compute,
+                     {},
+                     {ir::storageImage(true), ir::storageImage(true),
+                      ir::sampledImage(0x20)},
+                     {1, 0}});
+    ASSERT_TRUE(mlir::succeeded(external));
+    auto outputs = source.call(*external, {a, b, sampled});
+    ASSERT_TRUE(mlir::succeeded(outputs));
+    ASSERT_TRUE(mlir::succeeded(
+        source.setOutputs({{"a", (*outputs)[1]}, {"b", (*outputs)[0]}})));
+    auto compiled = graph::compile(source.module());
+    ASSERT_TRUE(mlir::succeeded(compiled));
+    inspection = inspect(compiled->module());
+  }
+  bool found = false;
+  for (const auto &node : inspection.nodes) {
+    for (const auto &pin : node.inputs) {
+      EXPECT_FALSE(pin.type.empty());
+      EXPECT_EQ(pin.label.find(pin.type), std::string::npos);
+      if (pin.storage) {
+        EXPECT_EQ(pin.kind, ValueKind::image);
+        EXPECT_NE(pin.label.find("[S" + std::to_string(*pin.storage) + "]"),
+                  std::string::npos);
+      }
+    }
+    if (node.operation == "imvk.make_image") {
+      EXPECT_EQ(node.inputs[0].kind, ValueKind::extent);
+      EXPECT_EQ(node.inputs[1].kind, ValueKind::format);
+      EXPECT_EQ(node.inputs[2].kind, ValueKind::integer);
+      EXPECT_EQ(node.inputs[4].kind, ValueKind::imageKind);
+    }
+    if (node.operation != "imvk.compute_pass")
+      continue;
+    found = true;
+    auto semantic = [](const Pin &pin) {
+      return pin.label.substr(0, pin.label.find(" [S"));
+    };
+    EXPECT_EQ(semantic(node.inputs[0]), "Storage image 0");
+    EXPECT_EQ(semantic(node.inputs[1]), "Storage image 1");
+    EXPECT_EQ(semantic(node.inputs[2]), "Sampled image");
+    EXPECT_EQ(semantic(node.outputs[0]), "Storage image 1");
+    EXPECT_EQ(semantic(node.outputs[1]), "Storage image 0");
+    EXPECT_EQ(node.outputs[0].storage, node.inputs[1].storage);
+    EXPECT_EQ(node.outputs[1].storage, node.inputs[0].storage);
+  }
+  EXPECT_TRUE(found);
 }
 TEST(GraphDebug, IncompleteInputDiagnosticMapsToExactDraftNode) {
   mlir::MLIRContext context;
