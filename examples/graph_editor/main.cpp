@@ -685,7 +685,7 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
   // Create presentable window and it's surface. This will be used as
   // swapchain factory.
   imvk::examples::WindowSettings windowSettings{
-      .title = "Hello world", .width = 800, .height = 600};
+      .title = "Graph Editor", .width = 1400, .height = 900};
   imvk::examples::Window window{windowSettings, imvkDevice.get().parent()};
 
   // Create instance of imvk context.
@@ -819,7 +819,7 @@ int main(int argc, char **argv) try {
             "--smoke-frames requires a count from 1 to 10000");
     } else if (argument == "--help") {
       std::cout
-          << "Usage: hello_world [--check-assets] [--smoke-frames N] "
+          << "Usage: graph_editor [--check-assets] [--smoke-frames N] "
              "[--smoke-editor] "
              "[--scene NAME|FILE.gltf|FILE.glb]\n"
              "IMVK_ASSET_ROOT overrides the installed share/imvk directory.\n"
@@ -854,6 +854,6 @@ int main(int argc, char **argv) try {
 
   return ret;
 } catch (const std::exception &error) {
-  std::cerr << "hello_world: " << error.what() << '\n';
+  std::cerr << "graph_editor: " << error.what() << '\n';
   return 1;
 }

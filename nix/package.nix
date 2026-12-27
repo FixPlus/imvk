@@ -71,9 +71,9 @@ stdenv.mkDerivation {
     runHook postCheck
   '';
   postFixup = lib.optionalString enableExamples ''
-    wrapProgram "$out/bin/hello_world" --set-default IMVK_ASSET_ROOT "$out/share/imvk"
+    wrapProgram "$out/bin/graph_editor" --set-default IMVK_ASSET_ROOT "$out/share/imvk"
     cd "$TMPDIR"
-    "$out/bin/hello_world" --check-assets
+    "$out/bin/graph_editor" --check-assets
   '' + ''
     python3 ${./scripts/native-manifest.py} "$out"
   '';

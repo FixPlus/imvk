@@ -258,9 +258,6 @@ void GraphDebugUI::drawCode(const graph::debug::Source &source, bool final) {
 void GraphDebugUI::drawCompiled() {
   ImGui::TextDisabled("Read only | blue: source | teal: storage | amber: "
                       "barrier | purple: transfer");
-  if (ImGui::Button("Fit compiled graph"))
-    layoutCompiled = true;
-  ImGui::SameLine();
   ImGui::TextDisabled("Image edges carry physical storage IDs [S#].");
   ed::SetCurrentEditor(compiledEditor);
   ed::Begin("Compiled graph", ImVec2(0, 0));
@@ -381,8 +378,12 @@ void GraphDebugUI::drawCompiled() {
                           ImVec2(columns[ranks[i]], lanes[ranks[i]]));
       lanes[ranks[i]] += ed::GetNodeSize(handles[i].node).y + 55;
     }
-    ed::NavigateToContent(0);
     layoutCompiled = false;
+    fitCompiled = true;
+  }
+  if (fitCompiled) {
+    ed::NavigateToContent(0);
+    fitCompiled = false;
   }
   if (focusCompiled && selectedOperation &&
       *selectedOperation < handles.size()) {
@@ -583,7 +584,22 @@ void GraphDebugUI::drawRuntime() {
     ImGui::EndTable();
   }
 }
-bool GraphDebugUI::drawPanels(GraphEditorUI &ui, ed::EditorContext *editor) {
+bool GraphDebugUI::drawPanels(GraphEditorUI &ui, ed::EditorContext *editor,
+                              const std::function<void()> &preview,
+                              const std::function<void()> &toolbar,
+                              const std::function<void()> &previewControls) {
+  // Materialization (including swapchain resize) recreates the GUI context.
+  // Keep the user's tabs in the workspace, outside that disposable context.
+  bool restoreTabs = ImGui::GetFrameCount() == 1;
+  int inspectorTab = requestDiagnostics ? 0
+                     : restoreTabs      ? activeInspectorTab
+                                        : -1;
+  if (restoreTabs) {
+    if (requestCodeTab < 0)
+      requestCodeTab = activeCodeTab;
+    if (requestGraphTab < 0)
+      requestGraphTab = activeGraphTab;
+  }
   bool edited = false;
   auto available = ImGui::GetContentRegionAvail();
   float top = (std::max)(1.0F, available.y * (1 - bottomRatio) - 6);
@@ -597,6 +613,7 @@ bool GraphDebugUI::drawPanels(GraphEditorUI &ui, ed::EditorContext *editor) {
                 requestCodeTab == 0 ? ImGuiTabItemFlags_SetSelected : 0)) {
           if (requestCodeTab == 0)
             requestCodeTab = -1;
+          activeCodeTab = 0;
           drawCode(sourceIR, false);
           ImGui::EndTabItem();
         }
@@ -605,6 +622,7 @@ bool GraphDebugUI::drawPanels(GraphEditorUI &ui, ed::EditorContext *editor) {
                 requestCodeTab == 1 ? ImGuiTabItemFlags_SetSelected : 0)) {
           if (requestCodeTab == 1)
             requestCodeTab = -1;
+          activeCodeTab = 1;
           drawCode(compiled.ir, true);
           ImGui::EndTabItem();
         }
@@ -617,44 +635,84 @@ bool GraphDebugUI::drawPanels(GraphEditorUI &ui, ed::EditorContext *editor) {
     ImGui::SameLine(0, 4);
     if (ImGui::BeginChild("Graph panel", ImVec2(0, 0),
                           ImGuiChildFlags_Borders)) {
-      if (ImGui::BeginTabBar("Graph tabs")) {
-        if (ImGui::BeginTabItem(
-                "Editable source", nullptr,
-                requestGraphTab == 0 ? ImGuiTabItemFlags_SetSelected : 0)) {
-          if (requestGraphTab == 0)
-            requestGraphTab = -1;
-          ed::SetCurrentEditor(editor);
-          if (selectedDiagnostic && selectedSource)
-            ui.highlight(selectedSource,
-                         diagnostics[*selectedDiagnostic].operand);
+      float footer = ImGui::GetFrameHeightWithSpacing();
+      if (ImGui::BeginChild("Graph views", ImVec2(0, -footer))) {
+        if (ImGui::BeginTabBar("Graph tabs")) {
+          if (ImGui::BeginTabItem(
+                  "Editable source", nullptr,
+                  requestGraphTab == 0 ? ImGuiTabItemFlags_SetSelected : 0)) {
+            if (requestGraphTab == 0)
+              requestGraphTab = -1;
+            activeGraphTab = 0;
+            ed::SetCurrentEditor(editor);
+            if (selectedDiagnostic && selectedSource)
+              ui.highlight(selectedSource,
+                           diagnostics[*selectedDiagnostic].operand);
+            else
+              ui.highlight(0);
+            ed::Begin("MLIR graph", ImVec2(0, 0));
+            if (ui.draw()) {
+              status = "Draft changed; diagnostics and compiled graph refer to "
+                       "the last Apply.";
+              clearSelection();
+              // The caller observes this through the existing draw return path.
+              edited = true;
+            }
+            if (focusSource) {
+              ui.focus(selectedSource);
+              focusSource = false;
+            }
+            ed::End();
+            ui.drawPinTooltip();
+            ed::SetCurrentEditor(nullptr);
+            ImGui::EndTabItem();
+          }
+          if (ImGui::BeginTabItem(
+                  "Compiled graph", nullptr,
+                  requestGraphTab == 1 ? ImGuiTabItemFlags_SetSelected : 0)) {
+            if (requestGraphTab == 1)
+              requestGraphTab = -1;
+            activeGraphTab = 1;
+            drawCompiled();
+            ImGui::EndTabItem();
+          }
+          if (ImGui::BeginTabItem(
+                  "Scene preview", nullptr,
+                  requestGraphTab == 2 ? ImGuiTabItemFlags_SetSelected : 0)) {
+            if (requestGraphTab == 2)
+              requestGraphTab = -1;
+            activeGraphTab = 2;
+            if (preview)
+              preview();
+            else
+              ImGui::TextDisabled("No exported or presented image");
+            ImGui::EndTabItem();
+          }
+          ImGui::EndTabBar();
+        }
+      }
+      ImGui::EndChild();
+      if (toolbar) {
+        toolbar();
+        ImGui::SameLine();
+      }
+      if (activeGraphTab == 2) {
+        if (previewControls)
+          previewControls();
+      } else {
+        if (ImGui::Button("Untangle")) {
+          if (activeGraphTab == 0)
+            ui.untangle();
           else
-            ui.highlight(0);
-          ed::Begin("MLIR graph", ImVec2(0, 0));
-          if (ui.draw()) {
-            status = "Draft changed; diagnostics and compiled graph refer to "
-                     "the last Apply.";
-            clearSelection();
-            // The caller observes this through the existing draw return path.
-            edited = true;
-          }
-          if (focusSource) {
-            ui.focus(selectedSource);
-            focusSource = false;
-          }
-          ed::End();
-          ui.drawPinTooltip();
-          ed::SetCurrentEditor(nullptr);
-          ImGui::EndTabItem();
+            layoutCompiled = true;
         }
-        if (ImGui::BeginTabItem(
-                "Compiled graph", nullptr,
-                requestGraphTab == 1 ? ImGuiTabItemFlags_SetSelected : 0)) {
-          if (requestGraphTab == 1)
-            requestGraphTab = -1;
-          drawCompiled();
-          ImGui::EndTabItem();
+        ImGui::SameLine();
+        if (ImGui::Button("Fit")) {
+          if (activeGraphTab == 0)
+            ui.fit();
+          else
+            fitCompiled = true;
         }
-        ImGui::EndTabBar();
       }
     }
     ImGui::EndChild();
@@ -665,21 +723,31 @@ bool GraphDebugUI::drawPanels(GraphEditorUI &ui, ed::EditorContext *editor) {
                         ImGuiChildFlags_Borders)) {
     if (ImGui::BeginTabBar("Inspector tabs")) {
       if (ImGui::BeginTabItem("Diagnostics", nullptr,
-                              requestDiagnostics ? ImGuiTabItemFlags_SetSelected
-                                                 : 0)) {
+                              inspectorTab == 0 ? ImGuiTabItemFlags_SetSelected
+                                                : 0)) {
         requestDiagnostics = false;
+        activeInspectorTab = 0;
         drawDiagnostics();
         ImGui::EndTabItem();
       }
-      if (ImGui::BeginTabItem("Compilation / resources")) {
+      if (ImGui::BeginTabItem("Compilation / resources", nullptr,
+                              inspectorTab == 1 ? ImGuiTabItemFlags_SetSelected
+                                                : 0)) {
+        activeInspectorTab = 1;
         drawCompilation();
         ImGui::EndTabItem();
       }
-      if (ImGui::BeginTabItem("Runtime")) {
+      if (ImGui::BeginTabItem("Runtime", nullptr,
+                              inspectorTab == 2 ? ImGuiTabItemFlags_SetSelected
+                                                : 0)) {
+        activeInspectorTab = 2;
         drawRuntime();
         ImGui::EndTabItem();
       }
-      if (ImGui::BeginTabItem("Selected operation")) {
+      if (ImGui::BeginTabItem("Selected operation", nullptr,
+                              inspectorTab == 3 ? ImGuiTabItemFlags_SetSelected
+                                                : 0)) {
+        activeInspectorTab = 3;
         if (selectedOperation && *selectedOperation < compiled.nodes.size()) {
           const auto &node = compiled.nodes[*selectedOperation];
           ImGui::Text("Compiled operation %zu | source node %llu | line %u:%u",

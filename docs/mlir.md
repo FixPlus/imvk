@@ -401,8 +401,8 @@ glslang fork. The Nix package supplies matching tools and complete example data:
 
 ```sh
 nix build .#imvk-examples -L --no-write-lock-file
-result/bin/hello_world --check-assets
-timeout 90 result/bin/hello_world --smoke-frames 18 --smoke-editor
+result/bin/graph_editor --check-assets
+timeout 90 result/bin/graph_editor --smoke-frames 18 --smoke-editor
 ```
 
 The graph uses named scene/compute declarations and exports `color` and

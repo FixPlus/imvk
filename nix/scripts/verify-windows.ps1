@@ -31,7 +31,7 @@ if ($Sdk) {
   } finally { $env:VSLANG = $previousLanguage }
 }
 if ($Examples) {
-  $exe = Join-Path (Resolve-Path -LiteralPath $Examples).Path 'bin/hello_world.exe'
+  $exe = Join-Path (Resolve-Path -LiteralPath $Examples).Path 'bin/graph_editor.exe'
   $previousAssets = $env:IMVK_ASSET_ROOT
   Remove-Item Env:\IMVK_ASSET_ROOT -ErrorAction SilentlyContinue
   Push-Location $ConsumerBuildRoot

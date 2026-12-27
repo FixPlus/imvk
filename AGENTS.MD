@@ -54,8 +54,8 @@ For SDK-only builds, pass `-DIMVK_BUILD_EXAMPLES=OFF` and
 `-DIMVK_BUILD_SHADERS=OFF`; `BUILD_TESTING` remains independent. Examples install
 their default scene, texture, shader manifest, and binaries under `share/imvk`.
 Use `IMVK_ASSET_ROOT` for an explicit runtime override and
-`hello_world --check-assets` for a no-GPU data check. The ignored local `assets/` directory is
-not a package input. Rendering smoke uses `hello_world --smoke-frames 3` with an
+`graph_editor --check-assets` for a no-GPU data check. The ignored local `assets/` directory is
+not a package input. Rendering smoke uses `graph_editor --smoke-frames 3` with an
 external timeout and requires a suitable Vulkan 1.3 driver and display.
 
 ### Windows/MSVC configuration notes
@@ -142,11 +142,11 @@ old local `assets/` directory are deliberately excluded.
 nix build .#imvk .#imvk-examples .#glslang-linkage -L --no-write-lock-file
 nix flake check -L --no-write-lock-file
 nix build .#imvk-examples --out-link result-examples
-(cd /tmp && /absolute/path/to/imvk/result-examples/bin/hello_world --check-assets)
+(cd /tmp && /absolute/path/to/imvk/result-examples/bin/graph_editor --check-assets)
 ```
 
 The default package, also named `imvk`, installs the Release SDK without GUI or
-shader tools. `imvk-examples` installs `hello_world`, its shaders, a small default
+shader tools. `imvk-examples` installs `graph_editor`, its shaders, a small default
 scene, and its checker texture. `glslang-linkage` is a native build-platform
 compiler from the pinned FixPlus fork. Checks build the individual CPU graph/base cases in
 Release and Debug, installed aggregate/component consumers, and shader linkage
@@ -273,10 +273,10 @@ directory. Linux packages wrap the executable with a default store data root.
 the process working directory is never a resource-location prerequisite.
 
 ```sh
-hello_world --check-assets
-timeout 90 hello_world --smoke-frames 3
-IMVK_ASSET_ROOT=/absolute/data/root hello_world --scene Sponza
-hello_world --scene /absolute/path/to/model.gltf
+graph_editor --check-assets
+timeout 90 graph_editor --smoke-frames 3
+IMVK_ASSET_ROOT=/absolute/data/root graph_editor --scene Sponza
+graph_editor --scene /absolute/path/to/model.gltf
 ```
 
 `--scene NAME` searches `NAME/glTF/NAME.gltf` or `.glb` below the asset root;

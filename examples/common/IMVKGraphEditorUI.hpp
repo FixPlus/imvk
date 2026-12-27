@@ -45,6 +45,7 @@ public:
     positioned.clear();
     navigate = true;
   }
+  void fit() { navigate = true; }
   bool focus(EditorID id);
   void highlight(EditorID id, std::optional<unsigned> operand = std::nullopt) {
     diagnosticNode = id;

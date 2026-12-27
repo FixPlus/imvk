@@ -57,7 +57,7 @@ jobs:
           set -euo pipefail
           nix build .#imvk .#glslang-linkage --no-link --no-write-lock-file -L 2>&1 | tee ci-logs/sdk-compiler.log
           nix build .#imvk-examples --out-link ci-examples --no-write-lock-file -L 2>&1 | tee ci-logs/examples.log
-          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/ci-examples/bin/hello_world" --check-assets) 2>&1 | tee ci-logs/packaged-assets.log
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/ci-examples/bin/graph_editor" --check-assets) 2>&1 | tee ci-logs/packaged-assets.log
       - name: Assert offscreen GPU results with synchronization validation
         run: |
           set -euo pipefail
@@ -96,7 +96,7 @@ jobs:
           VK_DRIVER_FILES="$(find -L "$PWD/ci-mesa/share/vulkan/icd.d" -name '*lvp*.json' -print -quit)"
           test -n "$VK_DRIVER_FILES"
           export VK_DRIVER_FILES
-          export IMVK_CI_EXAMPLE="$PWD/ci-examples/bin/hello_world"
+          export IMVK_CI_EXAMPLE="$PWD/ci-examples/bin/graph_editor"
           export IMVK_CI_LOGS="$PWD/ci-logs"
           # Variables inside this script are expanded by the Nix shell.
           # shellcheck disable=SC2016
