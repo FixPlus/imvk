@@ -20,4 +20,4 @@ git -C "$destination" -c user.name='Migration validation' \
 printf '%s\n' "$destination" > "$root/build/nix-logs/clean-source-location.txt"
 nix flake check "git+file://$destination?submodules=1" --all-systems --no-build
 nix build "git+file://$destination?submodules=1#imvk" \
-  "git+file://$destination?submodules=1#imvk-examples" --no-link -L
+  "git+file://$destination?submodules=1#imvk-tools" --no-link -L

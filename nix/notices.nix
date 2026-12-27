@@ -1,6 +1,6 @@
 { lib, runCommand, python3, writeText, boost191, vulkan-headers,
   vulkan-memory-allocator, vulkan-utility-libraries, spirv-tools, spirv-headers,
-  glfw, glm, vkwSource, vkwVersion ? "0.0.5", enableExamples ? false }:
+  glfw, glm, vkwSource, vkwVersion ? "0.0.5", enableTools ? false }:
 let
   source = name: package: patterns: {
     inherit name patterns;
@@ -20,7 +20,7 @@ let
     (source "Vulkan-Memory-Allocator" vulkan-memory-allocator [ "LICENSE*" ])
     (source "SPIRV-Tools" spirv-tools [ "LICENSE*" "NOTICE*" ])
     (source "SPIRV-Headers" spirv-headers [ "LICENSE*" "NOTICE*" ])
-  ] ++ lib.optionals enableExamples [
+  ] ++ lib.optionals enableTools [
     (source "GLFW" glfw [ "LICENSE*" ])
     (source "GLM" glm [ "copying.txt" ])
     (source "Vulkan-Utility-Libraries" vulkan-utility-libraries [ "LICENSE*" ])

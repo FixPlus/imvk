@@ -52,12 +52,12 @@ jobs:
           nix flake show --no-write-lock-file 2>&1 | tee ci-logs/flake-show.log
           nix flake check --all-systems --no-build --no-write-lock-file 2>&1 | tee ci-logs/evaluation.log
           git diff --exit-code -- flake.lock
-      - name: Build Release SDK, patched compiler and examples
+      - name: Build Release SDK, patched compiler and tools
         run: |
           set -euo pipefail
           nix build .#imvk .#glslang-linkage --no-link --no-write-lock-file -L 2>&1 | tee ci-logs/sdk-compiler.log
-          nix build .#imvk-examples --out-link ci-examples --no-write-lock-file -L 2>&1 | tee ci-logs/examples.log
-          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/ci-examples/bin/graph_editor" --check-assets) 2>&1 | tee ci-logs/packaged-assets.log
+          nix build .#imvk-tools --out-link ci-tools --no-write-lock-file -L 2>&1 | tee ci-logs/tools.log
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/ci-tools/bin/graph_editor" --check-assets) 2>&1 | tee ci-logs/packaged-assets.log
       - name: Assert offscreen GPU results with synchronization validation
         run: |
           set -euo pipefail
@@ -73,7 +73,7 @@ jobs:
           # shellcheck disable=SC2016
           nix develop --no-write-lock-file --command bash -euo pipefail -c '
             cmake -S . -B build/ci-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-              -DBUILD_TESTING=ON -DIMVK_BUILD_EXAMPLES=OFF -DIMVK_BUILD_SHADERS=OFF
+              -DBUILD_TESTING=ON -DIMVK_BUILD_TOOLS=OFF -DIMVK_BUILD_SHADERS=OFF
             cmake --build build/ci-debug --parallel 2
             ctest --test-dir build/ci-debug --output-on-failure --no-tests=error
             cmake --install build/ci-debug --prefix "$PWD/build/ci-sdk"
@@ -96,7 +96,7 @@ jobs:
           VK_DRIVER_FILES="$(find -L "$PWD/ci-mesa/share/vulkan/icd.d" -name '*lvp*.json' -print -quit)"
           test -n "$VK_DRIVER_FILES"
           export VK_DRIVER_FILES
-          export IMVK_CI_EXAMPLE="$PWD/ci-examples/bin/graph_editor"
+          export IMVK_CI_TOOL="$PWD/ci-tools/bin/graph_editor"
           export IMVK_CI_LOGS="$PWD/ci-logs"
           # Variables inside this script are expanded by the Nix shell.
           # shellcheck disable=SC2016
@@ -112,7 +112,7 @@ jobs:
               vulkaninfo > "$IMVK_CI_LOGS/vulkaninfo.txt" 2>&1
               cd "$RUNNER_TEMP"
               export VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT
-              timeout 90 "$IMVK_CI_EXAMPLE" --smoke-frames 18 --smoke-editor
+              timeout 90 "$IMVK_CI_TOOL" --smoke-frames 18 --smoke-editor
             ' 2>&1 | tee ci-logs/render.log
           if grep -E '\[(ERROR|WARNING)\]' ci-logs/render.log; then exit 1; fi
       - name: Report rendering evidence
@@ -158,19 +158,19 @@ jobs:
           echo '6f7bf206efb54cd4941fb274930dbc74fdfc16fcb06757ef261c8d7d69cfd60e  /tmp/install-nix' | sha256sum --check
           sh /tmp/install-nix --daemon --yes
           echo /nix/var/nix/profiles/default/bin >> "$GITHUB_PATH"
-      - name: Build the exact SDK, example and test artifacts
+      - name: Build the exact SDK, tool and test artifacts
         run: |
           set -euo pipefail
           mkdir -p ci-logs ci-artifacts
           nix flake metadata --impure --json --no-write-lock-file > ci-logs/flake-metadata.json
           nix flake show --impure --no-write-lock-file 2>&1 | tee ci-logs/cross-outputs.log
           nix build --impure --no-write-lock-file -L .#imvk-windows-msvc-dist --out-link ci-sdk-dist 2>&1 | tee ci-logs/cross-sdk.log
-          nix build --impure --no-write-lock-file -L .#imvk-examples-windows-msvc-dist --out-link ci-examples-dist 2>&1 | tee ci-logs/cross-examples.log
+          nix build --impure --no-write-lock-file -L .#imvk-tools-windows-msvc-dist --out-link ci-tools-dist 2>&1 | tee ci-logs/cross-tools.log
           nix build --impure --no-write-lock-file -L '.#imvk-windows-msvc^tests' --out-link ci-tests 2>&1 | tee ci-logs/cross-tests.log
           nix flake check --impure --no-write-lock-file -L 2>&1 | tee ci-logs/cross-checks.log
-          cp ci-sdk-dist/*.zip ci-examples-dist/*.zip ci-artifacts/
+          cp ci-sdk-dist/*.zip ci-tools-dist/*.zip ci-artifacts/
           cp ci-sdk-dist/manifest.json ci-artifacts/sdk-manifest.json
-          cp ci-examples-dist/manifest.json ci-artifacts/examples-manifest.json
+          cp ci-tools-dist/manifest.json ci-artifacts/tools-manifest.json
           cp -RL ci-tests ci-artifacts/imvk-tests
           python3 - <<'PY'
           from pathlib import Path
@@ -235,11 +235,11 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'MSVC developer environment failed' }
             $moved = Join-Path $env:RUNNER_TEMP 'imvk-relocated-validation'
             Expand-Archive cross-artifacts/imvk-sdk-windows-x64.zip (Join-Path $moved sdk)
-            Expand-Archive cross-artifacts/imvk-examples-windows-x64.zip (Join-Path $moved examples)
+            Expand-Archive cross-artifacts/imvk-tools-windows-x64.zip (Join-Path $moved tools)
             Expand-Archive cross-artifacts/imvk-tests-windows-x64.zip (Join-Path $moved tests)
             & (Join-Path $moved 'tests/imvk-tests/verify-windows.ps1') `
               -Sdk (Join-Path $moved 'sdk/imvk-sdk') `
-              -Examples (Join-Path $moved 'examples/imvk-examples')
+              -Tools (Join-Path $moved 'tools/imvk-tools')
             if ($LASTEXITCODE -ne 0) { throw 'Native Windows verification failed' }
             'Graph tests, MSVC consumers and data lookup passed. Graphical rendering remains a separate driver/display gate.' >> $env:GITHUB_STEP_SUMMARY
           } finally { Stop-Transcript }
@@ -263,17 +263,17 @@ jobs:
         with:
           name: imvk-windows-x64-cross-artifacts
           path: cross-artifacts
-      - name: Execute cross-built example on an interactive Vulkan desktop
+      - name: Execute cross-built tool on an interactive Vulkan desktop
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           Start-Transcript -Path windows-render.log
           try {
             $deployment = Join-Path $env:RUNNER_TEMP ('imvk-render-' + [guid]::NewGuid())
-            Expand-Archive cross-artifacts/imvk-examples-windows-x64.zip (Join-Path $deployment examples)
+            Expand-Archive cross-artifacts/imvk-tools-windows-x64.zip (Join-Path $deployment tools)
             Expand-Archive cross-artifacts/imvk-tests-windows-x64.zip (Join-Path $deployment tests)
             & (Join-Path $deployment 'tests/imvk-tests/verify-windows.ps1') `
-              -Examples (Join-Path $deployment 'examples/imvk-examples') -Render
+              -Tools (Join-Path $deployment 'tools/imvk-tools') -Render
             if ($LASTEXITCODE -ne 0) { throw 'Packaged rendering failed' }
           } finally { Stop-Transcript }
       - name: Retain Windows rendering evidence

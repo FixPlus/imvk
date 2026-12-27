@@ -1,4 +1,4 @@
-"""Inventory a finished Nix-store SDK/example after stripping and wrapping."""
+"""Inventory a finished Nix-store SDK/tools package after stripping and wrapping."""
 import hashlib
 import json
 from pathlib import Path
@@ -16,7 +16,7 @@ manifest = {
     "configuration": metadata["configuration"], "build": metadata,
     "nix_dependencies": propagated.read_text().split() if propagated.exists() else [],
     "external_requirements": (["Vulkan 1.3 driver", "GLFW-compatible display"]
-                              if metadata["pname"] == "imvk-examples" else []),
+                              if metadata["pname"] == "imvk-tools" else []),
     "sha256": {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                for p in files},
 }

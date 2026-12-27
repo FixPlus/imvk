@@ -1,12 +1,12 @@
 { lib, stdenvNoCC, cmake, ninja, python3, writeText, llvmPackages, llvmPackages_21, windows, boost191, gtest,
   vulkan-headers, vulkan-utility-libraries, glm, glfw, callPackage, vkw, vkwSource, glslang-linkage,
   llvmMlirWindows, filecheckWindows,
-  sourceRevision ? "uncommitted-source", enableExamples ? false }:
+  sourceRevision ? "uncommitted-source", enableTools ? false }:
 let
   version = "0.1.0";
   inherit (vkw) toolchain;
   glfwMsvc = callPackage ./glfw-windows-msvc.nix { inherit toolchain glfw; };
-  notices = callPackage ./notices.nix { inherit vkwSource enableExamples; vkwVersion = vkw.version; };
+  notices = callPackage ./notices.nix { inherit vkwSource enableTools; vkwVersion = vkw.version; };
   args = [
     "-DCMAKE_TOOLCHAIN_FILE=${toolchain}" "-DCMAKE_BUILD_TYPE=Release"
     "-DCMAKE_INSTALL_LIBDIR=lib" "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL"
@@ -24,21 +24,21 @@ let
     "-DMLIR_DIR=${llvmMlirWindows}/lib/cmake/mlir"
     "-DLLVM_TABLEGEN_EXE=${llvmPackages_21.tblgen}/bin/llvm-tblgen"
     "-DMLIR_TABLEGEN_EXE=${llvmPackages_21.tblgen}/bin/mlir-tblgen"
-  ] ++ lib.optionals enableExamples [
+  ] ++ lib.optionals enableTools [
     "-Dglfw3_DIR=${glfwMsvc}/lib/cmake/glfw3"
     "-Dglm_DIR=${glm}/share/glm"
     "-DIMVK_VULKAN_ENUM_HELPER_INCLUDE_DIR=${lib.getDev vulkan-utility-libraries}/include"
     "-DIMVK_GLSLANG_VALIDATOR=${glslang-linkage}/bin/glslangValidator"
   ];
 in stdenvNoCC.mkDerivation {
-  pname = if enableExamples then "imvk-examples-windows-msvc" else "imvk-windows-msvc";
+  pname = if enableTools then "imvk-tools-windows-msvc" else "imvk-windows-msvc";
   inherit version;
-  src = import ./source.nix { inherit lib enableExamples; };
+  src = import ./source.nix { inherit lib enableTools; };
   outputs = [ "out" "tests" ];
   strictDeps = true;
   nativeBuildInputs = [ cmake ninja python3 llvmPackages.llvm ]
     ++ [ llvmPackages_21.tblgen ]
-    ++ lib.optional enableExamples glslang-linkage;
+    ++ lib.optional enableTools glslang-linkage;
   dontUseCmakeConfigure = true;
   dontUseNinjaBuild = true;
   dontUseNinjaInstall = true;
@@ -48,8 +48,8 @@ in stdenvNoCC.mkDerivation {
     unset CC CXX CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
     cmake -S . -B build-msvc -G Ninja ${lib.escapeShellArgs args} \
       -DCMAKE_INSTALL_PREFIX="$out" -DBUILD_TESTING=ON \
-      ${lib.cmakeBool "IMVK_BUILD_EXAMPLES" enableExamples} \
-      ${lib.cmakeBool "IMVK_BUILD_SHADERS" enableExamples}
+      ${lib.cmakeBool "IMVK_BUILD_TOOLS" enableTools} \
+      ${lib.cmakeBool "IMVK_BUILD_SHADERS" enableTools}
     runHook postConfigure
   '';
   buildPhase = ''
@@ -110,7 +110,7 @@ in stdenvNoCC.mkDerivation {
       };
     })} "$out/share/imvk/build-info/source.json"
     python3 ${./scripts/inspect-pe.py} "$out" "$tests" > "$out/share/imvk/build-info/pe-coff.txt"
-    ${lib.optionalString enableExamples ''
+    ${lib.optionalString enableTools ''
       python3 ${./scripts/inspect-pe.py} ${glfwMsvc} >> "$out/share/imvk/build-info/pe-coff.txt"
     ''}
     cp "$out/share/imvk/build-info/pe-coff.txt" "$tests/pe-coff.txt"

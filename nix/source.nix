@@ -1,10 +1,10 @@
-{ lib, enableExamples ? false }:
+{ lib, enableTools ? false }:
 lib.fileset.toSource {
   root = ../.;
   fileset = lib.fileset.unions ([
     ../CMakeLists.txt ../LICENSE ../cmake ../include ../lib ../tests ../benchmarks
     ../tools/imvk-opt ../tools/generate_format_registry.py
-  ] ++ lib.optionals enableExamples [
+  ] ++ lib.optionals enableTools [
     ../utils/CMakeLists.txt ../tools/graph_editor ../utils/shaders
     (lib.fileset.difference
       (lib.fileset.fileFilter (file: file.hasExt "h" || file.hasExt "hpp" || file.hasExt "cpp" || file.hasExt "in") ../utils)

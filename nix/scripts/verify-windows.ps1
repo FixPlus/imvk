@@ -1,4 +1,4 @@
-param([string]$Sdk, [string]$Examples, [switch]$Render,
+param([string]$Sdk, [string]$Tools, [switch]$Render,
       [string]$ConsumerBuildRoot = $env:TEMP,
       [string]$TestBundle = $PSScriptRoot)
 $ErrorActionPreference = 'Stop'
@@ -30,8 +30,8 @@ if ($Sdk) {
     }
   } finally { $env:VSLANG = $previousLanguage }
 }
-if ($Examples) {
-  $exe = Join-Path (Resolve-Path -LiteralPath $Examples).Path 'bin/graph_editor.exe'
+if ($Tools) {
+  $exe = Join-Path (Resolve-Path -LiteralPath $Tools).Path 'bin/graph_editor.exe'
   $previousAssets = $env:IMVK_ASSET_ROOT
   Remove-Item Env:\IMVK_ASSET_ROOT -ErrorAction SilentlyContinue
   Push-Location $ConsumerBuildRoot
@@ -40,7 +40,7 @@ if ($Examples) {
     if ($Render) {
       $renderRoot = Join-Path $ConsumerBuildRoot ('imvk-render-' + [guid]::NewGuid())
       New-Item -ItemType Directory -Path $renderRoot | Out-Null
-      $metadata = Get-Content -Raw -LiteralPath (Join-Path $Examples 'share/imvk/build-info/source.json') | ConvertFrom-Json
+      $metadata = Get-Content -Raw -LiteralPath (Join-Path $Tools 'share/imvk/build-info/source.json') | ConvertFrom-Json
       $arguments = if ($metadata.mlir) { '--smoke-frames 18 --smoke-editor' } else { '--smoke-frames 3' }
       $cmakeExecutable = $exe.Replace('\', '/')
       @"

@@ -117,7 +117,7 @@ def relocate(root, prefixes):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", nargs="?")
-    parser.add_argument("kind", nargs="?", choices=["sdk", "examples", "tests"])
+    parser.add_argument("kind", nargs="?", choices=["sdk", "tools", "tests"])
     parser.add_argument("version", nargs="?")
     parser.add_argument("--prefix", action="append", default=[])
     parser.add_argument("--verify-archive")
@@ -152,7 +152,7 @@ def main():
             "glslang": "310946e383036c510170fa18f11e69b5a78178de",
         },
         "external_requirements": ["Windows x64", "Visual C++ 2015-2022 Redistributable x64 (/MD)"]
-            + (["Vulkan 1.3 driver and loader", "Interactive desktop"] if args.kind == "examples" else []),
+            + (["Vulkan 1.3 driver and loader", "Interactive desktop"] if args.kind == "tools" else []),
         "sha256": {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                    for p in files(root)},
     }

@@ -13,7 +13,7 @@
       "binaryDir": "${sourceDir}/.plan/build/${presetName}",
       "cacheVariables": {
         "BUILD_TESTING": "ON",
-        "IMVK_BUILD_EXAMPLES": "OFF",
+        "IMVK_BUILD_TOOLS": "OFF",
         "IMVK_BUILD_SHADERS": "OFF"
       }
     },
