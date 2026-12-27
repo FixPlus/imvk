@@ -113,6 +113,63 @@ TEST(EditorDraft, ConnectionsCannotReverseObservableOperationOrder) {
       &context, [](mlir::Diagnostic &) { return mlir::success(); });
   EXPECT_TRUE(mlir::failed(draft.commit()));
 }
+TEST(EditorDraft, NewComputePassesCanBeInsertedBeforeExistingEffects) {
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  auto render = source.declareWorkload(
+      "scene.Offscreen",
+      {ir::WorkloadKind::render, {}, {ir::colorAttachment()}, {0}});
+  auto shuffle = source.declareWorkload(
+      "compute.channel_shuffle",
+      {ir::WorkloadKind::compute, {}, {ir::storageImage(true)}, {0}});
+  ASSERT_TRUE(mlir::succeeded(render));
+  ASSERT_TRUE(mlir::succeeded(shuffle));
+  auto image = source.makeImage(source.extent({16, 8, 1}), source.format(37));
+  auto rendered = source.call(*render, image);
+  ASSERT_TRUE(mlir::succeeded(rendered));
+  auto shuffled = source.call(*shuffle, *rendered);
+  ASSERT_TRUE(mlir::succeeded(shuffled));
+  source.present(source.assumeCompatibleFormat(shuffled->front()));
+  ASSERT_TRUE(
+      mlir::succeeded(source.setOutputs({{"color", shuffled->front()}})));
+  GraphDraft draft(source.module());
+  auto *original = shuffled->front().getDefiningOp();
+  EditorID originalID = 0;
+  for (const auto &node : draft.nodes())
+    if (node.is<ir::ComputePassOp>())
+      originalID = node.id;
+  ASSERT_NE(originalID, 0u);
+  auto input = *draft.find(originalID)->inputs.front();
+  auto inserted = draft.append(*original);
+  ASSERT_TRUE(draft.connect(inserted, 0, input));
+  ASSERT_TRUE(draft.connect(originalID, 0, {inserted, 0}));
+  auto committed = draft.commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  EXPECT_TRUE(mlir::succeeded(graph::compile(**committed)));
+
+  // Insert another pass ahead of both: creation order must not constrain the
+  // new effects, and committing must not freeze their order in this draft.
+  auto earlier = draft.append(*original);
+  ASSERT_TRUE(draft.connect(earlier, 0, input));
+  ASSERT_TRUE(draft.connect(inserted, 0, {earlier, 0}));
+  committed = draft.commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  auto entry = (*committed)->lookupSymbol<mlir::func::FuncOp>("frame");
+  std::vector<EditorID> computeIDs;
+  for (auto call : entry.getOps<ir::ComputePassOp>())
+    computeIDs.push_back(
+        call->getAttrOfType<mlir::IntegerAttr>("imvk.editor_id").getInt());
+  EXPECT_EQ(computeIDs, (std::vector<EditorID>{earlier, inserted, originalID}));
+  EXPECT_TRUE(mlir::succeeded(graph::compile(**committed)));
+  GraphDraft reopened(**committed);
+  EXPECT_TRUE(mlir::succeeded(reopened.commit()));
+
+  // A real cycle involving an appended effect must still be rejected.
+  ASSERT_TRUE(draft.connect(earlier, 0, {originalID, 0}));
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  EXPECT_TRUE(mlir::failed(draft.commit()));
+}
 TEST(EditorDraft, ConstantEditsCompileWithoutChangingTheOriginalSource) {
   mlir::MLIRContext context;
   ir::GraphBuilder source(context);

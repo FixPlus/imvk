@@ -114,7 +114,11 @@ EditorID GraphDraft::append(mlir::Operation &prototype) {
   auto id = allocateID();
   auto insertion =
       llvm::find_if(m_nodes, [](const auto &node) { return node.terminator; });
-  m_nodes.insert(insertion, describe(prototype, id));
+  auto node = describe(prototype, id);
+  // Only imported effects have an observable source order to preserve. New
+  // effects must be placed by their connections, not by their creation order.
+  node.ordered = false;
+  m_nodes.insert(insertion, std::move(node));
   return id;
 }
 mlir::FailureOr<WorkloadContract>

@@ -27,7 +27,9 @@ struct DraftNode {
   mlir::NamedAttrList attributes;
   std::vector<mlir::Type> operandTypes, resultTypes;
   std::vector<std::optional<DraftPin>> inputs;
-  bool ordered, terminator;
+  // Preserve relative source order for imported observable operations only.
+  bool ordered;
+  bool terminator;
 
   template <typename Op> bool is() const {
     return operation == Op::getOperationName();
