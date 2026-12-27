@@ -52,11 +52,11 @@ def Imvk_DescriptorKind : Imvk_Enum<"DescriptorKind", [
 class Imvk_Attr<string name, string attrMnemonic> : AttrDef<Imvk_Dialect, name> {
   let mnemonic = attrMnemonic;
 }
-// Stable Vulkan format numbers, independent of application pointers/handles.
-// For example #imvk.format<37> is VK_FORMAT_R8G8B8A8_UNORM.
+// Store stable format identity internally; text uses semantic descriptions or
+// an explicit enum name for vendor encodings.
 def Imvk_FormatAttr : Imvk_Attr<"Format", "format"> {
   let parameters = (ins "uint32_t":$value);
-  let assemblyFormat = "`<` $value `>`";
+  let hasCustomAssemblyFormat = 1;
   let genVerifyDecl = 1;
 }
 def Imvk_ChannelConstraintAttr : Imvk_Attr<"ChannelConstraint", "channel"> {

@@ -173,10 +173,10 @@ void Runtime::addHostOperation(mlir::Operation &operation) {
     }
     return;
   }
-  if (auto format = mlir::dyn_cast<ir::FormatConstantOp>(operation)) {
+  if (mlir::isa<ir::FormatOp, ir::FormatExplicitOp>(operation)) {
     m_values.try_emplace(
         result,
-        MatFormat(engine, static_cast<VkFormat>(format.getValue().getValue())));
+        MatFormat(engine, static_cast<VkFormat>(*ir::constantFormat(result))));
     return;
   }
   if (mlir::isa<ir::ScreenExtentOp>(operation)) {

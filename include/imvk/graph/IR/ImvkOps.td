@@ -18,10 +18,19 @@ class Imvk_ImageOp<string mnemonic, list<Trait> traits = []> :
   let results = (outs Imvk_Image:$result);
   let assemblyFormat = "operands attr-dict `:` functional-type(operands, results)";
 }
-def Imvk_FormatConstantOp : Imvk_Op<"format_constant", [Pure, ConstantLike]> {
+def Imvk_FormatOp : Imvk_Op<"format", [Pure, ConstantLike]> {
   let arguments = (ins Imvk_FormatAttr:$value);
   let results = (outs Imvk_Format:$result);
+  let hasCustomAssemblyFormat = 1;
+  let hasVerifier = 1;
+  let hasFolder = 1;
+}
+
+def Imvk_FormatExplicitOp : Imvk_Op<"format_explicit", [Pure, ConstantLike]> {
+  let arguments = (ins StrAttr:$value);
+  let results = (outs Imvk_Format:$result);
   let assemblyFormat = "$value attr-dict";
+  let hasVerifier = 1;
   let hasFolder = 1;
 }
 def Imvk_ScreenExtentOp : Imvk_Op<"screen_extent", [

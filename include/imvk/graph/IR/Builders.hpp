@@ -34,6 +34,7 @@ public:
   mlir::Value integer(uint64_t value);
   mlir::Value kind(ImageKind value);
   mlir::Value format(uint32_t value);
+  mlir::Value formatExplicit(llvm::StringRef name);
   ExtentValue extent(std::array<uint32_t, 3> components,
                      std::optional<ImageKind> kind = std::nullopt);
   ExtentValue screenExtent();

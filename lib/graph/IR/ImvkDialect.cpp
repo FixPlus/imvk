@@ -24,8 +24,12 @@ mlir::Operation *ImvkDialect::materializeConstant(mlir::OpBuilder &builder,
                                                   mlir::Type type,
                                                   mlir::Location location) {
   if (auto format = mlir::dyn_cast<FormatAttr>(value);
-      format && mlir::isa<FormatType>(type))
-    return builder.create<FormatConstantOp>(location, type, format);
+      format && mlir::isa<FormatType>(type)) {
+    if (formatDescription(format.getValue()).empty())
+      return builder.create<FormatExplicitOp>(location, type,
+                                              formatName(format.getValue()));
+    return builder.create<FormatOp>(location, type, format);
+  }
   if (mlir::arith::ConstantOp::isBuildableWith(value, type))
     return builder.create<mlir::arith::ConstantOp>(
         location, type, mlir::cast<mlir::TypedAttr>(value));
@@ -42,7 +46,7 @@ ImvkDialect::verifyOperationAttribute(mlir::Operation *operation,
         !version.getType().isSignlessInteger(32) ||
         version.getInt() != getIRVersion())
       return operation->emitOpError(
-          "requires imvk.ir_version = 1 : i32 on a module");
+          "requires imvk.ir_version = 2 : i32 on a module");
   } else if (name == "imvk.entry") {
     auto entry = mlir::dyn_cast<mlir::func::FuncOp>(operation);
     if (!entry || !mlir::isa<mlir::UnitAttr>(attribute.getValue()) ||

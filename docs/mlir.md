@@ -52,7 +52,7 @@ project for LLVM's configuration probes. Base-only clients use
 
 ## IR conventions
 
-Text modules use `imvk.ir_version = 1 : i32`. `imvk.entry` marks a defined,
+Text modules use `imvk.ir_version = 2 : i32`. `imvk.entry` marks a defined,
 single-block `func.func` with no arguments. Image results require unique,
 nonempty `imvk.export_name` result attributes. The context must outlive every
 module and clone. A clone owns its operations, not its borrowed MLIR context.
@@ -63,22 +63,22 @@ runtime-capable format value. Counts are unsigned interpretations of signless
 `vector<3xi32>` with unsigned components. Their separate `i32` kind is 1, 2, or 3.
 Half-extent operations transform components and preserve the paired kind value.
 
-`#imvk.format<N>` uses the stable Vulkan format number: 37 is
-`VK_FORMAT_R8G8B8A8_UNORM`, 126 is `VK_FORMAT_D32_SFLOAT`. The supported set is
-uncompressed single-plane color or pure depth; stencil is unsupported. Channel
-constraints are ordered R/G/B/A/D/S. A bit width of -1 is unspecified; zero
+Format constants use semantic channel descriptions or explicit Vulkan enum
+names, as described below. Materialized images currently support uncompressed
+single-plane color or pure depth; stencil is unsupported. Channel constraints
+are ordered R/G/B/A/D/S. A bit width of -1 is unspecified; zero
 requires absence, including when a numeric-format constraint is present.
 `#imvk.view<any>` leaves view dimensionality unconstrained; its sentinel is a
 compiler contract value, not a Vulkan image-view enumeration.
 
 ```mlir
-module attributes {imvk.ir_version = 1 : i32} {
+module attributes {imvk.ir_version = 2 : i32} {
   func.func @frame() -> (!imvk.image {imvk.export_name = "color"})
       attributes {imvk.entry} {
     %extent = arith.constant dense<[16, 1, 1]> : vector<3xi32>
     %kind = arith.constant 3 : i32
     %one = arith.constant 1 : i64
-    %format = imvk.format_constant #imvk.format<37>
+    %format = imvk.format <r: unorm8, g: unorm8, b: unorm8, a: unorm8>
     %image = imvk.make_image %extent, %format, %one, %one, %kind
         : (vector<3xi32>, !imvk.format, i64, i64, i32) -> !imvk.image
     return %image : !imvk.image
@@ -96,6 +96,123 @@ after a frozen physical plan without recomputing that plan.
 
 The initial persistence contract is versioned text. MLIR's bytecode container
 does not establish compatibility of future imvk dialect semantics.
+
+## Format constants
+
+Both `imvk.format` and `imvk.format_explicit` produce `!imvk.format` and are
+pure, foldable constants. Each specifies one exact registered format. They do
+not request format selection; `#imvk.format_constraint` retains that role.
+
+```mlir
+%rgba = imvk.format <r: unorm8, g: unorm8, b: unorm8, a: unorm8>
+%srgb = imvk.format <b: srgb8, g: srgb8, r: srgb8, a: unorm8>
+%hdr = imvk.format <r: sfloat16, g: sfloat16, b: sfloat16, a: sfloat16>
+%depth_stencil = imvk.format <d: sfloat32, s: uint8>
+%rgb565 = imvk.format <r: unorm5, g: unorm6, b: unorm5 | pack = 16>
+%rgb9e5 = imvk.format <e: exponent5, b: ufloat9, g: ufloat9, r: ufloat9 | pack = 32>
+%depth24 = imvk.format <x: pad8, d: unorm24 | pack = 32>
+```
+
+Channels `r/g/b/a/d/s` carry a numeric interpretation and a bit width. Omitted
+channels are absent. Numeric interpretations are `unorm`, `snorm`, `uscaled`,
+`sscaled`, `uint`, `sint`, `sfloat`, `ufloat`, and `srgb`, subject to registered
+Vulkan combinations. In sRGB formats alpha remains UNORM. Channel order is
+significant; it is storage order for unpacked color formats and runs from
+most-significant to least-significant bits within each packed word. Host
+endianness determines the byte order of a packed word. `pack = 16` also covers
+multiple consecutive 16-bit words. Packing must be explicit. `x: padN` is an
+unused field; `e: exponentN` is a shared exponent, with the corresponding
+`ufloatN` channel fields describing mantissas. Depth/stencil fields specify
+aspect precision, without promising a physical byte layout.
+
+`|` separates channels from qualifiers. Qualifiers can appear in any order;
+the printer sorts them. MLIR 21 does not provide a semicolon token for custom
+assembly syntax.
+
+Compressed channels omit their widths and specify a compression scheme:
+
+```mlir
+%bc1 = imvk.format <r: unorm, g: unorm, b: unorm | compression = bc1_rgb>
+%bc3 = imvk.format <r: unorm, g: unorm, b: unorm, a: unorm | compression = bc3>
+%astc = imvk.format <r: srgb, g: srgb, b: srgb, a: unorm | compression = astc, block = [6, 6, 1]>
+```
+
+Schemes are `bc1_rgb`, `bc1_rgba`, `bc2`, `bc3`, `bc4`, `bc5`, `bc6h`, `bc7`,
+`etc2_rgb`, `etc2_rgba1`, `etc2_rgba8`, `eac_r11`, `eac_rg11`, and `astc`.
+BC/ETC/EAC derive their fixed 4x4x1 block extent; an explicitly matching extent
+is accepted and omitted when printing. ASTC requires its registered block
+extent, including three-dimensional EXT formats. Channel interpretations must
+match the scheme, for example signed or unsigned float for BC6H.
+
+Multiplanar formats group channels into ordered `plane<...>` descriptions.
+`y/cb/cr` denote Vulkan's G/B/R components in subsampled formats:
+
+```mlir
+%two_plane = imvk.format <
+  plane<y: unorm8>,
+  plane<cb: unorm8, cr: unorm8 | subsample = [2, 2]>
+>
+%three_plane = imvk.format <
+  plane<y: unorm8>,
+  plane<cb: unorm8 | subsample = [2, 2]>,
+  plane<cr: unorm8 | subsample = [2, 2]>
+>
+%ten_bit = imvk.format <
+  plane<y: unorm10, x: pad6 | pack = 16>,
+  plane<cb: unorm10, x: pad6, cr: unorm10, x: pad6 | pack = 16, subsample = [2, 2]>
+>
+%interleaved = imvk.format <y: unorm8, cb: unorm8, y: unorm8, cr: unorm8 | block = [2, 1, 1]>
+```
+
+`subsample = [2, 2]` means half resolution horizontally and vertically. The
+default is `[1, 1]`. Plane order and field order are significant. Interleaved
+single-plane formats describe samples within their texel block, including
+repeated luma samples. Planes cannot be nested.
+
+Vendor encodings use full, case-sensitive enum names:
+
+```mlir
+%vendor = imvk.format_explicit "VK_FORMAT_R16G16_SFIXED5_NV"
+%alias = imvk.format_explicit "VK_FORMAT_A4R4G4B4_UNORM_PACK16_EXT"
+%undefined = imvk.format <undefined>
+```
+
+Explicit names may also name standard formats or registered aliases. Unknown
+names and `VK_FORMAT_MAX_ENUM` are rejected. The undefined sentinel is
+representable but cannot back a materialized image. Neither operation bypasses
+runtime format restrictions or device capability checks. Compressed,
+multiplanar, and stencil descriptions are valid IR even though materializing
+them is currently unsupported.
+
+The attribute spelling reuses the same descriptor:
+`#imvk.format<r: unorm8, g: unorm8, b: unorm8, a: unorm8>`. Folded vendor
+attributes print as `#imvk.format<"VK_FORMAT_R16G16_SFIXED5_NV">`. Folding uses
+the resolved format identity, allowing explicit standard names and aliases to
+canonicalize to semantic constants. Vendor constants remain explicit.
+
+The offline vocabulary is pinned to Vulkan-Headers **v1.4.363**, matching the
+Nix toolchain: every core,
+KHR, and EXT format in that registry has a semantic description; vendor formats
+and aliases are available by name. `lib/graph/IR/FormatRegistry.inc` records the
+source registry SHA-256. To deliberately regenerate it from a local `vk.xml`:
+
+```sh
+python3 tools/generate_format_registry.py /path/to/Vulkan-Headers/registry/vk.xml
+# Check reproducibility without writing:
+python3 tools/generate_format_registry.py /path/to/Vulkan-Headers/registry/vk.xml --check
+```
+
+Normal builds use the checked-in table and need no Python or registry download
+for this feature. When updating the vocabulary, review generated identities,
+aliases and descriptions, then run the exhaustive format round-trip tests.
+
+IR version **2** replaces version 1's numeric `imvk.format_constant
+#imvk.format<N>` syntax. Migrate saved modules to semantic descriptions or
+explicit enum names and change `imvk.ir_version` to `2 : i32`. Version 1 is
+rejected. The independent physical-plan schema (`imvk.planned_version`) remains
+version 1. C++ `GraphBuilder::format(uint32_t)` retains numeric identity input
+but emits semantic or explicit operations; `formatExplicit(StringRef)` accepts
+an enum name.
 
 ## Builders and named workloads
 

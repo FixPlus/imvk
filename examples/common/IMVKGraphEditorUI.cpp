@@ -13,6 +13,15 @@ namespace imvk::examples {
 using ir::editor::DraftNode;
 using ir::editor::EditorID;
 namespace {
+bool isFormatConstant(const DraftNode &node) {
+  return node.is<ir::FormatOp>() || node.is<ir::FormatExplicitOp>();
+}
+uint32_t formatValue(const DraftNode &node) {
+  if (node.is<ir::FormatExplicitOp>())
+    return *ir::formatFromName(
+        mlir::cast<mlir::StringAttr>(node.attributes.get("value")).getValue());
+  return mlir::cast<ir::FormatAttr>(node.attributes.get("value")).getValue();
+}
 std::string typeName(mlir::Type type) {
   std::string result;
   llvm::raw_string_ostream stream(result);
@@ -243,7 +252,7 @@ std::string GraphEditorUI::pinLabel(const DraftNode &node, bool output,
       return "Extent";
     if (node.is<ir::InferImageKindOp>() || node.is<ir::ImageKindOp>())
       return "Image kind";
-    if (node.is<ir::FormatConstantOp>() || node.is<ir::ImageFormatOp>())
+    if (isFormatConstant(node) || node.is<ir::ImageFormatOp>())
       return "Format";
     if (node.is<ir::ImageLayersOp>())
       return "Layers";
@@ -307,13 +316,11 @@ void GraphEditorUI::widget(DraftNode &node, float width) {
         edited = true;
       }
     }
-  } else if (node.is<ir::FormatConstantOp>() || node.attributes.get("callee")) {
-    bool format = node.is<ir::FormatConstantOp>();
+  } else if (isFormatConstant(node) || node.attributes.get("callee")) {
+    bool format = isFormatConstant(node);
     std::string preview =
         format
-            ? string_VkFormat(static_cast<VkFormat>(
-                  mlir::cast<ir::FormatAttr>(node.attributes.get("value"))
-                      .getValue()))
+            ? string_VkFormat(static_cast<VkFormat>(formatValue(node)))
             : mlir::cast<mlir::FlatSymbolRefAttr>(node.attributes.get("callee"))
                   .getValue()
                   .str();
@@ -381,9 +388,8 @@ void GraphEditorUI::popup(DraftNode &node) {
     ImGui::SetNextWindowPos(ImVec2(x, y));
     ImGui::SetNextWindowSize(ImVec2(width, height));
     if (ImGui::BeginPopup("Node choice")) {
-      if (node.is<ir::FormatConstantOp>()) {
-        auto current =
-            mlir::cast<ir::FormatAttr>(node.attributes.get("value")).getValue();
+      if (isFormatConstant(node)) {
+        auto current = formatValue(node);
         ImGui::SetNextItemWidth(-1);
         ImGui::InputText("##Filter", state.filter.data(), state.filter.size());
         if (ImGui::IsItemHovered())
@@ -401,8 +407,17 @@ void GraphEditorUI::popup(DraftNode &node) {
             bool selected = value == current;
             if (ImGui::Selectable(name, selected)) {
               if (!selected) {
-                node.attributes.set(
-                    "value", ir::FormatAttr::get(draft.context(), value));
+                if (ir::formatDescription(value).empty()) {
+                  node.operation =
+                      ir::FormatExplicitOp::getOperationName().str();
+                  node.attributes.set(
+                      "value", mlir::StringAttr::get(draft.context(),
+                                                     ir::formatName(value)));
+                } else {
+                  node.operation = ir::FormatOp::getOperationName().str();
+                  node.attributes.set(
+                      "value", ir::FormatAttr::get(draft.context(), value));
+                }
                 edited = true;
               }
               ImGui::CloseCurrentPopup();
@@ -449,13 +464,12 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
   std::vector<std::string> inputs, outputs;
   float width = ImGui::CalcTextSize(title.c_str()).x;
   bool hasWidget = node.is<mlir::arith::ConstantOp>() ||
-                   node.is<ir::FormatConstantOp>() ||
-                   node.is<ir::BarrierOp>() || node.attributes.get("callee");
+                   isFormatConstant(node) || node.is<ir::BarrierOp>() ||
+                   node.attributes.get("callee");
   if (hasWidget)
     width = (std::max)(width, ImGui::GetFontSize() * 20);
-  if (node.is<ir::FormatConstantOp>()) {
-    auto value =
-        mlir::cast<ir::FormatAttr>(node.attributes.get("value")).getValue();
+  if (isFormatConstant(node)) {
+    auto value = formatValue(node);
     width = (std::max)(
         width,
         ImGui::CalcTextSize(string_VkFormat(static_cast<VkFormat>(value))).x +

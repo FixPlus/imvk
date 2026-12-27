@@ -72,7 +72,7 @@ module {
     %extent = arith.constant dense<[16, 16, 1]> : vector<3xi32>
     %kind = arith.constant 2 : i32
     %one = arith.constant 1 : i64
-    %format = imvk.format_constant #imvk.format<37>
+    %format = imvk.format <r: unorm8, g: unorm8, b: unorm8, a: unorm8>
     %image = imvk.make_image %extent, %format, %one, %one, %kind : (vector<3xi32>, !imvk.format, i64, i64, i32) -> !imvk.image
     // expected-error @+1 {{conflicting writable aliases}}
     %written = imvk.compute_pass @alias(%image, %image) : (!imvk.image, !imvk.image) -> !imvk.image

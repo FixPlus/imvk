@@ -41,11 +41,19 @@ mlir::Value GraphBuilder::kind(ImageKind value) {
       m_location, m_builder.getI32IntegerAttr(static_cast<uint32_t>(value)));
 }
 mlir::Value GraphBuilder::format(uint32_t value) {
-  if (!isSupportedFormat(value))
-    throw std::invalid_argument("unsupported graph image format");
-  return m_builder.create<FormatConstantOp>(
+  if (formatName(value).empty())
+    throw std::invalid_argument("unknown Vulkan format identity");
+  if (formatDescription(value).empty())
+    return formatExplicit(formatName(value));
+  return m_builder.create<FormatOp>(
       m_location, FormatType::get(m_builder.getContext()),
       FormatAttr::get(m_builder.getContext(), value));
+}
+mlir::Value GraphBuilder::formatExplicit(llvm::StringRef name) {
+  if (!formatFromName(name))
+    throw std::invalid_argument("unknown Vulkan format enum name");
+  return m_builder.create<FormatExplicitOp>(
+      m_location, FormatType::get(m_builder.getContext()), name);
 }
 ExtentValue GraphBuilder::extent(std::array<uint32_t, 3> values,
                                  std::optional<ImageKind> imageKind) {

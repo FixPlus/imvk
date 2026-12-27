@@ -5,7 +5,7 @@
 #read_write = #imvk.access<2048, 96, 8, 1>
 #write = #imvk.access<2048, 64, 8, 1>
 #storage = #imvk.descriptor<storage_image, 32, true, #format, #view, #read_write, #write>
-module attributes {imvk.ir_version = 1 : i32} {
+module attributes {imvk.ir_version = 2 : i32} {
   // CHECK: imvk.extern @compute.writer
   imvk.extern @compute.writer : (!imvk.image) -> !imvk.image {kind = "compute", bindings = [#storage], result_bindings = array<i32: 0>}
   imvk.extern @tick : () -> i64 {kind = "host", bindings = [], result_bindings = array<i32>}
@@ -17,7 +17,7 @@ module attributes {imvk.ir_version = 1 : i32} {
     %extent = arith.constant dense<[16, 16, 1]> : vector<3xi32>
     %kind = arith.constant 2 : i32
     %one = arith.constant 1 : i64
-    %format = imvk.format_constant #imvk.format<37>
+    %format = imvk.format <r: unorm8, g: unorm8, b: unorm8, a: unorm8>
     %image = imvk.make_image %extent, %format, %one, %one, %kind : (vector<3xi32>, !imvk.format, i64, i64, i32) -> !imvk.image
     // CHECK: %[[WRITTEN:.*]] = imvk.compute_pass @compute.writer
     %written = imvk.compute_pass @compute.writer(%image) : (!imvk.image) -> !imvk.image
