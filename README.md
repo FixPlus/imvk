@@ -52,7 +52,7 @@ Build and run the example (requires a Vulkan 1.3 driver and display):
 
 ```sh
 nix build .#imvk-examples --out-link result-examples
-./result-examples/bin/hello_world
+./result-examples/bin/graph_editor
 ```
 
 For Windows x64 archives, run in Linux/WSL after accepting the Microsoft SDK terms:

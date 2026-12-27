@@ -3,6 +3,7 @@
 #include "imvk/graph/Debug.hpp"
 #include "imvk/graph/RuntimeStatistics.hpp"
 #include <deque>
+#include <functional>
 #include <mlir/IR/Diagnostics.h>
 
 namespace imvk::examples {
@@ -28,7 +29,10 @@ public:
   void setCompilation(graph::debug::Compilation compilation);
   void addDiagnostic(GraphDiagnostic diagnostic);
   void recordRuntime(const graph::RuntimeStatistics &statistics);
-  bool drawPanels(GraphEditorUI &ui, ax::NodeEditor::EditorContext *editor);
+  bool drawPanels(GraphEditorUI &ui, ax::NodeEditor::EditorContext *editor,
+                  const std::function<void()> &preview = {},
+                  const std::function<void()> &toolbar = {},
+                  const std::function<void()> &previewControls = {});
   void clearSelection();
   bool profiling = true;
   double compilationMilliseconds = 0, materializationMilliseconds = 0;
@@ -48,8 +52,10 @@ private:
   std::optional<size_t> selectedDiagnostic, selectedOperation;
   uint64_t selectedSource = 0;
   bool focusSource = false, focusCompiled = false, layoutCompiled = true;
+  bool fitCompiled = true;
   bool scrollSource = false, scrollCompiled = false;
   int requestCodeTab = -1, requestGraphTab = -1;
+  int activeCodeTab = 0, activeGraphTab = 0, activeInspectorTab = 0;
   bool requestDiagnostics = false;
   float sourceRatio = .32F, bottomRatio = .30F;
   graph::RuntimeStatistics runtime;

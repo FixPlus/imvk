@@ -1,6 +1,8 @@
 #include "IMVKGraphEditor.hpp"
 #include "IMVKGraphDebugUI.hpp"
 #include "IMVKGraphEditorUI.hpp"
+#include "IMVKGraphFileDialog.hpp"
+#include "IMVKGraphSource.hpp"
 #include "imvk/graph/Workloads.hpp"
 
 #include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
@@ -96,8 +98,13 @@ struct GraphEditor::Impl {
   std::unique_ptr<graph::MaterializationContext> active, candidate;
   std::unique_ptr<graph::MaterializationContext> recovery;
   std::string diagnostics, sourceText, finalText, pendingSource, pendingFinal;
-  GraphEditorUI ui{draft, choices};
+  std::unique_ptr<GraphEditorUI> ui =
+      std::make_unique<GraphEditorUI>(draft, choices);
   GraphDebugUI debugUI;
+  GraphFileDialog fileDialog;
+  std::filesystem::path sourceFile;
+  std::optional<std::filesystem::path> selectedFile;
+  std::string fileError;
   bool dirty = false, requested = false, showOriginal = false,
        activeOriginal = false;
   bool candidateOriginal = false, switchKeyDown = false;
@@ -368,36 +375,103 @@ struct GraphEditor::Impl {
       }
     }
     // Swapchain usage is applied on the next acquire, after this frame records.
+    if (selectedFile)
+      processFile();
     if (requested)
       prepare();
   }
+  void processFile() {
+    auto path = std::exchange(selectedFile, std::nullopt).value();
+    std::string messages;
+    mlir::ScopedDiagnosticHandler handler(
+        draft.context(), [&](mlir::Diagnostic &diagnostic) {
+          llvm::raw_string_ostream stream(messages);
+          diagnostic.print(stream);
+          stream << '\n';
+          return mlir::success();
+        });
+    try {
+      if (fileDialog.mode() == GraphFileDialog::Mode::importIR) {
+        // Validate fully before replacing the editable document. The previous
+        // runtime remains available if compilation/materialization fails.
+        auto imported =
+            importGraphSource(path, *draft.context(), draft.entryName());
+        auto nextEditor = makeEditor();
+        auto nextUI = std::make_unique<GraphEditorUI>(draft, choices);
+        draft = std::move(imported);
+        editor = std::move(nextEditor);
+        ui = std::move(nextUI);
+        debugUI.clearSelection();
+        changed();
+        requested = true;
+      } else
+        exportGraphSource(path, draft);
+      sourceFile = std::move(path);
+    } catch (const std::exception &error) {
+      fileError = std::string(error.what()) + "\n" + messages;
+    }
+  }
   void onGui(GraphScene &scene) {
     if (beginGraphEditorHost()) {
-      ImGui::Text("fps %.2f | %zu operations",
-                  environment.window().clock().fps(), draft.nodes().size());
-      ImGui::SameLine();
-      if (ImGui::Button(dirty ? "Apply changes" : "Recompile"))
-        requested = true;
-      ImGui::SameLine();
-      if (ImGui::Button("Untangle")) {
-        ui.untangle();
+      if (ImGui::BeginMenuBar()) {
+        if (ImGui::BeginMenu("File")) {
+          if (ImGui::MenuItem("Import IR..."))
+            fileDialog.open(GraphFileDialog::Mode::importIR, sourceFile);
+          if (ImGui::MenuItem("Export IR..."))
+            fileDialog.open(GraphFileDialog::Mode::exportIR, sourceFile);
+          ImGui::EndMenu();
+        }
+        if (!sourceFile.empty()) {
+          auto name = sourceFile.filename().u8string();
+          ImGui::TextDisabled("%s%s",
+                              reinterpret_cast<const char *>(name.c_str()),
+                              dirty ? " *" : "");
+        }
+        ImGui::EndMenuBar();
       }
-      ImGui::TextDisabled("F1: switch between editor and original scene");
-      if (debugUI.drawPanels(ui, editor.get())) {
+      auto toolbar = [&] {
+        ImGui::Text("fps %.2f | %zu operations",
+                    environment.window().clock().fps(), draft.nodes().size());
+        ImGui::SameLine();
+        if (ImGui::Button(dirty ? "Apply changes" : "Recompile"))
+          requested = true;
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("F1: switch between editor and original scene");
+      };
+      auto preview = [&] {
+        if (scene.resultBuffer()) {
+          GUI::setNoAlpha();
+          if (linearPreview)
+            GUI::filterLinear();
+          auto size = ImGui::GetContentRegionAvail();
+          if (size.x > 0 && size.y > 0)
+            ImGui::Image(scene.resultBuffer(), size);
+          GUI::reset();
+        } else
+          ImGui::TextDisabled("No exported or presented image");
+      };
+      auto previewControls = [&] {
+        ImGui::Checkbox("Linear filtering", &linearPreview);
+      };
+      if (debugUI.drawPanels(*ui, editor.get(), preview, toolbar,
+                             previewControls)) {
         changed();
       }
-    }
-    ImGui::End();
-    if (ImGui::Begin("Scene preview")) {
-      ImGui::Checkbox("Linear filtering", &linearPreview);
-      if (scene.resultBuffer()) {
-        GUI::setNoAlpha();
-        if (linearPreview)
-          GUI::filterLinear();
-        ImGui::Image(scene.resultBuffer(), ImGui::GetContentRegionAvail());
-        GUI::reset();
-      } else
-        ImGui::TextDisabled("No exported or presented image");
+      if (auto path = fileDialog.draw())
+        selectedFile = std::move(*path);
+      if (!fileError.empty()) {
+        if (!ImGui::IsPopupOpen("File error"))
+          ImGui::OpenPopup("File error");
+        if (ImGui::BeginPopupModal("File error", nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize)) {
+          ImGui::TextWrapped("%s", fileError.c_str());
+          if (ImGui::Button("OK")) {
+            fileError.clear();
+            ImGui::CloseCurrentPopup();
+          }
+          ImGui::EndPopup();
+        }
+      }
     }
     ImGui::End();
   }

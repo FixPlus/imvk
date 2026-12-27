@@ -4,7 +4,7 @@ lib.fileset.toSource {
   fileset = lib.fileset.unions ([
     ../CMakeLists.txt ../LICENSE ../cmake ../include ../lib ../tests ../benchmarks ../tools
   ] ++ lib.optionals enableExamples [
-    ../examples/CMakeLists.txt ../examples/common ../examples/hello_world
+    ../examples/CMakeLists.txt ../examples/common ../examples/graph_editor
     ../examples/shaders ../examples/generate_demo_assets.py
     ../examples/external/CMakeLists.txt
     (lib.fileset.difference

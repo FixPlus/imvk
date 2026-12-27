@@ -1,9 +1,12 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "IMVKGraphDebugUI.hpp"
 #include "IMVKGraphEditorUI.hpp"
+#include "IMVKGraphSource.hpp"
 #include "imvk/graph/Compilation.hpp"
 #include "imvk/graph/IR/Builders.hpp"
+#include <chrono>
 #include <cstring>
+#include <fstream>
 #include <gtest/gtest.h>
 #include <imgui_internal.h>
 #include <imgui_node_editor_internal.h>
@@ -69,6 +72,7 @@ public:
 class GraphDebugUITestAccess {
 public:
   static void compiledTab(GraphDebugUI &ui) { ui.requestGraphTab = 1; }
+  static void graphTab(GraphDebugUI &ui, int tab) { ui.requestGraphTab = tab; }
   static void runtimeTab(GraphDebugUI &ui) { ui.requestDiagnostics = false; }
   static size_t history(GraphDebugUI &ui) { return ui.history.size(); }
   static auto &compiled(GraphDebugUI &ui) { return ui.compiled; }
@@ -112,6 +116,10 @@ protected:
   ImVec2 size{1400, 900}, offset{0, 0};
   bool useHost = true, lastEdited = false, auxiliary = false;
   bool captureText = false;
+  bool workspaceToolbar = false, previewControlsDrawn = false,
+       previewFilter = false;
+  ImVec2 footerEnd{};
+  ImRect previewControlRect;
   std::string renderedText;
   unsigned edits = 0;
   void SetUp() override {
@@ -199,7 +207,21 @@ protected:
       if (workspace) {
         if (captureText)
           ImGui::LogToBuffer();
-        lastEdited = workspace->drawPanels(*ui, editor);
+        std::function<void()> toolbar;
+        if (workspaceToolbar)
+          toolbar = [&] {
+            ImGui::Button("Recompile");
+            footerEnd = ImGui::GetItemRectMax();
+          };
+        previewControlsDrawn = false;
+        auto previewControls = [&] {
+          previewControlsDrawn = true;
+          ImGui::Checkbox("Linear filtering", &previewFilter);
+          previewControlRect = {ImGui::GetItemRectMin(),
+                                ImGui::GetItemRectMax()};
+        };
+        lastEdited =
+            workspace->drawPanels(*ui, editor, {}, toolbar, previewControls);
         edits += lastEdited;
         if (captureText) {
           renderedText = GImGui->LogBuffer.c_str();
@@ -907,6 +929,174 @@ TEST_F(GraphEditorUIFrame, WorkspaceKeepsFailedAttemptAndBoundsRuntimeHistory) {
   EXPECT_NE(renderedText.find("CPU recording"), std::string::npos);
   selectTab("Compilation / resources");
   EXPECT_NE(renderedText.find("Known owned image payload"), std::string::npos);
+}
+TEST_F(GraphEditorUIFrame, WorkspaceRestoresAllTabsAfterContextRecreation) {
+  workspace = std::make_unique<GraphDebugUI>();
+  workspace->beginAttempt(graph::debug::source(*draft));
+  settle();
+  auto select = [&](const char *name) {
+    bool found = false;
+    for (int i = 0; i < GImGui->TabBars.GetBufSize(); ++i) {
+      auto *bar = GImGui->TabBars.GetByIndex(i);
+      for (auto &tab : bar->Tabs)
+        if (std::strcmp(ImGui::TabBarGetTabName(bar, &tab), name) == 0) {
+          bar->NextSelectedTabId = tab.ID;
+          found = true;
+        }
+    }
+    EXPECT_TRUE(found);
+    settle();
+  };
+  auto selected = [&](const char *name) {
+    for (int i = 0; i < GImGui->TabBars.GetBufSize(); ++i) {
+      auto *bar = GImGui->TabBars.GetByIndex(i);
+      for (auto &tab : bar->Tabs)
+        if (std::strcmp(ImGui::TabBarGetTabName(bar, &tab), name) == 0)
+          return bar->SelectedTabId == tab.ID;
+    }
+    return false;
+  };
+  for (auto graph : {"Compiled graph", "Scene preview", "Editable source"}) {
+    select("Compiled MLIR");
+    select("Runtime");
+    select(graph);
+    for (auto dimensions : {ImVec2(900, 600), ImVec2(1600, 1000)}) {
+      size = dimensions;
+      // Recreate exactly the disposable UI state replaced by materialization.
+      ImGui::DestroyContext(imgui);
+      initImGui();
+      settle();
+      EXPECT_TRUE(selected("Compiled MLIR"));
+      EXPECT_TRUE(selected("Runtime"));
+      EXPECT_TRUE(selected(graph));
+      EXPECT_EQ(ImGui::FindWindowByName("Scene preview"), nullptr);
+    }
+  }
+}
+TEST_F(GraphEditorUIFrame, FooterControlsTargetActiveGraphAndPreview) {
+  workspace = std::make_unique<GraphDebugUI>();
+  workspaceToolbar = captureText = true;
+  auto committed = draft->commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  auto compiled = graph::compile(**committed);
+  ASSERT_TRUE(mlir::succeeded(compiled));
+  workspace->setCompilation(graph::debug::inspect(compiled->module()));
+  GraphDebugUITestAccess::compiledTab(*workspace);
+  settle();
+  auto *compiledEditor = GraphDebugUITestAccess::editor(*workspace);
+  auto &compiledCanvas =
+      *reinterpret_cast<detail::EditorContext *>(compiledEditor);
+  auto compiledNode = GraphDebugUITestAccess::node(*workspace, 0);
+  const ImVec2 custom{40000, 30000};
+  GraphDebugUITestAccess::position(*workspace, 0, custom);
+  auto sourceNode = find("imvk.make_image");
+  GraphDebugUITestAccess::graphTab(*workspace, 0);
+  settle();
+  ed::SetCurrentEditor(editor);
+  Access::position(*ui, sourceNode, custom);
+  settle();
+  auto button = [&](bool fit) {
+    auto padding = ImGui::GetStyle().FramePadding;
+    float width = ImGui::CalcTextSize("Untangle").x + padding.x * 2;
+    float x = footerEnd.x + ImGui::GetStyle().ItemSpacing.x;
+    if (fit)
+      x += width + ImGui::GetStyle().ItemSpacing.x;
+    return ImVec2(x + 8, footerEnd.y - ImGui::GetFrameHeight() / 2);
+  };
+  auto before = internal().GetView();
+  click(button(true));
+  auto after = internal().GetView();
+  EXPECT_TRUE(before.Scale != after.Scale ||
+              before.Origin.x != after.Origin.x ||
+              before.Origin.y != after.Origin.y);
+  ed::SetCurrentEditor(editor);
+  EXPECT_EQ(ed::GetNodePosition(Access::node(*ui, sourceNode)).x, custom.x);
+  click(button(false));
+  ed::SetCurrentEditor(editor);
+  auto sourcePosition = ed::GetNodePosition(Access::node(*ui, sourceNode));
+  EXPECT_NE(sourcePosition.x, custom.x);
+  ed::SetCurrentEditor(compiledEditor);
+  EXPECT_EQ(ed::GetNodePosition(compiledNode).x, custom.x);
+  GraphDebugUITestAccess::compiledTab(*workspace);
+  settle();
+  before = compiledCanvas.GetView();
+  click(button(true));
+  after = compiledCanvas.GetView();
+  EXPECT_TRUE(before.Scale != after.Scale ||
+              before.Origin.x != after.Origin.x ||
+              before.Origin.y != after.Origin.y);
+  ed::SetCurrentEditor(compiledEditor);
+  EXPECT_EQ(ed::GetNodePosition(compiledNode).x, custom.x);
+  click(button(false));
+  ed::SetCurrentEditor(compiledEditor);
+  EXPECT_NE(ed::GetNodePosition(compiledNode).x, custom.x);
+  ed::SetCurrentEditor(editor);
+  EXPECT_EQ(ed::GetNodePosition(Access::node(*ui, sourceNode)).x,
+            sourcePosition.x);
+  EXPECT_FALSE(previewControlsDrawn);
+  GraphDebugUITestAccess::graphTab(*workspace, 2);
+  settle();
+  EXPECT_TRUE(previewControlsDrawn);
+  EXPECT_GT(previewControlRect.Min.x, footerEnd.x);
+  EXPECT_NEAR(previewControlRect.Max.y, footerEnd.y, 1);
+  EXPECT_EQ(renderedText.find("Untangle"), std::string::npos);
+  EXPECT_EQ(renderedText.find("Fit"), std::string::npos);
+  EXPECT_NE(renderedText.find("Linear filtering"), std::string::npos);
+  EXPECT_EQ(edits, 0u);
+}
+struct GraphSourceFiles {
+  std::filesystem::path directory =
+      std::filesystem::current_path() / ".plan" /
+      ("graph-source-" +
+       std::to_string(
+           std::chrono::steady_clock::now().time_since_epoch().count()));
+  GraphSourceFiles() { std::filesystem::create_directories(directory); }
+  ~GraphSourceFiles() {
+    std::error_code error;
+    std::filesystem::remove_all(directory, error);
+  }
+};
+TEST_F(GraphEditorUIFrame, SourceFilesRoundTripUnappliedDraftEdits) {
+  GraphSourceFiles files;
+  auto file = files.directory / "graph.mlir";
+  auto added = draft->append(*source.integer(123).getDefiningOp());
+  exportGraphSource(file, *draft);
+  auto imported = importGraphSource(file, context);
+  ASSERT_EQ(imported.nodes().size(), draft->nodes().size());
+  ASSERT_NE(imported.find(added), nullptr);
+  EXPECT_EQ(imported.find(added)->attributes.get("value"),
+            draft->find(added)->attributes.get("value"));
+  EXPECT_TRUE(mlir::succeeded(imported.commit()));
+  EXPECT_THROW(
+      exportGraphSource(files.directory / "missing" / "graph.mlir", *draft),
+      std::runtime_error);
+}
+TEST_F(GraphEditorUIFrame, InvalidExportPreservesExistingFile) {
+  GraphSourceFiles files;
+  auto file = files.directory / "graph.mlir";
+  std::ofstream(file) << "original contents";
+  draft->disconnect(find("imvk.make_image"), 0);
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  EXPECT_THROW(exportGraphSource(file, *draft), std::runtime_error);
+  std::ifstream input(file);
+  std::string contents{std::istreambuf_iterator<char>(input), {}};
+  EXPECT_EQ(contents, "original contents");
+}
+TEST_F(GraphEditorUIFrame, InvalidImportPreservesCurrentDraft) {
+  GraphSourceFiles files;
+  auto file = files.directory / "invalid.mlir";
+  auto count = draft->nodes().size();
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  for (auto contents : {"not MLIR", "module {}"}) {
+    std::ofstream(file) << contents;
+    EXPECT_THROW(*draft = importGraphSource(file, context), std::exception);
+    EXPECT_EQ(draft->nodes().size(), count);
+    EXPECT_TRUE(mlir::succeeded(draft->commit()));
+  }
+  EXPECT_THROW(importGraphSource(files.directory / "missing.mlir", context),
+               std::runtime_error);
 }
 TEST_F(GraphEditorUIFrame, CompiledPinsUseSemanticLabelsIconsAndOppositeEdges) {
   using DebugAccess = GraphDebugUITestAccess;
