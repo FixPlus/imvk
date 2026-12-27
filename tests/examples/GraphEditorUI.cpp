@@ -78,6 +78,19 @@ public:
     ui.selectDiagnostic(index);
   }
   static auto *editor(GraphDebugUI &ui) { return ui.compiledEditor; }
+  static ed::NodeId node(GraphDebugUI &ui, size_t index) {
+    return ui.handles.at(index).node;
+  }
+  static ed::PinId pin(GraphDebugUI &ui, size_t index, bool output,
+                       size_t pin) {
+    const auto &handles = ui.handles.at(index);
+    return (output ? handles.outputs : handles.inputs).at(pin);
+  }
+  static void position(GraphDebugUI &ui, size_t index, ImVec2 position) {
+    ed::SetCurrentEditor(ui.compiledEditor);
+    ed::SetNodePosition(ui.handles.at(index).node, position);
+    ui.layoutCompiled = false;
+  }
   static void ratios(GraphDebugUI &ui, float source, float bottom) {
     ui.sourceRatio = source;
     ui.bottomRatio = bottom;
@@ -894,6 +907,110 @@ TEST_F(GraphEditorUIFrame, WorkspaceKeepsFailedAttemptAndBoundsRuntimeHistory) {
   EXPECT_NE(renderedText.find("CPU recording"), std::string::npos);
   selectTab("Compilation / resources");
   EXPECT_NE(renderedText.find("Known owned image payload"), std::string::npos);
+}
+TEST_F(GraphEditorUIFrame, CompiledPinsUseSemanticLabelsIconsAndOppositeEdges) {
+  using DebugAccess = GraphDebugUITestAccess;
+  workspace = std::make_unique<GraphDebugUI>();
+  auto committed = draft->commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  auto compiled = graph::compile(**committed);
+  ASSERT_TRUE(mlir::succeeded(compiled));
+  workspace->setCompilation(graph::debug::inspect(compiled->module()));
+  DebugAccess::compiledTab(*workspace);
+  size = {2400, 1500};
+  settle();
+  auto &model = DebugAccess::compiled(*workspace);
+  size_t image = model.nodes.size(), format = model.nodes.size();
+  for (size_t i = 0; i < model.nodes.size(); ++i) {
+    if (model.nodes[i].operation == "imvk.make_image")
+      image = i;
+    if (model.nodes[i].operation == "imvk.format")
+      format = i;
+    DebugAccess::position(*workspace, i, {-10000, -10000});
+  }
+  ASSERT_LT(image, model.nodes.size());
+  ASSERT_LT(format, model.nodes.size());
+  EXPECT_EQ(model.nodes[image].inputs[0].label, "Extent");
+  EXPECT_EQ(model.nodes[image].inputs[1].label, "Format");
+  EXPECT_EQ(model.nodes[image].inputs[2].label, "Layers");
+  EXPECT_EQ(model.nodes[image].inputs[3].label, "Mips");
+  EXPECT_EQ(model.nodes[image].inputs[4].label, "Image kind");
+  EXPECT_EQ(model.nodes[format].outputs[0].label, "Format");
+  EXPECT_EQ(model.nodes[image].outputs[0].label,
+            "Image [S" +
+                std::to_string(*model.nodes[image].outputs[0].storage) + "]");
+  auto &compiledCanvas = *reinterpret_cast<detail::EditorContext *>(
+      DebugAccess::editor(*workspace));
+  auto checkIcon = [&](auto *pin, const graph::debug::Pin &description,
+                       bool output) {
+    ImRect icon = pin->m_Bounds;
+    if (output)
+      icon.Min.x = icon.Max.x - ImGui::GetTextLineHeight();
+    else
+      icon.Max.x = icon.Min.x + ImGui::GetTextLineHeight();
+    icon.Min = compiledCanvas.ToScreen(icon.Min);
+    icon.Max = compiledCanvas.ToScreen(icon.Max);
+    auto color = pinIconStyle(description.kind).color;
+    unsigned colored = 0;
+    for (auto *window : GImGui->Windows)
+      if (window->Active)
+        for (const auto &vertex : window->DrawList->VtxBuffer)
+          colored += icon.Contains(vertex.pos) && vertex.col == color;
+    EXPECT_GT(colored, 0u);
+    EXPECT_EQ(description.label.find(description.type), std::string::npos);
+  };
+  captureText = true;
+  float previousScale = 0;
+  for (float wheel : {0.0F, -2.0F, 4.0F}) {
+    hover({1600, 500});
+    ImGui::GetIO().AddMouseWheelEvent(0, wheel);
+    settle(30);
+    DebugAccess::position(*workspace, image,
+                          compiledCanvas.ToCanvas({1000, 180}));
+    DebugAccess::position(*workspace, format,
+                          compiledCanvas.ToCanvas({1000, 800}));
+    settle();
+    if (wheel)
+      EXPECT_NE(compiledCanvas.GetView().Scale, previousScale);
+    previousScale = compiledCanvas.GetView().Scale;
+    for (auto index : {image, format}) {
+      auto bounds =
+          compiledCanvas.FindNode(DebugAccess::node(*workspace, index))
+              ->m_Bounds;
+      const auto &node = model.nodes[index];
+      for (size_t p = 0; p < node.inputs.size(); ++p) {
+        auto *pin = compiledCanvas.FindPin(
+            DebugAccess::pin(*workspace, index, false, p));
+        EXPECT_NEAR(pin->m_Bounds.Min.x, bounds.Min.x + 8, 1);
+        EXPECT_NEAR(pin->m_Pivot.GetWidth(), 0, .01);
+        EXPECT_NEAR(pin->m_Pivot.GetCenter().x, pin->m_Bounds.Min.x, .01);
+        checkIcon(pin, node.inputs[p], false);
+      }
+      for (size_t p = 0; p < node.outputs.size(); ++p) {
+        auto *pin = compiledCanvas.FindPin(
+            DebugAccess::pin(*workspace, index, true, p));
+        EXPECT_NEAR(pin->m_Bounds.Max.x, bounds.Max.x - 8, 1);
+        EXPECT_NEAR(pin->m_Pivot.GetWidth(), 0, .01);
+        EXPECT_NEAR(pin->m_Pivot.GetCenter().x, pin->m_Bounds.Max.x, .01);
+        if (p < node.inputs.size()) {
+          auto *input = compiledCanvas.FindPin(
+              DebugAccess::pin(*workspace, index, false, p));
+          EXPECT_NEAR(input->m_Bounds.Min.y, pin->m_Bounds.Min.y, 1);
+          EXPECT_LT(input->m_Bounds.Max.x, pin->m_Bounds.Min.x);
+        }
+        checkIcon(pin, node.outputs[p], true);
+      }
+    }
+    auto *pin =
+        compiledCanvas.FindPin(DebugAccess::pin(*workspace, image, false, 0));
+    hover(compiledCanvas.ToScreen(pin->m_Pivot.GetCenter()) + ImVec2(3, 0));
+    ed::SetCurrentEditor(DebugAccess::editor(*workspace));
+    EXPECT_EQ(ed::GetHoveredPin(),
+              DebugAccess::pin(*workspace, image, false, 0));
+    EXPECT_NE(renderedText.find("Type: vector<3xi32>"), std::string::npos);
+  }
+  EXPECT_EQ(edits, 0u);
+  ed::SetCurrentEditor(editor);
 }
 } // namespace
 } // namespace imvk::examples

@@ -28,39 +28,16 @@ std::string typeName(mlir::Type type) {
   type.print(stream);
   return result;
 }
-std::string bindingName(const ir::BindingContract &binding) {
-  if (auto *attachment = std::get_if<ir::AttachmentContract>(&binding)) {
-    switch (attachment->role) {
-    case ir::AttachmentRole::color:
-      return "Framebuffer";
-    case ir::AttachmentRole::depth:
-      return "Depth buffer";
-    case ir::AttachmentRole::input:
-      return "Input attachment";
-    }
-  } else if (auto *descriptor = std::get_if<ir::DescriptorContract>(&binding)) {
-    switch (descriptor->kind) {
-    case ir::DescriptorKind::sampledImage:
-      return "Sampled image";
-    case ir::DescriptorKind::combinedSampler:
-      return "Combined image/sampler";
-    case ir::DescriptorKind::storageImage:
-      return "Storage image";
-    }
-  } else if (auto *command = std::get_if<ir::CommandContract>(&binding))
-    return command->writable ? "Target" : "Source";
-  return "Binding";
-}
 float iconSize() { return ImGui::GetTextLineHeight(); }
-float pinWidth(const std::string &label) {
+} // namespace
+float graphPinWidth(const std::string &label) {
   return ImGui::CalcTextSize(label.c_str()).x +
          ImGui::GetStyle().ItemInnerSpacing.x + iconSize();
 }
-void drawPinIcon(mlir::Type type, bool connected, bool error = false) {
+void drawPinIcon(PinIconStyle style, bool connected, bool error) {
   const float size = iconSize();
   auto start = ImGui::GetCursorScreenPos();
   ImVec2 center{start.x + size * .5F, start.y + size * .5F};
-  auto style = pinIconStyle(type);
   if (error)
     style.color = IM_COL32(255, 80, 80, 255);
   auto *draw = ImGui::GetWindowDrawList();
@@ -100,24 +77,31 @@ void drawPinIcon(mlir::Type type, bool connected, bool error = false) {
   }
   ImGui::Dummy(ImVec2(size, size));
 }
+namespace {
 struct Suspended {
   Suspended() { ed::Suspend(); }
   ~Suspended() { ed::Resume(); }
 };
 } // namespace
 PinIconStyle pinIconStyle(mlir::Type type) {
-  if (mlir::isa<ir::ImageType>(type))
+  return pinIconStyle(graph::debug::valueKind(type));
+}
+PinIconStyle pinIconStyle(graph::debug::ValueKind kind) {
+  using K = graph::debug::ValueKind;
+  switch (kind) {
+  case K::image:
     return {PinIconShape::square, IM_COL32(51, 150, 215, 255)};
-  if (type.isInteger(64))
+  case K::integer:
     return {PinIconShape::circle, IM_COL32(68, 201, 156, 255)};
-  if (auto vector = mlir::dyn_cast<mlir::VectorType>(type);
-      vector && vector.getRank() == 1 && vector.getDimSize(0) == 3 &&
-      vector.getElementType().isInteger(32))
+  case K::extent:
     return {PinIconShape::diamond, IM_COL32(238, 184, 82, 255)};
-  if (mlir::isa<ir::FormatType>(type))
+  case K::format:
     return {PinIconShape::roundSquare, IM_COL32(147, 112, 219, 255)};
-  if (type.isInteger(32))
+  case K::imageKind:
     return {PinIconShape::triangle, IM_COL32(218, 85, 183, 255)};
+  case K::other:
+    return {PinIconShape::circle, IM_COL32(190, 190, 190, 255)};
+  }
   return {PinIconShape::circle, IM_COL32(190, 190, 190, 255)};
 }
 bool beginGraphEditorHost() {
@@ -177,91 +161,17 @@ bool GraphEditorUI::connected(EditorID id, unsigned result) const {
 }
 std::string GraphEditorUI::pinLabel(const DraftNode &node, bool output,
                                     unsigned index) const {
-  auto fallback = [&] {
-    std::string name = output ? "Out" : "In";
-    if ((output ? node.resultTypes.size() : node.operandTypes.size()) > 1)
-      name += " " + std::to_string(index);
-    return name;
-  };
+  std::optional<ir::WorkloadContract> contract;
   if (auto symbol = mlir::dyn_cast_or_null<mlir::FlatSymbolRefAttr>(
           node.attributes.get("callee"))) {
-    auto contract = draft.contract(symbol.getValue());
-    if (mlir::succeeded(contract)) {
-      if (output && contract->hostResult)
-        return *contract->hostResult == ir::HostResultKind::format ? "Format"
-                                                                   : "Value";
-      size_t binding = index;
-      if (output) {
-        if (index >= contract->resultBindings.size() ||
-            contract->resultBindings[index] < 0)
-          return fallback();
-        binding = static_cast<size_t>(contract->resultBindings[index]);
-      }
-      if (binding < contract->bindings.size()) {
-        auto name = bindingName(contract->bindings[binding]);
-        unsigned ordinal = 0, count = 0;
-        for (size_t i = 0; i < contract->bindings.size(); ++i)
-          if (bindingName(contract->bindings[i]) == name) {
-            ordinal += i < binding;
-            ++count;
-          }
-        return count > 1 ? name + " " + std::to_string(ordinal) : name;
-      }
-    }
-    return fallback();
+    auto decoded = draft.contract(symbol.getValue());
+    if (mlir::succeeded(decoded))
+      contract = std::move(*decoded);
   }
-  auto at = [&](std::initializer_list<const char *> names) -> std::string {
-    return index < names.size() ? *(names.begin() + index) : fallback();
-  };
-  if (!output) {
-    if (node.is<ir::MakeImageOp>())
-      return at({"Extent", "Format", "Layers", "Mips", "Image kind"});
-    if (node.is<ir::CopyImageOp>() || node.is<ir::BlitImageOp>())
-      return at({"Source", "Destination"});
-    if (node.is<ir::CloneImageOp>())
-      return "Source";
-    if (node.is<ir::ResizeImageOp>())
-      return at({"Image", "Extent", "Image kind"});
-    if (node.is<ir::ConvertFormatOp>())
-      return at({"Image", "Format"});
-    if (node.is<ir::ConvertResizeImageOp>())
-      return at({"Image", "Extent", "Format", "Image kind"});
-    if (node.is<ir::InferImageKindOp>())
-      return "Extent";
-    if (node.is<ir::ImageExtentOp>() || node.is<ir::ImageKindOp>() ||
-        node.is<ir::ImageFormatOp>() || node.is<ir::ImageLayersOp>() ||
-        node.is<ir::ImageMipsOp>())
-      return "Image";
-    if (node.is<ir::PresentOp>())
-      return "Presented image";
-    if (node.terminator)
-      return node.inputs.size() == 1 ? "Output"
-                                     : "Output " + std::to_string(index);
-  } else {
-    if (node.is<mlir::arith::ConstantOp>())
-      return "Value";
-    if (node.is<ir::MakeImageOp>())
-      return "Image";
-    if (node.is<ir::CopyImageOp>() || node.is<ir::BlitImageOp>())
-      return "Updated destination";
-    if (node.is<ir::CloneImageOp>())
-      return "Clone";
-    if (node.is<ir::ResizeImageOp>())
-      return "Resized image";
-    if (node.is<ir::ConvertFormatOp>() || node.is<ir::ConvertResizeImageOp>())
-      return "Converted image";
-    if (node.is<ir::ScreenExtentOp>() || node.is<ir::ImageExtentOp>())
-      return "Extent";
-    if (node.is<ir::InferImageKindOp>() || node.is<ir::ImageKindOp>())
-      return "Image kind";
-    if (isFormatConstant(node) || node.is<ir::ImageFormatOp>())
-      return "Format";
-    if (node.is<ir::ImageLayersOp>())
-      return "Layers";
-    if (node.is<ir::ImageMipsOp>())
-      return "Mips";
-  }
-  return fallback();
+  return graph::debug::pinLabel(node.operation, output, index,
+                                output ? node.resultTypes.size()
+                                       : node.operandTypes.size(),
+                                contract ? &*contract : nullptr);
 }
 void GraphEditorUI::drawPinTooltip() {
   auto found = reversePins.find(ed::GetHoveredPin().Get());
@@ -488,8 +398,8 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
     outputs.push_back(pinLabel(node, true, i));
   auto rows = (std::max)(inputs.size(), outputs.size());
   for (size_t i = 0; i < rows; ++i) {
-    float in = i < inputs.size() ? pinWidth(inputs[i]) : 0;
-    float out = i < outputs.size() ? pinWidth(outputs[i]) : 0;
+    float in = i < inputs.size() ? graphPinWidth(inputs[i]) : 0;
+    float out = i < outputs.size() ? graphPinWidth(outputs[i]) : 0;
     width = (std::max)(width,
                        in + out + (in && out ? ImGui::GetFontSize() * 2 : 0));
   }
@@ -517,20 +427,21 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
       ed::BeginPin(ed::PinId(pin(node.id, false, i)), ed::PinKind::Input);
       ed::PinPivotAlignment(ImVec2(0, .5F));
       ed::PinPivotSize(ImVec2(0, 0));
-      drawPinIcon(node.operandTypes[i], node.inputs[i].has_value(),
-                  pinError(node.id, false, i));
+      drawPinIcon(pinIconStyle(node.operandTypes[i]),
+                  node.inputs[i].has_value(), pinError(node.id, false, i));
       ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
       ImGui::TextUnformatted(inputs[i].c_str());
       ed::EndPin();
     }
     if (i < outputs.size()) {
-      ImGui::SetCursorPos(ImVec2(origin + width - pinWidth(outputs[i]), y));
+      ImGui::SetCursorPos(
+          ImVec2(origin + width - graphPinWidth(outputs[i]), y));
       ed::BeginPin(ed::PinId(pin(node.id, true, i)), ed::PinKind::Output);
       ed::PinPivotAlignment(ImVec2(1, .5F));
       ed::PinPivotSize(ImVec2(0, 0));
       ImGui::TextUnformatted(outputs[i].c_str());
       ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
-      drawPinIcon(node.resultTypes[i], connected(node.id, i),
+      drawPinIcon(pinIconStyle(node.resultTypes[i]), connected(node.id, i),
                   pinError(node.id, true, i));
       ed::EndPin();
     }

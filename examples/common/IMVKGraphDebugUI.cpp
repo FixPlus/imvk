@@ -265,56 +265,95 @@ void GraphDebugUI::drawCompiled() {
   ed::SetCurrentEditor(compiledEditor);
   ed::Begin("Compiled graph", ImVec2(0, 0));
   std::vector<size_t> ranks(compiled.nodes.size());
-  for (const auto &edge : compiled.edges)
+  std::vector<std::vector<bool>> linkedInputs, linkedOutputs;
+  for (const auto &node : compiled.nodes) {
+    linkedInputs.emplace_back(node.inputs.size(), false);
+    linkedOutputs.emplace_back(node.outputs.size(), false);
+  }
+  for (const auto &edge : compiled.edges) {
     ranks[edge.consumer] =
         (std::max)(ranks[edge.consumer], ranks[edge.producer] + 1);
-  std::map<size_t, float> lanes;
+    linkedInputs[edge.consumer][edge.operand] = true;
+    linkedOutputs[edge.producer][edge.result] = true;
+  }
+  std::vector<float> rankWidths(compiled.nodes.size());
   for (size_t i = 0; i < compiled.nodes.size(); ++i) {
     const auto &node = compiled.nodes[i];
     const auto &view = handles[i];
     bool error = selectedDiagnostic &&
                  ((selectedOperation && *selectedOperation == i) ||
                   (selectedSource && selectedSource == node.source));
+    auto title = std::to_string(i) + ": " + node.operation;
+    auto description = std::string(kindName(node.kind)) +
+                       (node.inserted ? " (inserted)" : "") + " | source " +
+                       std::to_string(node.source);
+    float width = (std::max)(ImGui::CalcTextSize(title.c_str()).x,
+                             ImGui::CalcTextSize(description.c_str()).x);
+    auto rows = (std::max)(node.inputs.size(), node.outputs.size());
+    for (size_t p = 0; p < rows; ++p) {
+      float in =
+          p < node.inputs.size() ? graphPinWidth(node.inputs[p].label) : 0;
+      float out =
+          p < node.outputs.size() ? graphPinWidth(node.outputs[p].label) : 0;
+      width = (std::max)(width,
+                         in + out + (in && out ? ImGui::GetFontSize() * 2 : 0));
+    }
+    ed::PushStyleVar(ed::StyleVar_NodePadding, ImVec4(8, 4, 8, 8));
     if (error) {
       ed::PushStyleColor(ed::StyleColor_NodeBorder, ImColor(errorColor));
       ed::PushStyleVar(ed::StyleVar_NodeBorderWidth, 3.0F);
     }
     ed::BeginNode(view.node);
+    float origin = ImGui::GetCursorPosX();
     auto start = ImGui::GetCursorScreenPos();
-    ImGui::Text("%zu: %s", i, node.operation.c_str());
+    ImGui::TextUnformatted(title.c_str());
+    ImGui::SameLine(0, 0);
+    ImGui::Dummy(
+        ImVec2((std::max)(0.0F, width - ImGui::CalcTextSize(title.c_str()).x),
+               ImGui::GetTextLineHeight()));
     auto titleEnd = ImGui::GetItemRectMax();
-    ImGui::TextDisabled("%s%s | source %llu", kindName(node.kind),
-                        node.inserted ? " (inserted)" : "",
-                        static_cast<unsigned long long>(node.source));
-    for (unsigned p = 0; p < node.inputs.size(); ++p) {
-      ed::BeginPin(view.inputs[p], ed::PinKind::Input);
-      ImGui::Text("-> in %u: %s", p, node.inputs[p].label.c_str());
-      ed::EndPin();
-    }
-    for (unsigned p = 0; p < node.outputs.size(); ++p) {
-      ed::BeginPin(view.outputs[p], ed::PinKind::Output);
-      ImGui::Text("out %u: %s ->", p, node.outputs[p].label.c_str());
-      ed::EndPin();
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::TextDisabled("%s", description.c_str());
+    for (size_t p = 0; p < rows; ++p) {
+      float y = ImGui::GetCursorPosY();
+      if (p < node.inputs.size()) {
+        ImGui::SetCursorPosX(origin);
+        ed::BeginPin(view.inputs[p], ed::PinKind::Input);
+        ed::PinPivotAlignment(ImVec2(0, .5F));
+        ed::PinPivotSize(ImVec2(0, 0));
+        drawPinIcon(pinIconStyle(node.inputs[p].kind), linkedInputs[i][p],
+                    error);
+        ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+        ImGui::TextUnformatted(node.inputs[p].label.c_str());
+        ed::EndPin();
+      }
+      if (p < node.outputs.size()) {
+        ImGui::SetCursorPos(
+            ImVec2(origin + width - graphPinWidth(node.outputs[p].label), y));
+        ed::BeginPin(view.outputs[p], ed::PinKind::Output);
+        ed::PinPivotAlignment(ImVec2(1, .5F));
+        ed::PinPivotSize(ImVec2(0, 0));
+        ImGui::TextUnformatted(node.outputs[p].label.c_str());
+        ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+        drawPinIcon(pinIconStyle(node.outputs[p].kind), linkedOutputs[i][p],
+                    error);
+        ed::EndPin();
+      }
     }
     ed::EndNode();
     auto *draw = ed::GetNodeBackgroundDrawList(view.node);
     draw->AddRectFilled(
         ImVec2(start.x - 8, start.y - 4),
-        ImVec2((std::max)(titleEnd.x,
-                          start.x + ed::GetNodeSize(view.node).x - 16) +
-                   8,
-               titleEnd.y + 3),
+        ImVec2(titleEnd.x + 8, titleEnd.y + 4),
         error ? IM_COL32(135, 40, 40, 255) : kindColor(node.kind),
         ed::GetStyle().NodeRounding, ImDrawFlags_RoundCornersTop);
     if (error) {
       ed::PopStyleVar();
       ed::PopStyleColor();
     }
-    if (layoutCompiled) {
-      ed::SetNodePosition(view.node, ImVec2(static_cast<float>(ranks[i] * 430),
-                                            lanes[ranks[i]]));
-      lanes[ranks[i]] += ed::GetNodeSize(view.node).y + 55;
-    }
+    ed::PopStyleVar();
+    rankWidths[ranks[i]] =
+        (std::max)(rankWidths[ranks[i]], ed::GetNodeSize(view.node).x);
   }
   uintptr_t linkID = handles.empty() ? 1
                                      : handles.back().node.Get() +
@@ -333,6 +372,15 @@ void GraphDebugUI::drawCompiled() {
   }
   // No BeginCreate/BeginDelete or editable widgets: navigation/selection only.
   if (layoutCompiled) {
+    std::vector<float> columns(rankWidths.size());
+    for (size_t rank = 1; rank < columns.size(); ++rank)
+      columns[rank] = columns[rank - 1] + rankWidths[rank - 1] + 75;
+    std::map<size_t, float> lanes;
+    for (size_t i = 0; i < handles.size(); ++i) {
+      ed::SetNodePosition(handles[i].node,
+                          ImVec2(columns[ranks[i]], lanes[ranks[i]]));
+      lanes[ranks[i]] += ed::GetNodeSize(handles[i].node).y + 55;
+    }
     ed::NavigateToContent(0);
     layoutCompiled = false;
   }
@@ -350,6 +398,24 @@ void GraphDebugUI::drawCompiled() {
         break;
       }
   ed::End();
+  auto hovered = ed::GetHoveredPin();
+  if (hovered) {
+    const graph::debug::Pin *pin = nullptr;
+    for (size_t i = 0; i < handles.size() && !pin; ++i) {
+      for (size_t p = 0; p < handles[i].inputs.size(); ++p)
+        if (handles[i].inputs[p] == hovered)
+          pin = &compiled.nodes[i].inputs[p];
+      for (size_t p = 0; p < handles[i].outputs.size(); ++p)
+        if (handles[i].outputs[p] == hovered)
+          pin = &compiled.nodes[i].outputs[p];
+    }
+    if (pin && ImGui::BeginTooltip()) {
+      ImGui::TextUnformatted(pin->label.c_str());
+      ImGui::Separator();
+      ImGui::Text("Type: %s", pin->type.c_str());
+      ImGui::EndTooltip();
+    }
+  }
   ed::SetCurrentEditor(nullptr);
 }
 void GraphDebugUI::drawDiagnostics() {

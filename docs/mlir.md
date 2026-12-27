@@ -474,6 +474,9 @@ generated operations grey. Generated operations also carry an `inserted` label.
 Selecting a compiled node selects its IR line; the Selected operation inspector
 shows its full operation and source provenance. Graph layout/navigation remain
 available; creation, deletion and parameter editing are disabled in this view.
+Pins use the source graph's type icons and semantic labels, with inputs aligned
+left and outputs aligned right in paired rows. Image labels retain their storage
+IDs; hover a pin to inspect its exact MLIR type.
 
 Compilation / resources lists operation counts, barriers, copies, blits,
 logical image SSA values and unique physical storage slots. Payload estimates

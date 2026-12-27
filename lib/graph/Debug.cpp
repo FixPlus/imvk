@@ -98,8 +98,9 @@ std::optional<uint64_t> estimate(ir::ImageMetadata metadata) {
   }
   return total;
 }
-Pin pin(mlir::Value value) {
-  Pin result{printed(value.getType()), std::nullopt};
+Pin pin(mlir::Value value, std::string label) {
+  Pin result{std::move(label), std::nullopt, valueKind(value.getType()),
+             printed(value.getType())};
   if (mlir::isa<ir::ImageType>(value.getType())) {
     auto storage = ir::storageId(value);
     if (mlir::succeeded(storage)) {
@@ -109,7 +110,142 @@ Pin pin(mlir::Value value) {
   }
   return result;
 }
+std::string bindingName(const ir::BindingContract &binding) {
+  if (auto *attachment = std::get_if<ir::AttachmentContract>(&binding)) {
+    switch (attachment->role) {
+    case ir::AttachmentRole::color:
+      return "Framebuffer";
+    case ir::AttachmentRole::depth:
+      return "Depth buffer";
+    case ir::AttachmentRole::input:
+      return "Input attachment";
+    }
+  } else if (auto *descriptor = std::get_if<ir::DescriptorContract>(&binding)) {
+    switch (descriptor->kind) {
+    case ir::DescriptorKind::sampledImage:
+      return "Sampled image";
+    case ir::DescriptorKind::combinedSampler:
+      return "Combined image/sampler";
+    case ir::DescriptorKind::storageImage:
+      return "Storage image";
+    }
+  } else if (auto *command = std::get_if<ir::CommandContract>(&binding))
+    return command->writable ? "Target" : "Source";
+  return "Binding";
+}
 } // namespace
+ValueKind valueKind(mlir::Type type) {
+  if (mlir::isa<ir::ImageType>(type))
+    return ValueKind::image;
+  if (type.isInteger(64))
+    return ValueKind::integer;
+  if (auto vector = mlir::dyn_cast<mlir::VectorType>(type);
+      vector && vector.getRank() == 1 && vector.getDimSize(0) == 3 &&
+      vector.getElementType().isInteger(32))
+    return ValueKind::extent;
+  if (mlir::isa<ir::FormatType>(type))
+    return ValueKind::format;
+  if (type.isInteger(32))
+    return ValueKind::imageKind;
+  return ValueKind::other;
+}
+std::string pinLabel(llvm::StringRef operation, bool output, unsigned index,
+                     size_t pinCount, const ir::WorkloadContract *contract) {
+  auto fallback = [&] {
+    std::string name = output ? "Out" : "In";
+    if (pinCount > 1)
+      name += " " + std::to_string(index);
+    return name;
+  };
+  if (contract) {
+    if (output && contract->hostResult)
+      return *contract->hostResult == ir::HostResultKind::format ? "Format"
+                                                                 : "Value";
+    size_t binding = index;
+    if (output) {
+      if (index >= contract->resultBindings.size() ||
+          contract->resultBindings[index] < 0)
+        return fallback();
+      binding = static_cast<size_t>(contract->resultBindings[index]);
+    }
+    if (binding < contract->bindings.size()) {
+      auto name = bindingName(contract->bindings[binding]);
+      unsigned ordinal = 0, count = 0;
+      for (size_t i = 0; i < contract->bindings.size(); ++i)
+        if (bindingName(contract->bindings[i]) == name) {
+          ordinal += i < binding;
+          ++count;
+        }
+      return count > 1 ? name + " " + std::to_string(ordinal) : name;
+    }
+    return fallback();
+  }
+  auto at = [&](std::initializer_list<const char *> names) -> std::string {
+    return index < names.size() ? *(names.begin() + index) : fallback();
+  };
+  if (!output) {
+    if (operation == "imvk.make_image")
+      return at({"Extent", "Format", "Layers", "Mips", "Image kind"});
+    if (operation == "imvk.copy_image" || operation == "imvk.blit_image")
+      return at({"Source", "Destination"});
+    if (operation == "imvk.clone_image")
+      return "Source";
+    if (operation == "imvk.resize_image")
+      return at({"Image", "Extent", "Image kind"});
+    if (operation == "imvk.convert_format")
+      return at({"Image", "Format"});
+    if (operation == "imvk.convert_resize_image")
+      return at({"Image", "Extent", "Format", "Image kind"});
+    if (operation == "imvk.infer_image_kind")
+      return "Extent";
+    if (operation == "imvk.barrier" || operation == "imvk.image_extent" ||
+        operation == "imvk.image_kind" || operation == "imvk.image_format" ||
+        operation == "imvk.image_layers" || operation == "imvk.image_mips" ||
+        operation == "imvk.assume_compatible_format" ||
+        operation == "imvk.assume_compatible_extents")
+      return "Image";
+    if (operation == "imvk.present")
+      return "Presented image";
+    if (operation == "func.return")
+      return pinCount == 1 ? "Output" : "Output " + std::to_string(index);
+    if (operation == "arith.divui")
+      return at({"Dividend", "Divisor"});
+    if (operation == "arith.maxui")
+      return at({"Left", "Right"});
+  } else {
+    if (operation == "arith.constant")
+      return "Value";
+    if (operation == "imvk.make_image" || operation == "imvk.barrier" ||
+        operation == "imvk.assume_compatible_format" ||
+        operation == "imvk.assume_compatible_extents")
+      return "Image";
+    if (operation == "imvk.copy_image" || operation == "imvk.blit_image")
+      return "Updated destination";
+    if (operation == "imvk.clone_image")
+      return "Clone";
+    if (operation == "imvk.resize_image")
+      return "Resized image";
+    if (operation == "imvk.convert_format" ||
+        operation == "imvk.convert_resize_image")
+      return "Converted image";
+    if (operation == "imvk.screen_extent" || operation == "imvk.image_extent")
+      return "Extent";
+    if (operation == "imvk.infer_image_kind" || operation == "imvk.image_kind")
+      return "Image kind";
+    if (operation == "imvk.format" || operation == "imvk.format_explicit" ||
+        operation == "imvk.image_format")
+      return "Format";
+    if (operation == "imvk.image_layers")
+      return "Layers";
+    if (operation == "imvk.image_mips")
+      return "Mips";
+    if (operation == "arith.divui")
+      return "Quotient";
+    if (operation == "arith.maxui")
+      return "Maximum";
+  }
+  return fallback();
+}
 uint64_t sourceNode(mlir::Location location) {
   uint64_t id = 0;
   location->walk([&](mlir::Location nested) {
@@ -186,16 +322,30 @@ Compilation inspect(mlir::ModuleOp module, llvm::StringRef entryName) {
     else if (node.inserted)
       node.kind = NodeKind::generated;
     ++result.operations[node.operation];
+    std::optional<ir::WorkloadContract> contract;
+    if (auto callee = op.getAttrOfType<mlir::FlatSymbolRefAttr>("callee"))
+      if (auto declaration =
+              module.lookupSymbol<ir::ExternOp>(callee.getValue())) {
+        auto decoded = ir::readContract(declaration);
+        if (mlir::succeeded(decoded))
+          contract = std::move(*decoded);
+      }
+    auto label = [&](bool output, unsigned index) {
+      return pinLabel(node.operation, output, index,
+                      output ? op.getNumResults() : op.getNumOperands(),
+                      contract ? &*contract : nullptr);
+    };
     size_t index = result.nodes.size();
     for (auto [i, operand] : llvm::enumerate(op.getOperands())) {
-      node.inputs.push_back(pin(operand));
+      node.inputs.push_back(
+          pin(operand, label(false, static_cast<unsigned>(i))));
       if (auto found = values.find(operand); found != values.end())
         result.edges.push_back({found->second.first, index,
                                 found->second.second,
                                 static_cast<unsigned>(i)});
     }
     for (auto [i, value] : llvm::enumerate(op.getResults())) {
-      node.outputs.push_back(pin(value));
+      node.outputs.push_back(pin(value, label(true, static_cast<unsigned>(i))));
       result.images += mlir::isa<ir::ImageType>(value.getType());
       values.try_emplace(value, index, static_cast<unsigned>(i));
     }

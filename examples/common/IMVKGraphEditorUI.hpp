@@ -1,6 +1,7 @@
 #pragma once
 
 // Example-private presentation. Neither ImGui nor node-editor is an SDK API.
+#include "imvk/graph/Debug.hpp"
 #include "imvk/graph/IR/Draft.hpp"
 #include <array>
 #include <cstdint>
@@ -22,6 +23,9 @@ struct PinIconStyle {
   ImU32 color;
 };
 PinIconStyle pinIconStyle(mlir::Type type);
+PinIconStyle pinIconStyle(graph::debug::ValueKind kind);
+float graphPinWidth(const std::string &label);
+void drawPinIcon(PinIconStyle style, bool connected, bool error = false);
 // Always pair with ImGui::End(), including when this returns false.
 bool beginGraphEditorHost();
 
