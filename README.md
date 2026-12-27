@@ -3,7 +3,7 @@
 `imvk` is a modular C++23 Vulkan rendering library built on
 [vkw](https://github.com/FixPlus/vkw). It provides core rendering infrastructure,
 graphics and copy operations, and graph-based workflows, with a GLFW/Dear ImGui
-example application.
+graph editor tool.
 
 See [lifetimes and threading](docs/lifetimes.md) for ownership, shutdown and a
 compilable SDK usage example. [Upload and queue handoff](docs/transfers.md)
@@ -48,18 +48,18 @@ cd imvk
 nix build .#imvk
 ```
 
-Build and run the example (requires a Vulkan 1.3 driver and display):
+Build and run the tools (requires a Vulkan 1.3 driver and display):
 
 ```sh
-nix build .#imvk-examples --out-link result-examples
-./result-examples/bin/graph_editor
+nix build .#imvk-tools --out-link result-tools
+./result-tools/bin/graph_editor
 ```
 
 For Windows x64 archives, run in Linux/WSL after accepting the Microsoft SDK terms:
 
 ```sh
 VKW_ACCEPT_MSVC_LICENSE=1 nix build --impure \
-  .#imvk-windows-msvc-dist .#imvk-examples-windows-msvc-dist
+  .#imvk-windows-msvc-dist .#imvk-tools-windows-msvc-dist
 ```
 
 See [AGENTS.MD](AGENTS.MD) for development, CMake, configuration, and validation

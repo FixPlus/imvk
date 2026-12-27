@@ -18,7 +18,7 @@ Dear ImGui example application and CTest-based graph pass tests.
   supplied through `IMVK_GOOGLETEST_SOURCE_DIR`; Nix supplies its pinned package
 - For tests: GoogleTest (`GTest` CMake package), or an offline source tree via
   `-DIMVK_GOOGLETEST_SOURCE_DIR=<path>`; tests never download dependencies.
-- For examples: Python 3 (host interpreter for generated demo assets), GLFW 3.3+,
+- For tools: Python 3 (host interpreter for generated demo assets), GLFW 3.3+,
   GLM, Vulkan-Utility-Libraries enum helper headers,
   and initialized Dear ImGui,
   imgui-node-editor, and tinygltf submodules
@@ -50,8 +50,8 @@ generators, set `-DCMAKE_BUILD_TYPE=Debug` while configuring and add build
 subdirectories like `build/Debug` for different configs; the `--config` and
 `-C` arguments are harmless or may be omitted.
 
-For SDK-only builds, pass `-DIMVK_BUILD_EXAMPLES=OFF` and
-`-DIMVK_BUILD_SHADERS=OFF`; `BUILD_TESTING` remains independent. Examples install
+For SDK-only builds, pass `-DIMVK_BUILD_TOOLS=OFF` and
+`-DIMVK_BUILD_SHADERS=OFF`; `BUILD_TESTING` remains independent. Tools install
 their default scene, texture, shader manifest, and binaries under `share/imvk`.
 Use `IMVK_ASSET_ROOT` for an explicit runtime override and
 `graph_editor --check-assets` for a no-GPU data check. The ignored local `assets/` directory is
@@ -99,8 +99,8 @@ external timeout and requires a suitable Vulkan 1.3 driver and display.
 - Public headers live in `include/imvk`; implementations live in `lib`.
 - Internal application utilities live in `utils` (not exported with the SDK);
   the graph editor and its application shaders live in `tools/graph_editor`.
-  Shared utility shaders live in `utils/shaders`. The existing
-  `IMVK_BUILD_EXAMPLES` option enables the utilities and graph editor.
+  Shared utility shaders live in `utils/shaders`. The
+  `IMVK_BUILD_TOOLS` option enables the utilities and graph editor.
 - Add tests under `tests` and register them with GoogleTest and `gtest_add_tests` in
   `tests/CMakeLists.txt`.
 - Follow the repository's LLVM-based `.clang-format` style.
@@ -143,14 +143,14 @@ old local `assets/` directory are deliberately excluded.
 ## Native Linux packages and development
 
 ```sh
-nix build .#imvk .#imvk-examples .#glslang-linkage -L --no-write-lock-file
+nix build .#imvk .#imvk-tools .#glslang-linkage -L --no-write-lock-file
 nix flake check -L --no-write-lock-file
-nix build .#imvk-examples --out-link result-examples
-(cd /tmp && /absolute/path/to/imvk/result-examples/bin/graph_editor --check-assets)
+nix build .#imvk-tools --out-link result-tools
+(cd /tmp && /absolute/path/to/imvk/result-tools/bin/graph_editor --check-assets)
 ```
 
 The default package, also named `imvk`, installs the Release SDK without GUI or
-shader tools. `imvk-examples` installs `graph_editor`, its shaders, a small default
+shader tools. `imvk-tools` installs `graph_editor`, its shaders, a small default
 scene, and its checker texture. `glslang-linkage` is a native build-platform
 compiler from the pinned FixPlus fork. Checks build the individual CPU graph/base cases in
 Release and Debug, installed aggregate/component consumers, and shader linkage
@@ -161,7 +161,7 @@ Run the same CMake workflow with the packaged dependencies in the native shell:
 ```sh
 nix develop
 cmake -S . -B build/nix-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-  -DBUILD_TESTING=ON -DIMVK_BUILD_EXAMPLES=OFF -DIMVK_BUILD_SHADERS=OFF
+  -DBUILD_TESTING=ON -DIMVK_BUILD_TOOLS=OFF -DIMVK_BUILD_SHADERS=OFF
 cmake --build build/nix-debug --parallel
 ctest --test-dir build/nix-debug --output-on-failure --no-tests=error
 cmake --install build/nix-debug --prefix "$PWD/build/sdk"
@@ -171,16 +171,16 @@ cmake --build build/consumer --parallel
 ctest --test-dir build/consumer --output-on-failure --no-tests=error
 ```
 
-For source-tree examples, enable examples/shaders and pass the native compiler
+For source-tree tools, enable tools/shaders and pass the native compiler
 path explicitly. `IMVK_DEVELOPMENT_ASSET_ROOT` is an optional development override
 for multi-configuration or custom build layouts:
 
 ```sh
 nix develop --command bash -c '
-  cmake -S . -B build/nix-examples -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  cmake -S . -B build/nix-tools -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DIMVK_GLSLANG_VALIDATOR="$IMVK_GLSLANG_VALIDATOR" \
-    -DIMVK_DEVELOPMENT_ASSET_ROOT="$PWD/build/nix-examples/share/imvk"
-  cmake --build build/nix-examples --parallel
+    -DIMVK_DEVELOPMENT_ASSET_ROOT="$PWD/build/nix-tools/share/imvk"
+  cmake --build build/nix-tools --parallel
 '
 ```
 
@@ -198,9 +198,9 @@ on your behalf. Windows attributes are absent during pure evaluation.
 ```sh
 VKW_ACCEPT_MSVC_LICENSE=1 nix flake show --impure
 VKW_ACCEPT_MSVC_LICENSE=1 nix build --impure -L \
-  .#imvk-windows-msvc .#imvk-examples-windows-msvc \
+  .#imvk-windows-msvc .#imvk-tools-windows-msvc \
   '.#imvk-windows-msvc^tests' \
-  .#imvk-windows-msvc-dist .#imvk-examples-windows-msvc-dist
+  .#imvk-windows-msvc-dist .#imvk-tools-windows-msvc-dist
 VKW_ACCEPT_MSVC_LICENSE=1 nix flake check --impure -L
 VKW_ACCEPT_MSVC_LICENSE=1 nix develop --impure .#windows-msvc
 ```
@@ -213,7 +213,7 @@ shell-quoted dependency paths. In that shell:
 unset CC CXX CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
 eval "set -- $IMVK_MSVC_CMAKE_FLAGS"
 cmake -S . -B build/msvc -G Ninja "$@" \
-  -DIMVK_BUILD_EXAMPLES=ON -DIMVK_BUILD_SHADERS=ON -DBUILD_TESTING=ON
+  -DIMVK_BUILD_TOOLS=ON -DIMVK_BUILD_SHADERS=ON -DBUILD_TESTING=ON
 cmake --build build/msvc --parallel
 # Execute the resulting tests only on Windows, using a copied test bundle.
 ```
@@ -233,15 +233,15 @@ Build the portable archives and copy the exact artifacts to Windows:
 
 ```sh
 VKW_ACCEPT_MSVC_LICENSE=1 nix build --impure .#imvk-windows-msvc-dist --out-link result-sdk-dist
-VKW_ACCEPT_MSVC_LICENSE=1 nix build --impure .#imvk-examples-windows-msvc-dist --out-link result-examples-dist
+VKW_ACCEPT_MSVC_LICENSE=1 nix build --impure .#imvk-tools-windows-msvc-dist --out-link result-tools-dist
 VKW_ACCEPT_MSVC_LICENSE=1 nix build --impure '.#imvk-windows-msvc^tests' --out-link result-tests
 # Dereference the Nix symlinks when copying the tests directory to Windows:
 cp -RL result-tests /path/accessible/to/Windows/imvk-tests
 ```
 
 The archive names are `imvk-sdk-windows-x64.zip` and
-`imvk-examples-windows-x64.zip`, each containing a correspondingly named root
-directory (`imvk-sdk` or `imvk-examples`). Manifests record source revisions,
+`imvk-tools-windows-x64.zip`, each containing a correspondingly named root
+directory (`imvk-sdk` or `imvk-tools`). Manifests record source revisions,
 configuration, ABI, runtime requirements, and file hashes. The SDK archive merges
 the required development headers/configs and vkw import/runtime files into a
 relocatable prefix. The Microsoft SDK is a build input and is not included.
@@ -252,11 +252,11 @@ MSVC developer PowerShell** with CMake and NMake available:
 
 ```powershell
 Expand-Archive .\imvk-sdk-windows-x64.zip C:\imvk-validation\sdk
-Expand-Archive .\imvk-examples-windows-x64.zip C:\imvk-validation\examples
+Expand-Archive .\imvk-tools-windows-x64.zip C:\imvk-validation\tools
 # imvk-tests is the copied tests output, or extracted CI test-bundle archive.
 & C:\imvk-validation\imvk-tests\verify-windows.ps1 `
   -Sdk C:\imvk-validation\sdk\imvk-sdk `
-  -Examples C:\imvk-validation\examples\imvk-examples
+  -Tools C:\imvk-validation\tools\imvk-tools
 # Add -Render only on a machine with a suitable driver and display.
 ```
 
@@ -323,13 +323,13 @@ library-only build needs no GLFW, GLM, example submodules, or shader compiler:
 
 ```sh
 cmake -S . -B build/native-sdk -DBUILD_TESTING=ON \
-  -DIMVK_BUILD_EXAMPLES=OFF -DIMVK_BUILD_SHADERS=OFF
+  -DIMVK_BUILD_TOOLS=OFF -DIMVK_BUILD_SHADERS=OFF
 cmake --build build/native-sdk --config Debug --parallel
 ctest --test-dir build/native-sdk -C Debug --output-on-failure --no-tests=error
 cmake --install build/native-sdk --config Debug --prefix /desired/sdk/prefix
 ```
 
-Examples require GLFW, GLM, Vulkan-Utility-Libraries enum helper headers, all
+Tools require GLFW, GLM, Vulkan-Utility-Libraries enum helper headers, all
 three example submodules, and the **pinned
 linkage-enabled FixPlus glslang fork**. Stock Vulkan SDK glslang is incompatible
 with the library fragments. Set `IMVK_GLSLANG_VALIDATOR` to the compatible native

@@ -104,7 +104,7 @@ the same offscreen submission and future-lifetime paths with validation enabled:
 
 ```sh
 cmake -S . -B .plan/gpu -DBUILD_TESTING=ON -DIMVK_BUILD_GPU_TESTS=ON \
-  -DIMVK_BUILD_EXAMPLES=OFF -DIMVK_BUILD_SHADERS=OFF
+  -DIMVK_BUILD_TOOLS=OFF -DIMVK_BUILD_SHADERS=OFF
 cmake --build .plan/gpu --parallel
 ctest --test-dir .plan/gpu -L gpu --output-on-failure --timeout 60
 ```

@@ -40,20 +40,20 @@ if(IMVK_BUILD_SHADERS)
 endif()
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(IMVK_EXAMPLE_ASSET_DIR "${CMAKE_BINARY_DIR}/share/imvk")
+set(IMVK_TOOL_ASSET_DIR "${CMAKE_BINARY_DIR}/share/imvk")
 set(IMVK_DEMO_ASSETS
-  "${IMVK_EXAMPLE_ASSET_DIR}/Default/glTF/Default.gltf"
-  "${IMVK_EXAMPLE_ASSET_DIR}/image2.png")
+  "${IMVK_TOOL_ASSET_DIR}/Default/glTF/Default.gltf"
+  "${IMVK_TOOL_ASSET_DIR}/image2.png")
 add_custom_command(OUTPUT ${IMVK_DEMO_ASSETS}
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/generate_demo_assets.py"
-          "${IMVK_EXAMPLE_ASSET_DIR}"
+          "${IMVK_TOOL_ASSET_DIR}"
   DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generate_demo_assets.py"
   COMMENT "Generating default demo assets" VERBATIM)
 add_custom_target(imvk_demo_assets ALL DEPENDS ${IMVK_DEMO_ASSETS})
 add_dependencies(graph_editor imvk_demo_assets)
-install(FILES "${IMVK_EXAMPLE_ASSET_DIR}/image2.png"
+install(FILES "${IMVK_TOOL_ASSET_DIR}/image2.png"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/imvk")
-install(FILES "${IMVK_EXAMPLE_ASSET_DIR}/Default/glTF/Default.gltf"
+install(FILES "${IMVK_TOOL_ASSET_DIR}/Default/glTF/Default.gltf"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/imvk/Default/glTF")
 
 if(BUILD_TESTING AND IMVK_BUILD_GPU_TESTS)

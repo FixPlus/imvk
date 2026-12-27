@@ -398,11 +398,11 @@ recorded successfully.
 
 ## Example editor
 
-Enable `IMVK_BUILD_EXAMPLES` to build the MLIR editor. Shader generation still requires the pinned linkage-enabled
+Enable `IMVK_BUILD_TOOLS` to build the MLIR editor. Shader generation still requires the pinned linkage-enabled
 glslang fork. The Nix package supplies matching tools and complete example data:
 
 ```sh
-nix build .#imvk-examples -L --no-write-lock-file
+nix build .#imvk-tools -L --no-write-lock-file
 result/bin/graph_editor --check-assets
 timeout 90 result/bin/graph_editor --smoke-frames 18 --smoke-editor
 ```
@@ -516,7 +516,7 @@ After explicitly accepting the Microsoft SDK terms as described in
 
 ```sh
 VKW_ACCEPT_MSVC_LICENSE=1 nix build --impure --no-write-lock-file \
-  .#imvk-windows-msvc-dist .#imvk-examples-windows-msvc-dist \
+  .#imvk-windows-msvc-dist .#imvk-tools-windows-msvc-dist \
   '.#imvk-windows-msvc^tests'
 ```
 
@@ -532,7 +532,7 @@ Windows requires Python 3 on `PATH`, CMake, and the x64 Visual C++ redistributab
 It does not download test dependencies. `verify-windows.ps1` also needs an x64
 MSVC developer environment when `-Sdk` is supplied. It builds and executes both
 the aggregate/component consumers and the compiler-only consumer from the moved
-SDK. `-Examples` checks installed resources from an unrelated working directory;
+SDK. `-Tools` checks installed resources from an unrelated working directory;
 `-Render` additionally runs the bounded editor smoke on a suitable Vulkan
 driver and interactive desktop. Cross-linking alone does not establish runtime
 support.

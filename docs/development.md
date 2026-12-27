@@ -23,7 +23,7 @@ The equivalent CMake configuration in a native dependency shell is:
 
 ```sh
 cmake -S . -B .plan/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-  -DBUILD_TESTING=ON -DIMVK_BUILD_EXAMPLES=OFF -DIMVK_BUILD_SHADERS=OFF \
+  -DBUILD_TESTING=ON -DIMVK_BUILD_TOOLS=OFF -DIMVK_BUILD_SHADERS=OFF \
   -DIMVK_SANITIZER=address-undefined -DIMVK_CHECK_PUBLIC_HEADERS=ON
 cmake --build .plan/asan --parallel
 ctest --test-dir .plan/asan -L cpu --output-on-failure --no-tests=error
@@ -71,7 +71,7 @@ For an offline GTest checkout pass `-DIMVK_GOOGLETEST_SOURCE_DIR=/path/to/source
 The GPU preset requires a Vulkan 1.3 device and validation layers; the Linux Nix
 GPU check supplies a pinned test-only Mesa ICD. Examples and tests default off
 when imvk is added as a subdirectory, unless the parent explicitly chooses them.
-The presets deliberately enable tests and disable examples/shaders.
+The presets deliberately enable tests and disable tools/shaders.
 
 ## Warnings and formatting
 
