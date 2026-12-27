@@ -5,7 +5,7 @@ module {
     %extent = arith.constant dense<[3, 1, 1]> : vector<3xi32>
     %kind = arith.constant 3 : i32
     %one = arith.constant 1 : i64
-    %format = imvk.format_constant #imvk.format<37>
+    %format = imvk.format <r: unorm8, g: unorm8, b: unorm8, a: unorm8>
     %half = imvk.half_extent %extent : vector<3xi32>
     %quarter = imvk.half_extent %half : vector<3xi32>
     %image = imvk.make_image %quarter, %format, %one, %one, %kind : (vector<3xi32>, !imvk.format, i64, i64, i32) -> !imvk.image

@@ -30,7 +30,7 @@ target_link_libraries(imvk_copy PUBLIC imvk_base)
 target_link_libraries(imvk_graph PUBLIC imvk_graphics)
 
 add_library(imvk_graph_ir STATIC
-  graph/IR/ImvkDialect.cpp graph/IR/ImvkTypes.cpp graph/IR/ImvkAttrs.cpp
+  graph/IR/ImvkDialect.cpp graph/IR/ImvkTypes.cpp graph/IR/ImvkAttrs.cpp graph/IR/Formats.cpp
   graph/IR/ImvkInterfaces.cpp graph/IR/ImvkOps.cpp graph/IR/Contracts.cpp
   graph/IR/WorkloadOps.cpp graph/IR/Builders.cpp graph/IR/ImvkEffects.cpp graph/IR/Draft.cpp
   graph/Compilation.cpp

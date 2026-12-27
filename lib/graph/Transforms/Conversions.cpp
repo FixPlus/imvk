@@ -184,11 +184,12 @@ struct InsertFormats : LogicalPass<InsertFormats> {
         }
         rewriter.setInsertionPointAfter(image.getDefiningOp());
         auto location = image.getLoc();
-        auto format = rewriter.create<FormatConstantOp>(
-            location, FormatType::get(&getContext()),
-            FormatAttr::get(&getContext(), *selected));
+        auto *format =
+            getContext().getLoadedDialect<ImvkDialect>()->materializeConstant(
+                rewriter, FormatAttr::get(&getContext(), *selected),
+                FormatType::get(&getContext()), location);
         auto converted = rewriter.create<ConvertFormatOp>(
-            location, image.getType(), image, format);
+            location, image.getType(), image, format->getResult(0));
         for (auto [use, constraint] : incompatible)
           if (isFormatCompatible(constraint, *selected))
             rewriter.modifyOpInPlace(use->getOwner(),

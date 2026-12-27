@@ -4,11 +4,16 @@
 #include "imvk/graph/IR/Draft.hpp"
 #include <array>
 #include <cstdint>
-#include <imgui.h>
-#include <imgui_node_editor.h>
 #include <map>
 #include <set>
 #include <string>
+
+// X11 callers can define None, which collides with node-editor's enum.
+#pragma push_macro("None")
+#undef None
+#include <imgui.h>
+#include <imgui_node_editor.h>
+#pragma pop_macro("None")
 
 namespace imvk::examples {
 enum class PinIconShape { circle, square, diamond, roundSquare, triangle };

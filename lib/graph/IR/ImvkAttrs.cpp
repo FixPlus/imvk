@@ -22,6 +22,8 @@ void ImvkDialect::registerAttributes() {
 }
 
 bool isSupportedFormat(uint32_t value) {
+  if (formatName(value).empty())
+    return false;
   auto format = static_cast<vk::Format>(value);
   static const auto known = vk::getAllFormats();
   if (std::ranges::find(known, format) == known.end() ||
@@ -55,15 +57,6 @@ bool areBlitFormatsCompatible(uint32_t source, uint32_t destination) {
     if ((numeric(source) == category) != (numeric(destination) == category))
       return false;
   return true;
-}
-
-mlir::LogicalResult
-FormatAttr::verify(llvm::function_ref<mlir::InFlightDiagnostic()> emitError,
-                   uint32_t value) {
-  if (!isSupportedFormat(value))
-    return emitError() << "format must be uncompressed single-plane color or "
-                          "pure depth (stencil is unsupported)";
-  return mlir::success();
 }
 
 mlir::LogicalResult ChannelConstraintAttr::verify(

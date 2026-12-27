@@ -50,7 +50,7 @@ mlir::LogicalResult verifyEntry(mlir::func::FuncOp entry) {
     if (operation.hasAttr("imvk.placeholder"))
       return operation.emitOpError("editor placeholders are not executable");
     bool supported =
-        mlir::isa<FormatConstantOp, ScreenExtentOp, InferImageKindOp,
+        mlir::isa<FormatOp, FormatExplicitOp, ScreenExtentOp, InferImageKindOp,
                   MakeImageOp, CloneImageOp, CopyImageOp, BlitImageOp,
                   BarrierOp, ImageExtentOp, ImageKindOp, ImageFormatOp,
                   ImageLayersOp, ImageMipsOp, HostCallOp, RenderPassOp,
@@ -146,6 +146,10 @@ mlir::LogicalResult verifyEntry(mlir::func::FuncOp entry) {
     auto format = constantFormat(imageMetadata(storage.root).format);
     if (!format)
       continue;
+    if (!isSupportedFormat(*format))
+      return storage.root.getDefiningOp()->emitOpError(
+          "format must be uncompressed single-plane color or pure depth "
+          "(stencil is unsupported by materialization)");
     auto native = static_cast<vk::Format>(*format);
     bool depth = false;
     for (uint8_t i = 0; i != vk::componentCount(native); ++i)
@@ -171,8 +175,9 @@ struct VerifyMaterializable
   void runOnOperation() override {
     auto module = getOperation();
     auto version = module->getAttrOfType<mlir::IntegerAttr>("imvk.ir_version");
-    if (!version || !version.getType().isInteger(32) || version.getInt() != 1) {
-      module.emitOpError("materialization requires imvk.ir_version = 1 : i32");
+    if (!version || !version.getType().isInteger(32) ||
+        version.getInt() != ImvkDialect::getIRVersion()) {
+      module.emitOpError("materialization requires imvk.ir_version = 2 : i32");
       return signalPassFailure();
     }
     for (auto &operation : module.getBody()->getOperations()) {

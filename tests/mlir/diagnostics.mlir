@@ -1,6 +1,6 @@
 // RUN: %imvk-opt %s --split-input-file --verify-diagnostics
-// expected-error @+1 {{requires imvk.ir_version = 1 : i32}}
-module attributes {imvk.ir_version = 2 : i32} {}
+// expected-error @+1 {{requires imvk.ir_version = 2 : i32}}
+module attributes {imvk.ir_version = 1 : i32} {}
 
 // -----
 module {
@@ -25,7 +25,7 @@ module {
     %kind = arith.constant 2 : i32
     %bad = arith.constant -1 : i64
     %one = arith.constant 1 : i64
-    %format = imvk.format_constant #imvk.format<37>
+    %format = imvk.format <r: unorm8, g: unorm8, b: unorm8, a: unorm8>
     // expected-error @+1 {{counts must be positive uint32 values before narrowing}}
     %image = imvk.make_image %extent, %format, %bad, %one, %kind : (vector<3xi32>, !imvk.format, i64, i64, i32) -> !imvk.image
     return
@@ -38,7 +38,7 @@ module {
     %extent = arith.constant dense<[16, 1, 2]> : vector<3xi32>
     %kind = arith.constant 2 : i32
     %one = arith.constant 1 : i64
-    %format = imvk.format_constant #imvk.format<37>
+    %format = imvk.format <r: unorm8, g: unorm8, b: unorm8, a: unorm8>
     // expected-error @+1 {{extent is incompatible with its explicit kind}}
     %image = imvk.make_image %extent, %format, %one, %one, %kind : (vector<3xi32>, !imvk.format, i64, i64, i32) -> !imvk.image
     return

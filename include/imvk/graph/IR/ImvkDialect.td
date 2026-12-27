@@ -13,7 +13,7 @@ def Imvk_Dialect : Dialect {
   let hasRegionResultAttrVerify = 1;
   let dependentDialects = ["::mlir::arith::ArithDialect", "::mlir::func::FuncDialect"];
   let extraClassDeclaration = [{
-    static constexpr unsigned getIRVersion() { return 1; }
+    static constexpr unsigned getIRVersion() { return 2; }
     void registerTypes();
     void registerAttributes();
   }];

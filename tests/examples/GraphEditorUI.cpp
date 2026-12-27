@@ -381,7 +381,7 @@ TEST_F(GraphEditorUIFrame,
 
 TEST_F(GraphEditorUIFrame, MeasuredRowsIconsAndHoverHaveNoConflicts) {
   auto image = find("imvk.make_image"), metadata = find("imvk.image_extent");
-  auto count = find("arith.constant", 1), format = find("imvk.format_constant");
+  auto count = find("arith.constant", 1), format = find("imvk.format");
   position(image, {100, 100});
   position(metadata, {650, 200});
   position(count, {100, 420});
@@ -484,7 +484,7 @@ TEST_F(GraphEditorUIFrame, RealLinkGesturesReplaceFanOutRejectAndDelete) {
   auto *node = draft->find(image);
   auto first = *node->inputs[2];
   auto second = *node->inputs[3];
-  auto format = find("imvk.format_constant");
+  auto format = find("imvk.format");
   position(first.node, {80, 120});
   position(second.node, {80, 400});
   position(image, {600, 220});
@@ -535,7 +535,7 @@ TEST_F(GraphEditorUIFrame, RealLinkGesturesReplaceFanOutRejectAndDelete) {
 }
 
 TEST_F(GraphEditorUIFrame, PopupsFollowPanZoomFilterSelectionDismissAndReopen) {
-  auto format = find("imvk.format_constant");
+  auto format = find("imvk.format");
   auto workload = find("imvk.host_call");
   useHost = false;
   offset = {45, 70};
@@ -609,7 +609,7 @@ TEST_F(GraphEditorUIFrame, PopupsFollowPanZoomFilterSelectionDismissAndReopen) {
 }
 
 TEST_F(GraphEditorUIFrame, EdgePopupsCreationPositionAndDeletedOwner) {
-  auto format = find("imvk.format_constant");
+  auto format = find("imvk.format");
   panZoom(-2);
   position(format, internal().ToCanvas({size.x - 120, size.y - 120}));
   auto trigger = Access::trigger(*ui, format);
@@ -654,7 +654,7 @@ TEST_F(GraphEditorUIFrame, EdgePopupsCreationPositionAndDeletedOwner) {
 
 TEST_F(GraphEditorUIFrame, HostTracksResizeAndLeavesAuxiliaryWindowsReachable) {
   auto original = ImGui::GetStyle();
-  auto format = find("imvk.format_constant");
+  auto format = find("imvk.format");
   position(format, {400, 200});
   click(Access::trigger(*ui, format).GetCenter());
   ASSERT_NE(popup(), nullptr);

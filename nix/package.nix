@@ -54,7 +54,7 @@ stdenv.mkDerivation {
     } // {
       llvm = llvmPackages_21.mlir.version;
       llvmRevision = "2078da43e25a4623cab2d0d60decddf709aaea28";
-      imvkIrVersion = 1;
+      imvkIrVersion = 2;
     }))} "$out/share/imvk/build-info/source.json"
   '';
   checkPhase = ''

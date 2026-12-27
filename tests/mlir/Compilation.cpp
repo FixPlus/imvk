@@ -112,5 +112,31 @@ TEST(Compilation, MissingEntriesFailWithoutMutatingTheSource) {
   EXPECT_TRUE(mlir::failed(compile(graph.module(), {""})));
   EXPECT_EQ(text(graph.module()), before);
 }
+
+TEST(Compilation, RepresentableFormatsStillRequireRuntimeSupport) {
+  // Undefined, stencil, depth/stencil, BC1 and two-plane 4:2:0 all have valid
+  // format constants, but cannot currently back materialized graph images.
+  for (uint32_t format : {0u, 127u, 130u, 131u, 1000156003u}) {
+    SCOPED_TRACE(format);
+    mlir::MLIRContext context;
+    ir::GraphBuilder graph(context);
+    auto image =
+        graph.makeImage(graph.extent({16, 16, 1}), graph.format(format));
+    ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"image", image}})));
+    std::string diagnostic;
+    mlir::ScopedDiagnosticHandler handler(
+        &context, [&](mlir::Diagnostic &message) {
+          llvm::raw_string_ostream stream(diagnostic);
+          message.print(stream);
+          return mlir::success();
+        });
+    EXPECT_TRUE(mlir::failed(compile(graph.module())));
+    EXPECT_NE(
+        diagnostic.find(
+            "format must be uncompressed single-plane color or pure depth"),
+        std::string::npos)
+        << diagnostic;
+  }
+}
 } // namespace
 } // namespace imvk::graph

@@ -106,7 +106,7 @@ in stdenvNoCC.mkDerivation {
       mlir = {
         version = llvmMlirWindows.version;
         revision = "2078da43e25a4623cab2d0d60decddf709aaea28";
-        imvkIrVersion = 1;
+        imvkIrVersion = 2;
       };
     })} "$out/share/imvk/build-info/source.json"
     python3 ${./scripts/inspect-pe.py} "$out" "$tests" > "$out/share/imvk/build-info/pe-coff.txt"

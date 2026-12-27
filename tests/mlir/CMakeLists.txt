@@ -4,6 +4,13 @@ imvk_apply_developer_checks(imvk_mlir_ir_tests)
 gtest_add_tests(TARGET imvk_mlir_ir_tests SOURCES IR.cpp
   TEST_PREFIX "imvk.mlir." TEST_LIST cases)
 set_tests_properties(${cases} PROPERTIES LABELS "cpu;mlir" TIMEOUT 30)
+add_executable(imvk_mlir_format_tests Formats.cpp)
+target_link_libraries(imvk_mlir_format_tests PRIVATE imvk_graph_ir GTest::gtest_main)
+target_include_directories(imvk_mlir_format_tests SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS})
+imvk_apply_developer_checks(imvk_mlir_format_tests)
+gtest_add_tests(TARGET imvk_mlir_format_tests SOURCES Formats.cpp
+  TEST_PREFIX "imvk.mlir." TEST_LIST format_cases)
+set_tests_properties(${format_cases} PROPERTIES LABELS "cpu;mlir" TIMEOUT 30)
 foreach(name IN ITEMS frontend workloads)
   if(name STREQUAL "frontend")
     set(source Frontend.cpp)

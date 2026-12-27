@@ -15,12 +15,12 @@ TEST(Dialect, SourceCanBeDestroyedAfterClone) {
   mlir::MLIRContext context;
   context.getOrLoadDialect<ImvkDialect>();
   auto source = mlir::parseSourceString<mlir::ModuleOp>(R"mlir(
-    module attributes {imvk.ir_version = 1 : i32} {
+    module attributes {imvk.ir_version = 2 : i32} {
       func.func @frame() -> (!imvk.image {imvk.export_name = "color"}) attributes {imvk.entry} {
         %extent = arith.constant dense<[16, 1, 1]> : vector<3xi32>
         %kind = arith.constant 3 : i32
         %one = arith.constant 1 : i64
-        %format = imvk.format_constant #imvk.format<37>
+        %format = imvk.format <r: unorm8, g: unorm8, b: unorm8, a: unorm8>
         %image = imvk.make_image %extent, %format, %one, %one, %kind : (vector<3xi32>, !imvk.format, i64, i64, i32) -> !imvk.image
         return %image : !imvk.image
       }
@@ -56,7 +56,7 @@ TEST(Dialect, ZeroBitChannelMeansAbsent) {
             FormatConstraintAttr::get(&context, constraint.getChannels()));
 }
 
-TEST(Dialect, UnsupportedFormatsDiagnoseBeforeImageCreation) {
+TEST(Dialect, NumericFormatSyntaxIsRejected) {
   mlir::MLIRContext context;
   context.getOrLoadDialect<ImvkDialect>();
   unsigned count = 0;
@@ -65,7 +65,7 @@ TEST(Dialect, UnsupportedFormatsDiagnoseBeforeImageCreation) {
     return mlir::success();
   });
   auto module = mlir::parseSourceString<mlir::ModuleOp>(
-      "module { %f = imvk.format_constant #imvk.format<0> }", &context);
+      "module { %f = imvk.format <37> }", &context);
   EXPECT_FALSE(module);
   EXPECT_GT(count, 0u);
 }

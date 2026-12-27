@@ -63,7 +63,36 @@ mlir::LogicalResult verifyImage(mlir::Operation *operation,
 }
 } // namespace
 
-mlir::OpFoldResult FormatConstantOp::fold(FoldAdaptor) { return getValue(); }
+mlir::OpFoldResult FormatOp::fold(FoldAdaptor) { return getValue(); }
+mlir::ParseResult FormatOp::parse(mlir::OpAsmParser &parser,
+                                  mlir::OperationState &result) {
+  auto attribute = FormatAttr::parse(parser, {});
+  if (!attribute)
+    return mlir::failure();
+  result.addAttribute("value", attribute);
+  result.addTypes(FormatType::get(parser.getContext()));
+  return parser.parseOptionalAttrDict(result.attributes);
+}
+void FormatOp::print(mlir::OpAsmPrinter &printer) {
+  printer << " ";
+  getValue().print(printer);
+  printer.printOptionalAttrDict((*this)->getAttrs(), {"value"});
+}
+mlir::LogicalResult FormatOp::verify() {
+  if (formatDescription(getValue().getValue()).empty())
+    return emitOpError("vendor formats require imvk.format_explicit");
+  return mlir::success();
+}
+mlir::LogicalResult FormatExplicitOp::verify() {
+  if (!formatFromName(getValue()))
+    return emitOpError("unknown Vulkan format enum name '")
+           << getValue() << "'";
+  return mlir::success();
+}
+mlir::OpFoldResult FormatExplicitOp::fold(FoldAdaptor) {
+  auto value = formatFromName(getValue());
+  return value ? FormatAttr::get(getContext(), *value) : mlir::Attribute{};
+}
 mlir::OpFoldResult HalfExtentOp::fold(FoldAdaptor adaptor) {
   auto input =
       mlir::dyn_cast_if_present<mlir::DenseIntElementsAttr>(adaptor.getInput());

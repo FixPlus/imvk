@@ -115,9 +115,9 @@ struct ReplaceMetadataSource
     auto oldFormat = image.getFormat().getDefiningOp();
     mlir::IRRewriter rewriter(&getContext());
     rewriter.setInsertionPoint(image);
-    auto format = rewriter.create<FormatConstantOp>(
-        image.getLoc(), FormatType::get(&getContext()),
-        FormatAttr::get(&getContext(), 37));
+    auto format = rewriter.create<FormatOp>(image.getLoc(),
+                                            FormatType::get(&getContext()),
+                                            FormatAttr::get(&getContext(), 37));
     auto replacement = rewriter.create<MakeImageOp>(
         image.getLoc(), image.getType(), image.getExtent(), format,
         image.getLayers(), image.getMips(), image.getKind());
