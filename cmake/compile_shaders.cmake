@@ -35,30 +35,49 @@ function(imvk_find_shader_compiler)
   message(STATUS "imvk native linkage shader compiler: ${IMVK_GLSLANG_VALIDATOR}")
 endfunction()
 
+# Optional trailing directories supply shared shader interfaces. Multiple calls
+# may contribute binaries to the same output directory and installed manifest.
 function(compileShaders SHADER_DIR OUTPUT_DIR DEPENDENT_TARGET INSTALL_DIR)
   imvk_find_shader_compiler()
   cmake_path(ABSOLUTE_PATH OUTPUT_DIR BASE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
   file(GLOB SHADERS CONFIGURE_DEPENDS RELATIVE "${SHADER_DIR}"
        "${SHADER_DIR}/*.vert" "${SHADER_DIR}/*.frag" "${SHADER_DIR}/*.comp")
-  file(GLOB SHADER_DEPENDENCIES CONFIGURE_DEPENDS "${SHADER_DIR}/*.glsl")
+  set(include_options)
+  set(SHADER_DEPENDENCIES)
+  foreach(include_dir IN ITEMS "${SHADER_DIR}" ${ARGN})
+    list(APPEND include_options "-I${include_dir}")
+    file(GLOB includes CONFIGURE_DEPENDS "${include_dir}/*.glsl")
+    list(APPEND SHADER_DEPENDENCIES ${includes})
+  endforeach()
   set(binaries)
-  set(manifest "")
   foreach(shader IN LISTS SHADERS)
     set(binary "${OUTPUT_DIR}/${shader}.spv")
     add_custom_command(OUTPUT "${binary}"
       COMMAND "${CMAKE_COMMAND}" -E make_directory "${OUTPUT_DIR}"
       COMMAND "${IMVK_GLSLANG_VALIDATOR}" -V --keep-uncalled
-        --allow-partial-linkage "-I${SHADER_DIR}" -o "${binary}" "${SHADER_DIR}/${shader}"
+        --allow-partial-linkage ${include_options} -o "${binary}" "${SHADER_DIR}/${shader}"
       MAIN_DEPENDENCY "${SHADER_DIR}/${shader}"
       DEPENDS ${SHADER_DEPENDENCIES} "${IMVK_GLSLANG_VALIDATOR}"
       COMMENT "Compiling linkage shader ${shader}" VERBATIM)
     list(APPEND binaries "${binary}")
-    string(APPEND manifest "${shader}.spv\n")
   endforeach()
   add_custom_target(${DEPENDENT_TARGET} ALL DEPENDS ${binaries})
   install(FILES ${binaries} DESTINATION "${INSTALL_DIR}")
   get_filename_component(data_dir "${OUTPUT_DIR}" DIRECTORY)
+  string(MD5 manifest_id "${OUTPUT_DIR}")
+  get_property(manifest_binaries GLOBAL PROPERTY "IMVK_SHADER_MANIFEST_${manifest_id}")
+  if(NOT manifest_binaries)
+    get_filename_component(install_data_dir "${INSTALL_DIR}" DIRECTORY)
+    install(FILES "${data_dir}/shaders.manifest" DESTINATION "${install_data_dir}")
+  endif()
+  list(APPEND manifest_binaries ${binaries})
+  list(REMOVE_DUPLICATES manifest_binaries)
+  list(SORT manifest_binaries)
+  set_property(GLOBAL PROPERTY "IMVK_SHADER_MANIFEST_${manifest_id}" "${manifest_binaries}")
+  set(manifest "")
+  foreach(binary IN LISTS manifest_binaries)
+    get_filename_component(name "${binary}" NAME)
+    string(APPEND manifest "${name}\n")
+  endforeach()
   file(WRITE "${data_dir}/shaders.manifest" "${manifest}")
-  get_filename_component(install_data_dir "${INSTALL_DIR}" DIRECTORY)
-  install(FILES "${data_dir}/shaders.manifest" DESTINATION "${install_data_dir}")
 endfunction()

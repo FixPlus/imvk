@@ -2,22 +2,25 @@
 lib.fileset.toSource {
   root = ../.;
   fileset = lib.fileset.unions ([
-    ../CMakeLists.txt ../LICENSE ../cmake ../include ../lib ../tests ../benchmarks ../tools
+    ../CMakeLists.txt ../LICENSE ../cmake ../include ../lib ../tests ../benchmarks
+    ../tools/imvk-opt ../tools/generate_format_registry.py
   ] ++ lib.optionals enableExamples [
-    ../examples/CMakeLists.txt ../examples/common ../examples/graph_editor
-    ../examples/shaders ../examples/generate_demo_assets.py
-    ../examples/external/CMakeLists.txt
+    ../utils/CMakeLists.txt ../tools/graph_editor ../utils/shaders
     (lib.fileset.difference
-      (lib.fileset.fileFilter (file: file.hasExt "h" || file.hasExt "cpp") ../examples/external/imgui)
-      (lib.fileset.unions (map lib.fileset.maybeMissing [ ../examples/external/imgui/examples ../examples/external/imgui/misc ])))
+      (lib.fileset.fileFilter (file: file.hasExt "h" || file.hasExt "hpp" || file.hasExt "cpp" || file.hasExt "in") ../utils)
+      ../utils/external)
+    ../utils/external/CMakeLists.txt
     (lib.fileset.difference
-      (lib.fileset.fileFilter (file: file.hasExt "h" || file.hasExt "inl" || file.hasExt "cpp") ../examples/external/imgui-node-editor)
-      (lib.fileset.unions (map lib.fileset.maybeMissing [ ../examples/external/imgui-node-editor/examples ../examples/external/imgui-node-editor/external ])))
-    ../examples/external/tinygltf/tiny_gltf_v3.c
-    ../examples/external/tinygltf/tiny_gltf_v3.h
-    ../examples/external/tinygltf/tinygltf_json_c.h
-    ../examples/external/imgui/LICENSE.txt
-    ../examples/external/imgui-node-editor/LICENSE
-    ../examples/external/tinygltf/LICENSE
+      (lib.fileset.fileFilter (file: file.hasExt "h" || file.hasExt "cpp") ../utils/external/imgui)
+      (lib.fileset.unions (map lib.fileset.maybeMissing [ ../utils/external/imgui/examples ../utils/external/imgui/misc ])))
+    (lib.fileset.difference
+      (lib.fileset.fileFilter (file: file.hasExt "h" || file.hasExt "inl" || file.hasExt "cpp") ../utils/external/imgui-node-editor)
+      (lib.fileset.unions (map lib.fileset.maybeMissing [ ../utils/external/imgui-node-editor/examples ../utils/external/imgui-node-editor/external ])))
+    ../utils/external/tinygltf/tiny_gltf_v3.c
+    ../utils/external/tinygltf/tiny_gltf_v3.h
+    ../utils/external/tinygltf/tinygltf_json_c.h
+    ../utils/external/imgui/LICENSE.txt
+    ../utils/external/imgui-node-editor/LICENSE
+    ../utils/external/tinygltf/LICENSE
   ]);
 }

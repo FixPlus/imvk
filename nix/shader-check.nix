@@ -14,7 +14,8 @@ stdenv.mkDerivation {
     runHook preConfigure
     cmake -S ${./tests/shaders} -B shader-build -G Ninja \
       -DCMAKE_BUILD_TYPE=Release \
-      -DIMVK_SHADER_SOURCE_DIR="$PWD/examples/shaders" \
+      -DIMVK_SHADER_SOURCE_DIR="$PWD/tools/graph_editor/shaders" \
+      -DIMVK_UTILS_SHADER_SOURCE_DIR="$PWD/utils/shaders" \
       -DIMVK_SHADER_HELPER="$PWD/cmake/compile_shaders.cmake" \
       -DIMVK_GLSLANG_VALIDATOR=${glslang-linkage}/bin/glslangValidator
     runHook postConfigure
@@ -29,20 +30,28 @@ stdenv.mkDerivation {
     spirv-val --target-env vulkan1.0 shader-build/linked.vert.spv
     spirv-val --target-env vulkan1.0 shader-build/linked.frag.spv
     spirv-val --target-env vulkan1.0 shader-build/share/imvk/shaders/channel_shuffle.comp.spv
+    # Both source trees must contribute exactly once to the installed manifest.
+    find shader-build/share/imvk/shaders -name '*.spv' -printf '%f\n' | sort > binaries.list
+    sort shader-build/share/imvk/shaders.manifest > manifest.list
+    cmp binaries.list manifest.list
+    grep -Fx 'ui.gm.vert.spv' manifest.list
+    grep -Fx 'box.gm.vert.spv' manifest.list
     cmake --build shader-build > unchanged.log
     if grep -q 'Compiling linkage shader' unchanged.log; then
       echo "Unchanged build recompiled shaders" >&2; exit 1
     fi
-    touch examples/shaders/GeomProjInterface.h.glsl
+    touch utils/shaders/GeomProjInterface.h.glsl
     cmake --build shader-build > include-rebuild.log
     grep 'Compiling linkage shader general.vert' include-rebuild.log
+    grep 'Compiling linkage shader box.gm.vert' include-rebuild.log
     for kind in missing incompatible; do
       compiler=/does/not/exist
       if [ "$kind" = incompatible ]; then
         compiler=${glslang}/bin/glslangValidator
       fi
       if cmake -S ${./tests/shaders} -B "negative-$kind" -G Ninja \
-        -DIMVK_SHADER_SOURCE_DIR="$PWD/examples/shaders" \
+        -DIMVK_SHADER_SOURCE_DIR="$PWD/tools/graph_editor/shaders" \
+        -DIMVK_UTILS_SHADER_SOURCE_DIR="$PWD/utils/shaders" \
         -DIMVK_SHADER_HELPER="$PWD/cmake/compile_shaders.cmake" \
         -DIMVK_GLSLANG_VALIDATOR="$compiler" > "negative-$kind.log" 2>&1; then
         echo "$kind compiler unexpectedly accepted" >&2; exit 1

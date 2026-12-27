@@ -97,10 +97,14 @@ external timeout and requires a suitable Vulkan 1.3 driver and display.
 ## Development notes
 
 - Public headers live in `include/imvk`; implementations live in `lib`.
+- Internal application utilities live in `utils` (not exported with the SDK);
+  the graph editor and its application shaders live in `tools/graph_editor`.
+  Shared utility shaders live in `utils/shaders`. The existing
+  `IMVK_BUILD_EXAMPLES` option enables the utilities and graph editor.
 - Add tests under `tests` and register them with GoogleTest and `gtest_add_tests` in
   `tests/CMakeLists.txt`.
 - Follow the repository's LLVM-based `.clang-format` style.
-- Do not edit third-party sources under `examples/external` unless explicitly
+- Do not edit third-party sources under `utils/external` unless explicitly
   updating a submodule.
 
 ## Nix workflows and package validation
@@ -281,7 +285,7 @@ graph_editor --scene /absolute/path/to/model.gltf
 
 `--scene NAME` searches `NAME/glTF/NAME.gltf` or `.glb` below the asset root;
 an explicit `.gltf`/`.glb` path can load an external scene. The default scene and
-texture are generated at build time by `examples/generate_demo_assets.py` into
+texture are generated at build time by `tools/graph_editor/generate_demo_assets.py` into
 `<build>/share/imvk`; only the generator and text notices belong in source
 control. CMake requires a host Python 3 interpreter for example builds. No
 external download is needed. External scenes remain the

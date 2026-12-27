@@ -9,9 +9,9 @@ git clone --no-hardlinks --no-checkout "$root" "$destination"
 git -C "$destination" checkout --detach HEAD
 rsync -a --exclude=.git --exclude=/build\* --exclude=/assets \
   --exclude=/.idea --exclude=/.vscode \
-  --exclude=/examples/external/imgui \
-  --exclude=/examples/external/imgui-node-editor \
-  --exclude=/examples/external/tinygltf \
+  --exclude=/utils/external/imgui \
+  --exclude=/utils/external/imgui-node-editor \
+  --exclude=/utils/external/tinygltf \
   "$root/" "$destination/"
 git -C "$destination" submodule update --init --recursive
 git -C "$destination" add .
