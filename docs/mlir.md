@@ -387,7 +387,9 @@ conflicting contract. `contract(name)` supports compatible workload selection
 without retaining a pointer into the source module.
 
 `commit()` checks connections, topologically orders operations while preserving
-observable operation order, and builds a new verified module. Disconnected
+the relative order of observable operations imported from the source, and builds
+a new verified module. Newly appended operations are placed by their connections,
+so a workload can be inserted before an existing consumer. Disconnected
 graphs, cycles and ordering conflicts produce diagnostics. Committed operations
 carry editor IDs in their locations so compilation diagnostics can refer back
 to the source node. Compilation and materialization are separate steps: an
