@@ -65,6 +65,93 @@ TEST(EditorDraft, DisconnectionsStayOutsideExecutableIRAndReconnectByType) {
   ASSERT_TRUE(mlir::succeeded(committed));
   EXPECT_TRUE(mlir::succeeded(graph::compile(**committed)));
 }
+TEST(EditorDraft, VariadicReturnsResizeResultsAndPreserveResultAttributes) {
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  auto image = source.makeImage(source.extent({16, 8, 1}), source.format(37));
+  auto clone = source.cloneImage(image);
+  ASSERT_TRUE(mlir::succeeded(
+      source.setOutputs({{"output0", image}, {"color", clone, true}})));
+  GraphDraft draft(source.module());
+  auto id = draft.nodes().back().id;
+  auto first = *draft.find(id)->inputs[0];
+  auto second = *draft.find(id)->inputs[1];
+  EXPECT_EQ(draft.find(id)->variadicInputType(), image.getType());
+  EXPECT_FALSE(draft.find(first.node)->variadicInputType());
+  EXPECT_FALSE(draft.connect(id, 3, first)); // No gaps.
+  EXPECT_FALSE(draft.connect(id, 2, *draft.find(first.node)->inputs[0]));
+  EXPECT_FALSE(draft.connect(first.node, 5, first)); // Fixed arity.
+  ASSERT_EQ(draft.find(id)->inputs.size(), 2u);
+  ASSERT_TRUE(draft.connect(id, 2, first));
+  ASSERT_TRUE(draft.connect(id, 3, second));
+  auto committed = draft.commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  auto entry = (*committed)->lookupSymbol<mlir::func::FuncOp>("frame");
+  ASSERT_EQ(entry.getNumResults(), 4u);
+  EXPECT_EQ(entry.getResultAttrOfType<mlir::StringAttr>(2, "imvk.export_name")
+                .getValue(),
+            "output1");
+  EXPECT_EQ(entry.getResultAttrOfType<mlir::StringAttr>(3, "imvk.export_name")
+                .getValue(),
+            "output2");
+  EXPECT_TRUE(entry.getResultAttr(1, "imvk.presented"));
+  EXPECT_FALSE(entry.getResultAttr(2, "imvk.presented"));
+  EXPECT_TRUE(mlir::succeeded(graph::compile(**committed)));
+  EXPECT_EQ(source.entry().getNumResults(), 2u);
+
+  // Removing the first input shifts attributes together with their values.
+  draft.disconnect(id, 0);
+  ASSERT_EQ(draft.find(id)->inputs.size(), 3u);
+  EXPECT_EQ(draft.find(id)->inputs[0], second);
+  EXPECT_EQ(draft.find(id)->operandTypes.size(), 3u);
+  committed = draft.commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  entry = (*committed)->lookupSymbol<mlir::func::FuncOp>("frame");
+  ASSERT_EQ(entry.getNumResults(), 3u);
+  EXPECT_EQ(entry.getResultAttrOfType<mlir::StringAttr>(0, "imvk.export_name")
+                .getValue(),
+            "color");
+  EXPECT_TRUE(entry.getResultAttr(0, "imvk.presented"));
+  GraphDraft reopened(**committed);
+  EXPECT_EQ(reopened.find(id)->inputs, draft.find(id)->inputs);
+  EXPECT_TRUE(mlir::succeeded(reopened.commit()));
+
+  // Removing the presented result is valid, including removing every result.
+  draft.disconnect(id, 0);
+  draft.disconnect(id, 1);
+  draft.disconnect(id, 0);
+  EXPECT_TRUE(draft.find(id)->inputs.empty());
+  committed = draft.commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  entry = (*committed)->lookupSymbol<mlir::func::FuncOp>("frame");
+  EXPECT_EQ(entry.getNumResults(), 0u);
+  EXPECT_TRUE(mlir::succeeded(graph::compile(**committed)));
+  EXPECT_TRUE(draft.connect(id, 0, first));
+  EXPECT_TRUE(mlir::succeeded(draft.commit()));
+}
+TEST(EditorDraft, DeletingProducerRemovesAllOfItsVariadicInputs) {
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  auto image = source.makeImage(source.extent({16, 8, 1}), source.format(37));
+  auto clone = source.cloneImage(image);
+  ASSERT_TRUE(mlir::succeeded(source.setOutputs(
+      {{"first", clone}, {"keep", image, true}, {"last", clone}})));
+  GraphDraft draft(source.module());
+  auto id = draft.nodes().back().id;
+  auto removed = draft.find(id)->inputs[0]->node;
+  auto kept = draft.find(id)->inputs[1];
+  ASSERT_TRUE(draft.erase(removed));
+  ASSERT_EQ(draft.find(id)->inputs.size(), 1u);
+  EXPECT_EQ(draft.find(id)->inputs[0], kept);
+  auto committed = draft.commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  auto entry = (*committed)->lookupSymbol<mlir::func::FuncOp>("frame");
+  EXPECT_TRUE(entry.getResultAttr(0, "imvk.presented"));
+  EXPECT_EQ(entry.getResultAttrOfType<mlir::StringAttr>(0, "imvk.export_name")
+                .getValue(),
+            "keep");
+  EXPECT_TRUE(mlir::succeeded(graph::compile(**committed)));
+}
 TEST(EditorDraft, CyclesFailBeforeCompilation) {
   mlir::MLIRContext context;
   ir::GraphBuilder source(context);

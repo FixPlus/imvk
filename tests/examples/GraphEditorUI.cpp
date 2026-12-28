@@ -605,6 +605,144 @@ TEST_F(GraphEditorUIFrame, RealLinkGesturesReplaceFanOutRejectAndDelete) {
   EXPECT_NE(draft->find(terminator), nullptr);
 }
 
+TEST_F(GraphEditorUIFrame, VariadicInputPreviewCommitsOnlyOnLinkAcceptance) {
+  auto image = find("imvk.make_image");
+  auto clone = find("imvk.clone_image");
+  auto returned = find("func.return");
+  auto format = find("imvk.format");
+  position(image, {80, 120});
+  position(clone, {80, 450});
+  position(returned, {650, 200});
+  position(format, {650, 450});
+  auto start = [&](EditorID id, std::optional<ImVec2> to = std::nullopt) {
+    auto from = pinPoint(id, true);
+    hover(from);
+    ImGui::GetIO().AddMouseButtonEvent(0, true);
+    settle(2);
+    hover(to.value_or(from + ImVec2(50, 30)));
+  };
+  auto release = [&] {
+    ImGui::GetIO().AddMouseButtonEvent(0, false);
+    settle();
+  };
+  auto preview = Access::pin(*ui, returned, false, 1);
+  auto live = [&] {
+    auto *pin = internal().FindPin(preview);
+    return pin && pin->m_IsLive;
+  };
+  EXPECT_FALSE(live());
+  start(format); // Return only accepts images.
+  EXPECT_FALSE(live());
+  release();
+  EXPECT_EQ(edits, 0u);
+  start(clone);
+  ASSERT_TRUE(live());
+  EXPECT_EQ(draft->find(returned)->inputs.size(), 1u);
+  EXPECT_EQ(draft->find(returned)->operandTypes.size(), 1u);
+  EXPECT_EQ(draft->find(image)->inputs.size(), 5u);
+  EXPECT_EQ(edits, 0u);
+  captureText = true;
+  // Node bodies produce neither a new-link query nor a new-node query. The
+  // source and its compatible previews must survive these gaps for the whole
+  // drag, including moving back and forth between bodies and pins.
+  for (auto point : {body(returned), body(image), body(clone),
+                     pinPoint(returned, false, 1), body(returned)}) {
+    hover(point);
+    EXPECT_TRUE(live());
+    EXPECT_NE(renderedText.find("+ Output"), std::string::npos);
+    EXPECT_EQ(draft->find(returned)->inputs.size(), 1u);
+    EXPECT_EQ(edits, 0u);
+  }
+  hover(pinPoint(returned, false, 1));
+  EXPECT_NE(renderedText.find("+ Output"), std::string::npos);
+  hover(body(returned)); // Dropping on a body must still cancel the preview.
+  release();
+  EXPECT_FALSE(live());
+  EXPECT_EQ(draft->find(returned)->inputs.size(), 1u);
+  EXPECT_EQ(edits, 0u);
+  EXPECT_TRUE(mlir::succeeded(draft->commit()));
+
+  // A fast move directly into a node body must work before either query has
+  // had a chance to expose the dragged endpoint over the background.
+  start(clone, body(returned));
+  ASSERT_TRUE(live());
+  hover(pinPoint(returned, false, 1));
+  EXPECT_EQ(edits, 0u); // Hovering a valid target is still just a preview.
+  release();
+  ASSERT_EQ(draft->find(returned)->inputs.size(), 2u);
+  EXPECT_EQ(draft->find(returned)->inputs[1], (ir::editor::DraftPin{clone, 0}));
+  EXPECT_EQ(edits, 1u);
+  EXPECT_TRUE(live()); // The preview's handle becomes the real input handle.
+  EXPECT_TRUE(mlir::succeeded(draft->commit()));
+  hover(pinPoint(returned, false, 1));
+  EXPECT_NE(renderedText.find("Type: !imvk.image"), std::string::npos);
+
+  start(image);
+  hover(pinPoint(returned, false, 2));
+  release();
+  ASSERT_EQ(draft->find(returned)->inputs.size(), 3u);
+  EXPECT_EQ(edits, 2u);
+  EXPECT_TRUE(mlir::succeeded(draft->commit()));
+}
+
+TEST_F(GraphEditorUIFrame,
+       VariadicDeletionCompactsPortsAndKeepsSurvivingHandles) {
+  auto image = find("imvk.make_image");
+  auto clone = find("imvk.clone_image");
+  auto returned = find("func.return");
+  ASSERT_TRUE(draft->connect(returned, 1, {clone, 0}));
+  ASSERT_TRUE(draft->connect(returned, 2, {image, 0}));
+  ASSERT_TRUE(draft->connect(returned, 3, {clone, 0}));
+  position(image, {80, 120});
+  position(clone, {80, 450});
+  position(returned, {650, 200});
+  auto keptPin = Access::pin(*ui, returned, false, 2);
+  auto keptLink = Access::link(*ui, returned, 2);
+  // Delete nonadjacent links together: all reported indices predate compaction.
+  click(body(returned));
+  ed::ClearSelection();
+  ed::SelectLink(Access::link(*ui, returned, 1));
+  ed::SelectLink(Access::link(*ui, returned, 3), true);
+  key(ImGuiKey_Delete);
+  ASSERT_EQ(draft->find(returned)->inputs.size(), 2u);
+  EXPECT_EQ(draft->find(returned)->inputs[1], (ir::editor::DraftPin{image, 0}));
+  EXPECT_EQ(Access::pin(*ui, returned, false, 1), keptPin);
+  EXPECT_EQ(Access::link(*ui, returned, 1), keptLink);
+  auto *hidden = internal().FindPin(Access::pin(*ui, returned, false, 2));
+  EXPECT_TRUE(!hidden || !hidden->m_IsLive);
+  EXPECT_TRUE(mlir::succeeded(draft->commit()));
+
+  // Re-add inputs after compaction, then delete their common producer.
+  ASSERT_TRUE(draft->connect(returned, 2, {clone, 0}));
+  ASSERT_TRUE(draft->connect(returned, 3, {clone, 0}));
+  settle();
+  click(body(clone));
+  key(ImGuiKey_Delete);
+  EXPECT_EQ(draft->find(clone), nullptr);
+  ASSERT_EQ(draft->find(returned)->inputs.size(), 2u);
+  EXPECT_TRUE(mlir::succeeded(draft->commit()));
+  ed::ClearSelection();
+  ed::SelectLink(Access::link(*ui, returned, 0));
+  ed::SelectLink(Access::link(*ui, returned, 1), true);
+  key(ImGuiKey_Delete);
+  EXPECT_TRUE(draft->find(returned)->inputs.empty());
+  EXPECT_TRUE(draft->find(returned)->operandTypes.empty());
+  EXPECT_TRUE(mlir::succeeded(draft->commit()));
+
+  // Even an empty Return can receive a new first image via its temporary port.
+  auto from = pinPoint(image, true);
+  hover(from);
+  ImGui::GetIO().AddMouseButtonEvent(0, true);
+  settle(2);
+  hover(from + ImVec2(50, 30));
+  hover(pinPoint(returned, false, 0));
+  ImGui::GetIO().AddMouseButtonEvent(0, false);
+  settle();
+  ASSERT_EQ(draft->find(returned)->inputs.size(), 1u);
+  EXPECT_EQ(draft->find(returned)->inputs[0], (ir::editor::DraftPin{image, 0}));
+  EXPECT_TRUE(mlir::succeeded(draft->commit()));
+}
+
 TEST_F(GraphEditorUIFrame, PopupsFollowPanZoomFilterSelectionDismissAndReopen) {
   auto format = find("imvk.format");
   auto workload = find("imvk.host_call");

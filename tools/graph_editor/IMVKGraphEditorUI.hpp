@@ -87,6 +87,10 @@ private:
   bool navigate = true, edited = false;
   EditorID diagnosticNode = 0;
   std::optional<unsigned> diagnosticOperand;
+  std::optional<ir::editor::DraftPin> draggedOutput;
+  std::optional<ir::editor::DraftPin> pressedOutput;
+  mlir::Type previewInputType(const ir::editor::DraftNode &node) const;
+  void disconnect(EditorID node, unsigned index);
   bool pinError(EditorID id, bool output, unsigned index) const;
   uintptr_t allocate();
   ax::NodeEditor::NodeId nodeID(EditorID id);

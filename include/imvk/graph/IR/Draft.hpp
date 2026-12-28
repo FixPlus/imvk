@@ -31,6 +31,9 @@ struct DraftNode {
   bool ordered;
   bool terminator;
 
+  // Null for fixed arity nodes, including calls with a fixed workload contract.
+  mlir::Type variadicInputType() const;
+
   template <typename Op> bool is() const {
     return operation == Op::getOperationName();
   }
@@ -48,7 +51,9 @@ public:
   EditorID append(mlir::Operation &prototype);
   mlir::LogicalResult addDeclaration(ExternOp declaration);
   mlir::FailureOr<WorkloadContract> contract(llvm::StringRef name) const;
+  // A variadic node also accepts operand == inputs.size() to append an input.
   bool connect(EditorID consumer, unsigned operand, DraftPin producer);
+  // Variadic inputs are removed; fixed inputs remain as disconnected ports.
   void disconnect(EditorID consumer, unsigned operand);
   bool erase(EditorID id);
   mlir::FailureOr<mlir::OwningOpRef<mlir::ModuleOp>> commit() const;

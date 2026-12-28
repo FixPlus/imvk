@@ -496,14 +496,18 @@ struct GraphEditor::Impl {
   void validationEdit(unsigned step) {
     if (step == 0) {
       for (const auto &node : draft.nodes())
-        if (node.is<mlir::func::ReturnOp>() && !node.inputs.empty()) {
+        // Removing a variadic Return input is valid. Break a required operand
+        // to exercise a failed Apply while keeping the previous graph alive.
+        if (!node.variadicInputType() && !node.inputs.empty() &&
+            node.inputs[0]) {
           validationDisconnected = std::pair{node.id, *node.inputs[0]};
           draft.disconnect(node.id, 0);
           requested = true;
           changed();
           return;
         }
-      throw std::runtime_error("editor acceptance requires a presented graph");
+      throw std::runtime_error(
+          "editor acceptance requires a connected fixed-arity input");
     }
     if (step == 1) {
       if (diagnostics.empty() || !active)
