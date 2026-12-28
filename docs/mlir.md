@@ -38,9 +38,16 @@ An installed `lit`/`llvm-lit` executable can replace `IMVK_LIT_SOURCE_DIR`.
 Textual lit tests and their configuration live in `tests/mlir/lit`; C++
 GoogleTest unit tests live in `tests/mlir/unittests`.
 Native builds discover matching generators on `PATH` when explicit paths are
-omitted. The native Nix development shell supplies both generators and an
-offline `llvm-lit` wrapper from the pinned LLVM source. Cross builds always
+omitted. The native Nix development shell and package environments
+(`nix develop .#imvk` and `nix develop .#imvk-tools`) supply both generators and
+an offline `llvm-lit` wrapper from the pinned LLVM source. Cross builds always
 require explicit host generator paths.
+
+On older checkouts where a package environment lacks `llvm-lit`, use plain
+`nix develop` instead. Alternatively, pass
+`-DIMVK_LIT_SOURCE_DIR=/path/to/llvm-source/llvm/utils/lit` to CMake using an
+offline copy of the pinned LLVM source.
+
 Configuration and tests never download dependencies. On localized Windows
 systems, use a UTF-8 console (`chcp 65001`) before the initial CMake configure
 so Ninja recognizes MSVC's include prefix and tracks generated-header changes.

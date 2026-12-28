@@ -28,9 +28,6 @@
           pkgs = pkgsFor system;
           vkwNative = vkw.packages.${system}.vkw;
           glslang = pkgs.callPackage ./nix/glslang-linkage.nix { glslangSource = glslang-src; };
-          nativeLit = pkgs.writeShellScriptBin "llvm-lit" ''
-            exec ${pkgs.python3}/bin/python3 ${pkgs.llvmPackages_21.llvm.src}/llvm/utils/lit/lit.py "$@"
-          '';
           sourceRevision = self.rev or (self.dirtyRev or "uncommitted-source");
           sdk = pkgs.callPackage ./nix/package.nix {
             vkw = vkwNative;
@@ -65,7 +62,7 @@
             probe = mlirProbeWindows;
           };
           dist = package: kind: pkgs.callPackage ./nix/dist.nix { inherit package kind; };
-        in { inherit pkgs sdk tools glslang nativeLit win winTools dist llvmMlirWindows mlirProbeWindows mlirProbeDist sanitizedMlir filecheckWindows; };
+        in { inherit pkgs sdk tools glslang win winTools dist llvmMlirWindows mlirProbeWindows mlirProbeDist sanitizedMlir filecheckWindows; };
     in {
       packages = each (system:
         let d = definitions system; in {
@@ -143,7 +140,7 @@
         let d = definitions system; in {
           default = d.pkgs.mkShell {
             inputsFrom = [ d.tools ];
-            packages = [ d.pkgs.llvmPackages_19.clang-tools d.pkgs.git d.nativeLit ];
+            packages = [ d.pkgs.llvmPackages_19.clang-tools d.pkgs.git ];
             IMVK_GLSLANG_VALIDATOR = "${d.glslang}/bin/glslangValidator";
           };
         } // nixpkgs.lib.optionalAttrs (withWindows system) {
