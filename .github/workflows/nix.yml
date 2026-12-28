@@ -76,6 +76,7 @@ jobs:
           # shellcheck disable=SC2016
           nix develop --no-write-lock-file --command bash -euo pipefail -c '
             llvm-lit --version
+            command -v graph-editor
             cmake -S . -B build/ci-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
               -DBUILD_TESTING=ON -DIMVK_BUILD_TOOLS=OFF -DIMVK_BUILD_SHADERS=OFF
             cmake --build build/ci-debug --parallel 2

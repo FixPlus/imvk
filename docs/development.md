@@ -73,6 +73,59 @@ GPU check supplies a pinned test-only Mesa ICD. Examples and tests default off
 when imvk is added as a subdirectory, unless the parent explicitly chooses them.
 The presets deliberately enable tests and disable tools/shaders.
 
+## Native Linux graph editor launcher
+
+The default Nix development shell provides `graph-editor` for the local Debug
+tools preset:
+
+```sh
+nix develop
+cmake --preset tools-debug
+cmake --build --preset tools-debug
+graph-editor
+```
+
+The launcher finds the checkout from the current directory (including
+subdirectories) and runs
+`.plan/build/tools-debug/tools/graph_editor/graph_editor`. For another build,
+or when launching from an IDE outside the checkout, set an executable path:
+
+```sh
+IMVK_GRAPH_EDITOR_BIN="$PWD/.plan/build/tools-release/tools/graph_editor/graph_editor" \
+  graph-editor --check-assets
+```
+
+For executables in the standard CMake `tools/graph_editor` directory, the local
+launcher selects generated assets from that build's `share/imvk` directory.
+Set `IMVK_ASSET_ROOT` explicitly to use a different data root.
+
+To build and run the installed native tools instead, use:
+
+```sh
+nix run .#graph-editor -- --check-assets
+nix run .#graph-editor
+```
+
+The packaged launcher uses installed assets and ignores
+`IMVK_GRAPH_EDITOR_BIN`. Both launchers forward all application arguments and
+exit status. They use the configured system driver on NixOS and the pinned
+nixGL Mesa Vulkan wrapper on other Linux distributions, including Ubuntu with
+Intel/Mesa. The wrapper uses the same Nixpkgs as imvk, with 64-bit drivers for
+the supported native systems. Driver variables are scoped to the launched
+process; entering the shell does not change Vulkan settings for other tools.
+
+`IMVK_VULKAN_WRAPPER=mesa` explicitly selects the Mesa wrapper, while `native`
+uses the existing runtime environment. For another driver setup, set it to a
+wrapper executable path (one executable, without embedded arguments). For
+example, a proprietary NVIDIA setup needs a matching NVIDIA wrapper rather
+than the default Mesa setup. Explicit driver selections such as
+`VK_DRIVER_FILES` remain in effect; the launcher does not force a software GPU.
+Rendering still requires suitable hardware/driver features and a display.
+
+These are native Linux launchers. The `windows-msvc` shell, Windows SDK/tools
+packages and portable archives retain their separate toolchain and runtime
+setup; they do not include nixGL or a Linux launcher.
+
 ## Warnings and formatting
 
 `-DIMVK_DEVELOPER_WARNINGS=ON` applies `/W4 /permissive-` on MSVC or
