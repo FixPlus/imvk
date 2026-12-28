@@ -1,16 +1,21 @@
-{ lib, stdenv, cmake, ninja, python3, makeWrapper, writeText, callPackage, vkw, vkwSource, boost191, gtest, glfw, glm, vulkan-utility-libraries, mesa, vulkan-validation-layers, llvmPackages_21,
+{ lib, stdenv, cmake, ninja, python3, makeWrapper, writeText, writeShellScriptBin, callPackage, vkw, vkwSource, boost191, gtest, glfw, glm, vulkan-utility-libraries, mesa, vulkan-validation-layers, llvmPackages_21,
   glslang-linkage, llvmTools ? llvmPackages_21.llvm, sourceRevision ? "uncommitted-source", enableTools ? false, buildType ? "Release", sanitizer ? "none", checkHeaders ? false, gpuTests ? false }:
 let
   pname = if enableTools then "imvk-tools" else "imvk";
   version = "0.1.0";
   notices = callPackage ./notices.nix { inherit vkwSource enableTools; vkwVersion = vkw.version; };
+  # Keep lit in the package environment too: nix develop .#imvk-tools does not
+  # inherit the default devShell's extra packages.
+  nativeLit = writeShellScriptBin "llvm-lit" ''
+    exec ${python3}/bin/python3 ${llvmTools.src}/llvm/utils/lit/lit.py "$@"
+  '';
 in
 stdenv.mkDerivation {
   inherit pname version;
   src = import ./source.nix { inherit lib enableTools; };
   strictDeps = true;
   nativeBuildInputs = [ cmake ninja python3 ] ++ lib.optionals enableTools [ glslang-linkage makeWrapper ]
-    ++ [ llvmPackages_21.tblgen llvmTools ];
+    ++ [ llvmPackages_21.tblgen llvmTools nativeLit ];
   propagatedBuildInputs = [ vkw boost191 ] ++ [ llvmPackages_21.mlir llvmPackages_21.llvm ];
   buildInputs = [ gtest ] ++ lib.optionals enableTools [ glfw glm vulkan-utility-libraries ];
   cmakeBuildType = buildType;
