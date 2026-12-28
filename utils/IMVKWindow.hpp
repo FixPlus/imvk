@@ -15,7 +15,7 @@ using namespace std::chrono_literals;
 
 struct ImGuiContext;
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 struct WindowSettings {
   std::string_view title;
@@ -203,4 +203,4 @@ private:
   FrameClock m_clock;
 };
 
-} // namespace imvk::examples
+} // namespace imvk::utils

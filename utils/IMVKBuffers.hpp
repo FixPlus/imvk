@@ -7,7 +7,7 @@
 #include <vkw/UniformBuffer.hpp>
 #include <vkw/VertexBuffer.hpp>
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 template <typename T, imvk::fon_type type, typename BufHandle = vkw::Buffer<T>>
 class BufferImpl {};
@@ -155,4 +155,4 @@ public:
             std::forward<decltype(args)>(args)...) {}
 };
 
-} // namespace imvk::examples
+} // namespace imvk::utils

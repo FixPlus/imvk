@@ -16,7 +16,7 @@
 #include <imgui_node_editor.h>
 #pragma pop_macro("None")
 
-namespace imvk::examples {
+namespace imvk::utils {
 enum class PinIconShape { circle, square, diamond, roundSquare, triangle };
 struct PinIconStyle {
   PinIconShape shape;
@@ -103,4 +103,4 @@ private:
   void createMenu();
   void place(EditorID id);
 };
-} // namespace imvk::examples
+} // namespace imvk::utils

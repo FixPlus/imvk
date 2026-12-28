@@ -8,7 +8,7 @@
 #include "IMVKShaderLoader.hpp"
 #include "IMVKWindow.hpp"
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 class MaterializationEnvironment
     : public imvk::graph::MaterializationEnvironment {
@@ -31,4 +31,4 @@ private:
   mutable ShaderLoader m_sl;
 };
 
-} // namespace imvk::examples
+} // namespace imvk::utils

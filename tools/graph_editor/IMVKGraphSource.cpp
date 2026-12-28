@@ -7,7 +7,7 @@
 #include <fstream>
 #include <stdexcept>
 
-namespace imvk::examples {
+namespace imvk::utils {
 ir::editor::GraphDraft importGraphSource(const std::filesystem::path &path,
                                          mlir::MLIRContext &context,
                                          llvm::StringRef entry) {
@@ -42,4 +42,4 @@ void exportGraphSource(const std::filesystem::path &path,
   if (!output)
     throw std::runtime_error("Cannot save the MLIR file.");
 }
-} // namespace imvk::examples
+} // namespace imvk::utils

@@ -1,7 +1,7 @@
 #include "IMVKPipeline.hpp"
 #include <array>
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 GeometryStage::GeometryStage(
     FramedEngine &engine, ShaderLoader &shaderFactory,
@@ -133,4 +133,4 @@ vkw::ComputePipeline ComputePipelineTraits::create(
   return vkw::ComputePipeline{device, createInfo};
 }
 
-} // namespace imvk::examples
+} // namespace imvk::utils

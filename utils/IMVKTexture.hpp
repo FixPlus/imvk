@@ -7,7 +7,7 @@
 #include "vkw/Image.hpp"
 #include <filesystem>
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 class TextureImpl : public FONode<vkw::Image<vkw::COLOR, vkw::I2D>,
                                   fon_type::cow, TextureImpl> {
@@ -91,4 +91,4 @@ public:
                               FONodeBase &obj, unsigned binding);
 };
 
-} // namespace imvk::examples
+} // namespace imvk::utils

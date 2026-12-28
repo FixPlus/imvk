@@ -10,7 +10,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 void SampledView::descriptorWrite(FrameID frame, vkw::DescriptorSet &set,
                                   FONodeBase &obj, unsigned binding) {
@@ -279,4 +279,4 @@ Texture::loadEncoded(FramedEngine &engine, CopyEngine &ce,
               width, height, format);
 }
 
-} // namespace imvk::examples
+} // namespace imvk::utils

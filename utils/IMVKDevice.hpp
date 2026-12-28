@@ -2,7 +2,7 @@
 #include <vkw/Allocation.hpp>
 #include <vkw/Device.hpp>
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 struct DeviceCreateInfo {
   bool enableValidation;
@@ -36,4 +36,4 @@ private:
   std::unique_ptr<Validation> m_validation;
 };
 
-} // namespace imvk::examples
+} // namespace imvk::utils

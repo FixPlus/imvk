@@ -6,7 +6,7 @@
 #include <functional>
 #include <mlir/IR/Diagnostics.h>
 
-namespace imvk::examples {
+namespace imvk::utils {
 struct GraphDiagnostic {
   std::string phase, message, location;
   mlir::DiagnosticSeverity severity = mlir::DiagnosticSeverity::Error;
@@ -71,4 +71,4 @@ private:
   void drawCompilation();
   void drawRuntime();
 };
-} // namespace imvk::examples
+} // namespace imvk::utils

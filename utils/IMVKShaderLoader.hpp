@@ -7,7 +7,7 @@
 
 #include <filesystem>
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 struct ShaderLoaderCreateInfo {
   std::filesystem::path shaderDirectory;
@@ -27,4 +27,4 @@ private:
   std::filesystem::path m_shaderDir;
 };
 
-} // namespace imvk::examples
+} // namespace imvk::utils

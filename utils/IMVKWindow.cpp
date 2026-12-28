@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 class GLFWError : public std::runtime_error {
 public:
@@ -252,4 +252,4 @@ const VkSwapchainCreateInfoKHR &Window::getCreateInfo(vkw::Device &device) {
   return m_swapchainCreateInfo;
 }
 
-} // namespace imvk::examples
+} // namespace imvk::utils
