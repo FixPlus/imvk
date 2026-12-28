@@ -5,6 +5,7 @@
 #include <limits>
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <stdexcept>
+#include <type_traits>
 #include <vulkan/vk_enum_string_helper.h>
 #include <vulkan/vulkan_format_traits.hpp>
 
@@ -159,6 +160,15 @@ bool GraphEditorUI::connected(EditorID id, unsigned result) const {
         return true;
   return false;
 }
+mlir::Type GraphEditorUI::previewInputType(const DraftNode &node) const {
+  auto type = node.variadicInputType();
+  auto *source = draggedOutput ? draft.find(draggedOutput->node) : nullptr;
+  return type && source && source->id != node.id &&
+                 draggedOutput->result < source->resultTypes.size() &&
+                 source->resultTypes[draggedOutput->result] == type
+             ? type
+             : mlir::Type{};
+}
 std::string GraphEditorUI::pinLabel(const DraftNode &node, bool output,
                                     unsigned index) const {
   std::optional<ir::WorkloadContract> contract;
@@ -182,12 +192,17 @@ void GraphEditorUI::drawPinTooltip() {
   if (!node)
     return;
   const auto &types = key.output ? node->resultTypes : node->operandTypes;
-  if (key.index >= types.size())
+  auto type =
+      key.index < types.size()
+          ? types[key.index]
+          : (!key.output && key.index == types.size() ? previewInputType(*node)
+                                                      : mlir::Type{});
+  if (!type)
     return;
   if (ImGui::BeginTooltip()) {
     ImGui::TextUnformatted(pinLabel(*node, key.output, key.index).c_str());
     ImGui::Separator();
-    ImGui::Text("Type: %s", typeName(types[key.index]).c_str());
+    ImGui::Text("Type: %s", typeName(type).c_str());
     ImGui::EndTooltip();
   }
 }
@@ -394,6 +409,9 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
                            ImGui::GetStyle().FramePadding.x * 2);
   for (unsigned i = 0; i < node.inputs.size(); ++i)
     inputs.push_back(pinLabel(node, false, i));
+  auto previewType = previewInputType(node);
+  if (previewType)
+    inputs.push_back("+ " + pinLabel(node, false, node.inputs.size()));
   for (unsigned i = 0; i < node.resultTypes.size(); ++i)
     outputs.push_back(pinLabel(node, true, i));
   auto rows = (std::max)(inputs.size(), outputs.size());
@@ -427,8 +445,10 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
       ed::BeginPin(ed::PinId(pin(node.id, false, i)), ed::PinKind::Input);
       ed::PinPivotAlignment(ImVec2(0, .5F));
       ed::PinPivotSize(ImVec2(0, 0));
-      drawPinIcon(pinIconStyle(node.operandTypes[i]),
-                  node.inputs[i].has_value(), pinError(node.id, false, i));
+      bool preview = i == node.inputs.size();
+      drawPinIcon(pinIconStyle(preview ? previewType : node.operandTypes[i]),
+                  !preview && node.inputs[i].has_value(),
+                  !preview && pinError(node.id, false, i));
       ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
       ImGui::TextUnformatted(inputs[i].c_str());
       ed::EndPin();
@@ -540,9 +560,30 @@ void GraphEditorUI::links() {
                      : ImColor(255, 255, 255),
                  pinError(node.id, false, static_cast<unsigned>(index)) ? 3.0F
                                                                         : 1.0F);
+  const auto dragButton = ed::GetConfig().DragButtonIndex;
+  if (ImGui::IsMouseClicked(dragButton)) {
+    pressedOutput.reset();
+    if (auto found = reversePins.find(ed::GetHoveredPin().Get());
+        found != reversePins.end() && found->second.output)
+      pressedOutput = {found->second.node, found->second.index};
+  }
   if (ed::BeginCreate()) {
+    // Neither query reports an endpoint over a node body. Keep the source for
+    // the whole gesture, including a direct move from the pressed pin to a
+    // body.
+    if (!draggedOutput)
+      draggedOutput = pressedOutput;
     ed::PinId a, b;
-    if (ed::QueryNewLink(&a, &b) && a && b) {
+    bool newLink = ed::QueryNewLink(&a, &b);
+    // Over empty canvas node-editor exposes the dragged endpoint as a new-node
+    // query instead of a new-link query.
+    if (newLink || ed::QueryNewNode(&a)) {
+      draggedOutput.reset();
+      if (auto found = reversePins.find(a.Get());
+          found != reversePins.end() && found->second.output)
+        draggedOutput = {found->second.node, found->second.index};
+    }
+    if (newLink && a && b) {
       auto first = reversePins.find(a.Get()),
            second = reversePins.find(b.Get());
       bool valid = first != reversePins.end() && second != reversePins.end();
@@ -552,12 +593,15 @@ void GraphEditorUI::links() {
         consumer = first->second.output ? second->second : first->second;
         auto *source = draft.find(producer.node),
              *target = draft.find(consumer.node);
+        auto type = target && consumer.index < target->operandTypes.size()
+                        ? target->operandTypes[consumer.index]
+                        : (target && consumer.index == target->inputs.size()
+                               ? target->variadicInputType()
+                               : mlir::Type{});
         valid = source && target && producer.output && !consumer.output &&
                 producer.node != consumer.node &&
-                producer.index < source->resultTypes.size() &&
-                consumer.index < target->operandTypes.size() &&
-                source->resultTypes[producer.index] ==
-                    target->operandTypes[consumer.index];
+                producer.index < source->resultTypes.size() && type &&
+                source->resultTypes[producer.index] == type;
       }
       if (!valid)
         ed::RejectNewItem(ImVec4(1, 0.2F, 0.2F, 1), 2);
@@ -565,20 +609,29 @@ void GraphEditorUI::links() {
         if (draft.connect(consumer.node, consumer.index,
                           {producer.node, producer.index}))
           edited = true;
+        draggedOutput.reset();
       }
     }
-  }
+  } else
+    draggedOutput.reset();
   ed::EndCreate();
+  if (!ImGui::IsMouseDown(dragButton))
+    pressedOutput.reset();
   if (ed::BeginDelete()) {
+    std::vector<LinkKey> deleted;
     ed::LinkId link;
     while (ed::QueryDeletedLink(&link))
       if (auto found = reverseLinks.find(link.Get());
           found != reverseLinks.end() && draft.find(found->second.node) &&
           found->second.index < draft.find(found->second.node)->inputs.size() &&
           ed::AcceptDeletedItem()) {
-        draft.disconnect(found->second.node, found->second.index);
+        deleted.push_back(found->second);
         edited = true;
       }
+    // Node-editor reports the old indices for the whole deletion batch.
+    std::sort(deleted.begin(), deleted.end(), std::greater<>());
+    for (auto key : deleted)
+      disconnect(key.node, key.index);
     ed::NodeId id;
     while (ed::QueryDeletedNode(&id)) {
       auto found = reverseNodes.find(id.Get());
@@ -586,6 +639,10 @@ void GraphEditorUI::links() {
           found != reverseNodes.end() ? draft.find(found->second) : nullptr;
       if (node && !node->terminator && ed::AcceptDeletedItem()) {
         auto semantic = node->id;
+        for (const auto &other : draft.nodes())
+          for (size_t i = other.inputs.size(); i > 0; --i)
+            if (other.inputs[i - 1] && other.inputs[i - 1]->node == semantic)
+              disconnect(other.id, static_cast<unsigned>(i - 1));
         if (draft.erase(semantic)) {
           positioned.erase(semantic);
           edited = true;
@@ -595,6 +652,43 @@ void GraphEditorUI::links() {
     }
   }
   ed::EndDelete();
+}
+void GraphEditorUI::disconnect(EditorID node, unsigned index) {
+  bool variadic = draft.find(node)->variadicInputType() != nullptr;
+  draft.disconnect(node, index);
+  if (!variadic)
+    return;
+  // Keep surviving ports and links attached to their original UI handles when
+  // their operand indices shift, including selected links in a deletion batch.
+  auto shift = [=](auto &forward, auto &reverse, auto affected) {
+    using Map = std::decay_t<decltype(forward)>;
+    std::vector<typename Map::value_type> moved;
+    for (auto it = forward.begin(); it != forward.end();) {
+      auto key = it->first;
+      if (key.node != node || key.index < index || !affected(key)) {
+        ++it;
+        continue;
+      }
+      reverse.erase(it->second);
+      if (key.index > index) {
+        --key.index;
+        moved.emplace_back(key, it->second);
+      }
+      it = forward.erase(it);
+    }
+    for (const auto &[key, handle] : moved) {
+      forward.emplace(key, handle);
+      reverse.emplace(handle, key);
+    }
+  };
+  shift(pins, reversePins, [](const PinKey &key) { return !key.output; });
+  shift(linkIDs, reverseLinks, [](const LinkKey &) { return true; });
+  if (diagnosticNode == node && diagnosticOperand) {
+    if (*diagnosticOperand == index)
+      diagnosticOperand.reset();
+    else if (*diagnosticOperand > index)
+      --*diagnosticOperand;
+  }
 }
 bool GraphEditorUI::pinError(EditorID id, bool output, unsigned index) const {
   if (!diagnosticNode)

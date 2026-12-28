@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <limits>
 #include <llvm/ADT/DenseMap.h>
+#include <llvm/ADT/StringSet.h>
 #include <mlir/Dialect/Func/IR/FuncOps.h>
 #include <mlir/IR/Builders.h>
 #include <mlir/IR/Diagnostics.h>
@@ -30,6 +31,11 @@ mlir::Location debugLocation(const DraftNode &node) {
                           "editor.node." + std::to_string(node.id)))});
 }
 } // namespace
+mlir::Type DraftNode::variadicInputType() const {
+  if (is<mlir::func::ReturnOp>())
+    return ir::ImageType::get(location.getContext());
+  return {};
+}
 EditorID GraphDraft::allocateID() {
   if (m_nextID >= static_cast<uint64_t>(INT64_MAX))
     throw std::overflow_error("editor node ID space exhausted");
@@ -152,16 +158,47 @@ bool GraphDraft::connect(EditorID consumer, unsigned operand,
                          DraftPin producer) {
   auto *node = find(consumer);
   auto *source = find(producer.node);
-  if (!node || !source || operand >= node->inputs.size() ||
-      producer.result >= source->resultTypes.size() ||
-      node->operandTypes[operand] != source->resultTypes[producer.result])
+  if (!node || !source || operand > node->inputs.size() ||
+      producer.result >= source->resultTypes.size())
     return false;
+  bool append = operand == node->inputs.size();
+  auto type = append ? node->variadicInputType() : node->operandTypes[operand];
+  if (!type || type != source->resultTypes[producer.result])
+    return false;
+  if (append) {
+    auto function = m_template->lookupSymbol<mlir::func::FuncOp>(m_entry);
+    llvm::StringSet<> names;
+    for (unsigned i = 0; i < function.getNumResults(); ++i)
+      names.insert(
+          function.getResultAttrOfType<mlir::StringAttr>(i, "imvk.export_name")
+              .getValue());
+    unsigned suffix = 0;
+    std::string name;
+    do {
+      name = "output" + std::to_string(suffix++);
+    } while (names.contains(name));
+    mlir::Builder builder(context());
+    auto attrs = builder.getDictionaryAttr({builder.getNamedAttr(
+        "imvk.export_name", builder.getStringAttr(name))});
+    if (mlir::failed(function.insertResult(operand, type, attrs)))
+      return false;
+    node->operandTypes.push_back(type);
+    node->inputs.emplace_back();
+  }
   node->inputs[operand] = producer;
   return true;
 }
 void GraphDraft::disconnect(EditorID consumer, unsigned operand) {
   auto *node = find(consumer);
-  if (node && operand < node->inputs.size())
+  if (!node || operand >= node->inputs.size())
+    return;
+  if (node->variadicInputType()) {
+    auto function = m_template->lookupSymbol<mlir::func::FuncOp>(m_entry);
+    if (mlir::failed(function.eraseResult(operand)))
+      return;
+    node->operandTypes.erase(node->operandTypes.begin() + operand);
+    node->inputs.erase(node->inputs.begin() + operand);
+  } else
     node->inputs[operand].reset();
 }
 bool GraphDraft::erase(EditorID id) {
@@ -169,9 +206,9 @@ bool GraphDraft::erase(EditorID id) {
   if (!node || node->terminator)
     return false;
   for (auto &other : m_nodes)
-    for (auto &input : other.inputs)
-      if (input && input->node == id)
-        input.reset();
+    for (size_t i = other.inputs.size(); i > 0; --i)
+      if (other.inputs[i - 1] && other.inputs[i - 1]->node == id)
+        disconnect(other.id, static_cast<unsigned>(i - 1));
   std::erase_if(m_nodes,
                 [&](const auto &candidate) { return candidate.id == id; });
   return true;
