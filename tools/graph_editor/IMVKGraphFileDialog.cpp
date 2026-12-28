@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <stdexcept>
 
-namespace imvk::examples {
+namespace imvk::utils {
 namespace {
 std::string label(const std::filesystem::path &path) {
   auto utf8 = path.u8string();
@@ -144,4 +144,4 @@ std::optional<std::filesystem::path> GraphFileDialog::draw() {
   }
   return selected;
 }
-} // namespace imvk::examples
+} // namespace imvk::utils

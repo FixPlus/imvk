@@ -20,7 +20,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 static std::optional<std::vector<uint8_t>>
 readFile(const std::filesystem::path &path);
@@ -1223,4 +1223,4 @@ void GLTFModel::m_init(std::span<const uint8_t> data,
     throw std::runtime_error(ss.str());
   }
 }
-} // namespace imvk::examples
+} // namespace imvk::utils

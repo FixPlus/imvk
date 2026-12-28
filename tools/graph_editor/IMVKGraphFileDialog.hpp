@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace imvk::examples {
+namespace imvk::utils {
 // A portable MLIR browser; no desktop service or external dialog process
 // needed.
 class GraphFileDialog {
@@ -30,4 +30,4 @@ private:
   void navigate(const std::filesystem::path &path);
   std::optional<std::filesystem::path> accept();
 };
-} // namespace imvk::examples
+} // namespace imvk::utils

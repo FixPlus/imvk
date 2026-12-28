@@ -4,7 +4,7 @@
 #include <sstream>
 #include <vector>
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 ShaderLoader::ShaderLoader(FramedEngine &engine,
                            const ShaderLoaderCreateInfo &CI)
@@ -65,4 +65,4 @@ imvk::ShaderFragment ShaderLoader::getModule(std::string_view name) {
   ret = imvk::ShaderFragment(m_engine, vkw::SPIRVModule{code});
   return ret;
 }
-} // namespace imvk::examples
+} // namespace imvk::utils

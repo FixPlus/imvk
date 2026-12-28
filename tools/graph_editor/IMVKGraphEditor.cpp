@@ -18,7 +18,7 @@
 #include <map>
 
 namespace ed = ax::NodeEditor;
-namespace imvk::examples {
+namespace imvk::utils {
 namespace {
 using ir::editor::DraftPin;
 using ir::editor::EditorID;
@@ -583,6 +583,6 @@ void GraphEditor::onRecord(vkw::BufferRecorder &commands, const Frame &frame) {
 void GraphEditor::requestValidationEdit(unsigned step) {
   m_impl->validationEdit(step);
 }
-} // namespace imvk::examples
+} // namespace imvk::utils
 
 #include "imvk/graph/IR/detail/MLIRHeadersEnd.inc"

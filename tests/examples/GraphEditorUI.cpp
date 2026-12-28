@@ -17,7 +17,7 @@
 
 namespace ed = ax::NodeEditor;
 namespace detail = ax::NodeEditor::Detail;
-namespace imvk::examples {
+namespace imvk::utils {
 // Only the test translation unit depends on pinned UI internals. All drawing,
 // ID allocation, popup placement and gesture handling is production code.
 class GraphEditorUITestAccess {
@@ -1203,4 +1203,4 @@ TEST_F(GraphEditorUIFrame, CompiledPinsUseSemanticLabelsIconsAndOppositeEdges) {
   ed::SetCurrentEditor(editor);
 }
 } // namespace
-} // namespace imvk::examples
+} // namespace imvk::utils

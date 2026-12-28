@@ -6,7 +6,7 @@
 
 #include <iostream>
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 void Device::ExitPrinter::operator()(Device *device) {
   std::cout << "App exited successfully" << std::endl;
@@ -134,4 +134,4 @@ Device::Device(const DeviceCreateInfo &CI)
 }
 
 Device::~Device() = default;
-} // namespace imvk::examples
+} // namespace imvk::utils

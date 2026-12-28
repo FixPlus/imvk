@@ -17,7 +17,7 @@
 #include <windows.h>
 #endif
 
-namespace imvk::examples {
+namespace imvk::utils {
 namespace {
 
 std::filesystem::path executablePath() {
@@ -118,4 +118,4 @@ void checkAssets() {
             << " packaged shader modules\n";
 }
 
-} // namespace imvk::examples
+} // namespace imvk::utils

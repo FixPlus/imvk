@@ -79,8 +79,8 @@ struct Pos2D {
 struct MyUniform {
   float vals[4];
 };
-using imvk::examples::UniformBuffer;
-using imvk::examples::VertexBuffer;
+using imvk::utils::UniformBuffer;
+using imvk::utils::VertexBuffer;
 
 std::array<VertexInfo, 3> getVerticesForFrame(float time, Pos2D pos,
                                               float scale) {
@@ -160,17 +160,17 @@ public:
 
 class MySampleWidget {
 public:
-  MySampleWidget(imvk::GraphicsEngine &engine, imvk::examples::GUI &ui) {
+  MySampleWidget(imvk::GraphicsEngine &engine, imvk::utils::GUI &ui) {
     std::tie(m_imageId, m_image) = ui.addImage(imvk::NullDescriptor{engine});
   }
 
-  void onGui(imvk::examples::Window &w) {
+  void onGui(imvk::utils::Window &w) {
     ImGui::SetNextWindowSize(ImVec2(0, 0));
     ImGui::Begin("offscreen");
     ImGui::Text("fps: %.2f", w.clock().fps());
-    imvk::examples::GUI::setNoAlpha();
+    imvk::utils::GUI::setNoAlpha();
     ImGui::Image(m_imageId, ImVec2(300, 300));
-    imvk::examples::GUI::reset();
+    imvk::utils::GUI::reset();
     ImGui::End();
   }
 
@@ -180,7 +180,7 @@ public:
 
 private:
   ImTextureID m_imageId;
-  imvk::StageSet<imvk::examples::MaterialStage> m_image;
+  imvk::StageSet<imvk::utils::MaterialStage> m_image;
 };
 
 static mlir::OwningOpRef<mlir::ModuleOp>
@@ -229,7 +229,7 @@ class ChannelShuffleComputeContext final
     : public imvk::graph::MatComputeContext {
 public:
   ChannelShuffleComputeContext(
-      const imvk::examples::MaterializationEnvironment &env,
+      const imvk::utils::MaterializationEnvironment &env,
       const imvk::graph::ComputeContext::MaterializationInfo &computeInfo)
       : m_image([&]() {
           assert(computeInfo.descriptors.size() == 1);
@@ -244,7 +244,7 @@ public:
               computeInfo.descriptors.front().descriptor, 0);
           return builder;
         }()),
-        m_pipeline(env.engine(), imvk::examples::ComputePipelineLayout(
+        m_pipeline(env.engine(), imvk::utils::ComputePipelineLayout(
                                      env.engine(), 0, m_layout)) {}
 
   static imvk::graph::ComputeContext get() {
@@ -254,11 +254,10 @@ public:
         [](const imvk::graph::MaterializationEnvironment &envBase,
            const imvk::graph::ComputeContext::MaterializationInfo
                &computeInfo) {
-          assert(
-              dynamic_cast<const imvk::examples::MaterializationEnvironment *>(
-                  &envBase));
+          assert(dynamic_cast<const imvk::utils::MaterializationEnvironment *>(
+              &envBase));
           const auto &env =
-              static_cast<const imvk::examples::MaterializationEnvironment &>(
+              static_cast<const imvk::utils::MaterializationEnvironment &>(
                   envBase);
           return std::make_unique<ChannelShuffleComputeContext>(env,
                                                                 computeInfo);
@@ -283,15 +282,15 @@ public:
 
 private:
   imvk::graph::MatImage m_image;
-  imvk::StageLayout<imvk::examples::ComputeStage> m_layout;
-  imvk::StageSet<imvk::examples::ComputeStage> m_stageSet;
-  imvk::examples::ComputePipeline m_pipeline;
+  imvk::StageLayout<imvk::utils::ComputeStage> m_layout;
+  imvk::StageSet<imvk::utils::ComputeStage> m_stageSet;
+  imvk::utils::ComputePipeline m_pipeline;
 };
 
-static imvk::StageSet<imvk::examples::GeometryStage>
+static imvk::StageSet<imvk::utils::GeometryStage>
 someCoolGeometry(imvk::GraphicsEngine &graphicsEngine,
-                 imvk::examples::Window &window,
-                 imvk::examples::ShaderLoader &shaderLoader) {
+                 imvk::utils::Window &window,
+                 imvk::utils::ShaderLoader &shaderLoader) {
   auto myUniform = UniformBuffer<MyUniform, imvk::fon_type::swap_mut>(
       graphicsEngine,
       [&](const imvk::Frame &f, vkw::UniformBuffer<MyUniform> &u) {
@@ -309,7 +308,7 @@ someCoolGeometry(imvk::GraphicsEngine &graphicsEngine,
       });
 
   auto vsbuilder = imvk::StageSetBuilder{
-      graphicsEngine, imvk::StageLayout<imvk::examples::GeometryStage>(
+      graphicsEngine, imvk::StageLayout<imvk::utils::GeometryStage>(
                           graphicsEngine, shaderLoader, "box",
                           std::make_unique<vkw::VertexInputStateCreateInfo<
                               vkw::per_vertex<VertexInfo, 0>>>())};
@@ -320,24 +319,22 @@ someCoolGeometry(imvk::GraphicsEngine &graphicsEngine,
 class OffscreenScene : public imvk::graph::MatScene {
 public:
   OffscreenScene(imvk::GraphicsEngine &ge, imvk::CopyEngine &ce,
-                 imvk::examples::ShaderLoader &sl,
-                 imvk::examples::PipelinePool &pp,
-                 imvk::examples::Window &window,
+                 imvk::utils::ShaderLoader &sl, imvk::utils::PipelinePool &pp,
+                 imvk::utils::Window &window,
                  const imvk::graph::Scene::MaterializationInfo &sceneInfo)
       : m_ge(ge), m_sl(sl), m_pp(pp),
         m_geometry(someCoolGeometry(ge, window, sl)),
         m_projection(imvk::StageSetBuilder{
-            ge, imvk::StageLayout<imvk::examples::ProjectionStage>(
-                    ge, sl, "identity")}),
-        m_materialTexture(ge,
-                          imvk::examples::Texture::load(
-                              ge, ce, imvk::examples::assetsDir() / "image2")),
+            ge, imvk::StageLayout<imvk::utils::ProjectionStage>(ge, sl,
+                                                                "identity")}),
+        m_materialTexture(ge, imvk::utils::Texture::load(
+                                  ge, ce, imvk::utils::assetsDir() / "image2")),
         m_material([&]() {
-          auto layout = imvk::StageLayout<imvk::examples::MaterialStage>(
+          auto layout = imvk::StageLayout<imvk::utils::MaterialStage>(
               ge, sl, "textured", vkw::RasterizationStateCreateInfo{});
           auto builder = imvk::StageSetBuilder{ge, layout};
           builder.addDescriptorSet(3).addDescriptor(
-              imvk::examples::SampledView(ge, m_materialTexture), 0);
+              imvk::utils::SampledView(ge, m_materialTexture), 0);
           return builder;
         }()),
         m_vertices(
@@ -351,7 +348,7 @@ public:
               vbuf.flush();
             }) {
     m_lighting = imvk::StageSetBuilder{
-        m_ge, imvk::StageLayout<imvk::examples::LightingStage>(
+        m_ge, imvk::StageLayout<imvk::utils::LightingStage>(
                   m_ge, m_sl, "identity", sceneInfo.renderingInfo)};
   }
   static imvk::graph::Scene get() {
@@ -362,11 +359,10 @@ public:
     ret.materialization =
         [](const imvk::graph::MaterializationEnvironment &envBase,
            const imvk::graph::Scene::MaterializationInfo &sceneInfo) {
-          assert(
-              dynamic_cast<const imvk::examples::MaterializationEnvironment *>(
-                  &envBase));
+          assert(dynamic_cast<const imvk::utils::MaterializationEnvironment *>(
+              &envBase));
           auto &env =
-              static_cast<const imvk::examples::MaterializationEnvironment &>(
+              static_cast<const imvk::utils::MaterializationEnvironment &>(
                   envBase);
           return std::make_unique<OffscreenScene>(
               env.engine(), env.copyEngine(), env.shaderLoader(),
@@ -376,7 +372,7 @@ public:
   }
   void onDraw(vkw::RenderPassRecorder &commands,
               const imvk::Frame &frame) override {
-    imvk::examples::PipelineManager mng{m_pp, commands, frame};
+    imvk::utils::PipelineManager mng{m_pp, commands, frame};
     mng.bind(m_geometry, m_projection, m_material, m_lighting);
     mng.bindPipeline();
     auto &vtx = m_vertices->use(frame);
@@ -386,13 +382,13 @@ public:
 
 private:
   imvk::GraphicsEngine &m_ge;
-  imvk::examples::ShaderLoader &m_sl;
-  imvk::examples::PipelinePool &m_pp;
-  imvk::StageSet<imvk::examples::GeometryStage> m_geometry;
-  imvk::StageSet<imvk::examples::ProjectionStage> m_projection;
-  imvk::examples::Texture m_materialTexture;
-  imvk::StageSet<imvk::examples::MaterialStage> m_material;
-  imvk::StageSet<imvk::examples::LightingStage> m_lighting = nullptr;
+  imvk::utils::ShaderLoader &m_sl;
+  imvk::utils::PipelinePool &m_pp;
+  imvk::StageSet<imvk::utils::GeometryStage> m_geometry;
+  imvk::StageSet<imvk::utils::ProjectionStage> m_projection;
+  imvk::utils::Texture m_materialTexture;
+  imvk::StageSet<imvk::utils::MaterialStage> m_material;
+  imvk::StageSet<imvk::utils::LightingStage> m_lighting = nullptr;
   VertexBuffer<VertexInfo, imvk::fon_type::swap_mut> m_vertices;
 };
 
@@ -403,9 +399,8 @@ public:
     glm::vec4 position{0.0f};
   };
 
-  FirstPersonCamera(imvk::GraphicsEngine &engine,
-                    imvk::examples::Window &window,
-                    imvk::examples::ShaderLoader &shaderLoader)
+  FirstPersonCamera(imvk::GraphicsEngine &engine, imvk::utils::Window &window,
+                    imvk::utils::ShaderLoader &shaderLoader)
       : m_window(window),
         m_uniform(
             engine,
@@ -414,11 +409,11 @@ public:
               buffer.flush();
             }),
         m_projection([&]() {
-          auto layout = imvk::StageLayout<imvk::examples::ProjectionStage>(
+          auto layout = imvk::StageLayout<imvk::utils::ProjectionStage>(
               engine, shaderLoader, "perspective");
           auto builder = imvk::StageSetBuilder{engine, layout};
           builder.addDescriptorSet(2).addDescriptor(m_uniform, 0);
-          return imvk::StageSet<imvk::examples::ProjectionStage>(
+          return imvk::StageSet<imvk::utils::ProjectionStage>(
               std::move(builder));
         }()) {}
 
@@ -482,7 +477,7 @@ public:
       m_position -= m_worldUp * distance;
   }
 
-  imvk::StageSet<imvk::examples::ProjectionStage> projection() const {
+  imvk::StageSet<imvk::utils::ProjectionStage> projection() const {
     return m_projection;
   }
 
@@ -512,7 +507,7 @@ private:
   static constexpr float m_mouseSensitivity = 0.0025f;
   static constexpr float m_pitchLimit = glm::radians(89.0f);
 
-  imvk::examples::Window &m_window;
+  imvk::utils::Window &m_window;
   glm::vec3 m_position{0.0f, 4.0f, 16.0f};
   float m_yaw = glm::radians(-90.0f);
   float m_pitch = 0.0f;
@@ -521,7 +516,7 @@ private:
   bool m_lookButtonDown = false;
   bool m_looking = false;
   UniformBuffer<Uniform, imvk::fon_type::swap_mut> m_uniform;
-  imvk::StageSet<imvk::examples::ProjectionStage> m_projection;
+  imvk::StageSet<imvk::utils::ProjectionStage> m_projection;
 };
 
 static_assert(sizeof(FirstPersonCamera::Uniform) == sizeof(float) * 20);
@@ -535,7 +530,7 @@ public:
   };
 
   DirectionalPBRLighting(imvk::GraphicsEngine &engine,
-                         imvk::examples::ShaderLoader &shaderLoader,
+                         imvk::utils::ShaderLoader &shaderLoader,
                          const vkw::RenderingFormatInfo &renderingInfo)
       : m_uniform(
             engine,
@@ -544,12 +539,11 @@ public:
               buffer.flush();
             }),
         m_stage([&]() {
-          auto layout = imvk::StageLayout<imvk::examples::LightingStage>(
+          auto layout = imvk::StageLayout<imvk::utils::LightingStage>(
               engine, shaderLoader, "directional_pbr", renderingInfo);
           auto builder = imvk::StageSetBuilder{engine, layout};
           builder.addDescriptorSet(4).addDescriptor(m_uniform, 0);
-          return imvk::StageSet<imvk::examples::LightingStage>(
-              std::move(builder));
+          return imvk::StageSet<imvk::utils::LightingStage>(std::move(builder));
         }()) {}
 
   void onGui() {
@@ -565,9 +559,7 @@ public:
     ImGui::End();
   }
 
-  imvk::StageSet<imvk::examples::LightingStage> stage() const {
-    return m_stage;
-  }
+  imvk::StageSet<imvk::utils::LightingStage> stage() const { return m_stage; }
 
 private:
   Uniform m_uniformData() const {
@@ -590,17 +582,16 @@ private:
   glm::vec3 m_ambientColor{0.55f, 0.65f, 1.0f};
   float m_ambientIntensity = 0.25f;
   UniformBuffer<Uniform, imvk::fon_type::swap_mut> m_uniform;
-  imvk::StageSet<imvk::examples::LightingStage> m_stage;
+  imvk::StageSet<imvk::utils::LightingStage> m_stage;
 };
 
 static_assert(sizeof(DirectionalPBRLighting::Uniform) == sizeof(float) * 12);
 
-class ExampleEnvironment : public imvk::examples::MaterializationEnvironment {
+class ExampleEnvironment : public imvk::utils::MaterializationEnvironment {
 public:
-  ExampleEnvironment(imvk::GraphicsEngine &engine,
-                     imvk::examples::Window &window, std::string_view scene)
-      : imvk::examples::MaterializationEnvironment(engine, window),
-        m_model(scene),
+  ExampleEnvironment(imvk::GraphicsEngine &engine, imvk::utils::Window &window,
+                     std::string_view scene)
+      : imvk::utils::MaterializationEnvironment(engine, window), m_model(scene),
         m_mat_model(m_model.materialize(engine, copyEngine(), shaderLoader())),
         m_camera(engine, window, shaderLoader()) {}
 
@@ -608,8 +599,8 @@ public:
   auto &camera() { return m_camera; }
 
 private:
-  imvk::examples::GLTFModel m_model;
-  imvk::examples::GLTFModel::Materialized m_mat_model;
+  imvk::utils::GLTFModel m_model;
+  imvk::utils::GLTFModel::Materialized m_mat_model;
   FirstPersonCamera m_camera;
 };
 
@@ -637,9 +628,8 @@ public:
     ret.materialization =
         [](const imvk::graph::MaterializationEnvironment &envBase,
            const imvk::graph::Scene::MaterializationInfo &sceneInfo) {
-          assert(
-              dynamic_cast<const imvk::examples::MaterializationEnvironment *>(
-                  &envBase));
+          assert(dynamic_cast<const imvk::utils::MaterializationEnvironment *>(
+              &envBase));
           auto *env = dynamic_cast<const ExampleEnvironment *>(&envBase);
           if (!env)
             throw std::runtime_error("Incorrect materialization environment");
@@ -661,7 +651,7 @@ public:
       m_lighting.onGui();
     });
     m_env.camera().update();
-    imvk::examples::PipelineManager mng{m_env.pipelinePool(), commands, frame};
+    imvk::utils::PipelineManager mng{m_env.pipelinePool(), commands, frame};
     m_env.model().draw(mng, commands, frame, m_env.camera().projection(),
                        m_lighting.stage());
 
@@ -670,7 +660,7 @@ public:
 
 private:
   ExampleEnvironment &m_env;
-  imvk::examples::GUI m_gui;
+  imvk::utils::GUI m_gui;
   MySampleWidget m_offscreenWidget;
   DirectionalPBRLighting m_lighting;
 };
@@ -679,14 +669,14 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
   AllocLogger allocLogger{};
   // Open vulkan loader library, construct vulkan instance, pick
   // physical device and construct logical device.
-  imvk::examples::Device imvkDevice{
-      imvk::examples::DeviceCreateInfo{.enableValidation = true}};
+  imvk::utils::Device imvkDevice{
+      imvk::utils::DeviceCreateInfo{.enableValidation = true}};
 
   // Create presentable window and it's surface. This will be used as
   // swapchain factory.
-  imvk::examples::WindowSettings windowSettings{
+  imvk::utils::WindowSettings windowSettings{
       .title = "Graph Editor", .width = 1400, .height = 900};
-  imvk::examples::Window window{windowSettings, imvkDevice.get().parent()};
+  imvk::utils::Window window{windowSettings, imvkDevice.get().parent()};
 
   // Create instance of imvk context.
   imvk::ContextCreateInfo imvkCCI{};
@@ -707,13 +697,13 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
   auto iniWf = basicModule(graphCtx, mainScene, offscreenScene, channelShuffle);
 
   ExampleEnvironment matEnv{graphicsEngine, window, scene};
-  imvk::examples::GraphEditor::SceneTable availableScenes{
+  imvk::utils::GraphEditor::SceneTable availableScenes{
       {"Main", std::cref(mainScene)}, {"Offscreen", std::cref(offscreenScene)}};
-  imvk::examples::GraphEditor::ComputeContextTable availableComputeContexts{
+  imvk::utils::GraphEditor::ComputeContextTable availableComputeContexts{
       {"channel_shuffle", std::cref(channelShuffle)}};
-  imvk::examples::GraphEditor ged{matEnv, std::move(iniWf),
-                                  std::move(availableScenes),
-                                  std::move(availableComputeContexts)};
+  imvk::utils::GraphEditor ged{matEnv, std::move(iniWf),
+                               std::move(availableScenes),
+                               std::move(availableComputeContexts)};
 
   auto commands = MyCommandBuffer(graphicsEngine);
   boost::scope::scope_fail flushOnFailure{[&] { graphicsEngine.flush(); }};
@@ -752,7 +742,7 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
         ret.addCommands(cb);
         return ret;
       });
-    } catch (const imvk::examples::GraphEditor::RecordingCancelled &) {
+    } catch (const imvk::utils::GraphEditor::RecordingCancelled &) {
       // The editor retains the previous runtime; the failed commands were not
       // submitted. The engine consumes the acquired image before rethrowing.
     }
@@ -836,10 +826,10 @@ int main(int argc, char **argv) try {
       throw std::runtime_error(
           "--smoke-editor requires --smoke-frames 18 or more");
   }
-  imvk::examples::checkAssets();
+  imvk::utils::checkAssets();
   if (assetsOnly) {
-    imvk::examples::GLTFModel model{scene};
-    std::cout << "Parsed scene: " << imvk::examples::scenePath(scene) << '\n';
+    imvk::utils::GLTFModel model{scene};
+    std::cout << "Parsed scene: " << imvk::utils::scenePath(scene) << '\n';
     return 0;
   }
   int ret = 0;

@@ -5,7 +5,7 @@
 
 #include "IMVKShaderLoader.hpp"
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 class GeometryStage : public imvk::GraphicsPipelineStage {
 public:
@@ -85,10 +85,10 @@ using ComputePipeline = imvk::Pipeline<ComputePipelineTraits>;
 using ComputePipelineLayout = imvk::PipelineLayout<ComputePipelineTraits>;
 
 using PipelinePool = imvk::GraphicsPipelinePool<
-    imvk::examples::GeometryStage, imvk::examples::ProjectionStage,
-    imvk::examples::MaterialStage, imvk::examples::LightingStage>;
+    imvk::utils::GeometryStage, imvk::utils::ProjectionStage,
+    imvk::utils::MaterialStage, imvk::utils::LightingStage>;
 using PipelineManager = imvk::GraphicsPipelineManager<
-    imvk::examples::GeometryStage, imvk::examples::ProjectionStage,
-    imvk::examples::MaterialStage, imvk::examples::LightingStage>;
+    imvk::utils::GeometryStage, imvk::utils::ProjectionStage,
+    imvk::utils::MaterialStage, imvk::utils::LightingStage>;
 
-} // namespace imvk::examples
+} // namespace imvk::utils

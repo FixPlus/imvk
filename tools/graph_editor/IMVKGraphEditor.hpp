@@ -19,7 +19,7 @@ namespace ax::NodeEditor {
 struct EditorContext;
 }
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 class GraphScene : public imvk::graph::MatScene {
 public:
@@ -46,11 +46,10 @@ public:
         [onGui = std::move(onGui)](
             const imvk::graph::MaterializationEnvironment &envBase,
             const imvk::graph::Scene::MaterializationInfo &sceneInfo) {
-          assert(
-              dynamic_cast<const imvk::examples::MaterializationEnvironment *>(
-                  &envBase));
+          assert(dynamic_cast<const imvk::utils::MaterializationEnvironment *>(
+              &envBase));
           auto &env =
-              static_cast<const imvk::examples::MaterializationEnvironment &>(
+              static_cast<const imvk::utils::MaterializationEnvironment &>(
                   envBase);
           return std::make_unique<GraphScene>(env, sceneInfo, onGui);
         };
@@ -97,4 +96,4 @@ private:
   std::unique_ptr<Impl> m_impl;
 };
 
-} // namespace imvk::examples
+} // namespace imvk::utils

@@ -6,7 +6,7 @@
 #include <string_view>
 
 namespace ed = ax::NodeEditor;
-namespace imvk::examples {
+namespace imvk::utils {
 namespace {
 constexpr ImU32 errorColor = IM_COL32(255, 85, 85, 255);
 constexpr ImU32 resourceColor = IM_COL32(80, 190, 220, 255);
@@ -765,4 +765,4 @@ bool GraphDebugUI::drawPanels(GraphEditorUI &ui, ed::EditorContext *editor,
   ImGui::EndChild();
   return edited;
 }
-} // namespace imvk::examples
+} // namespace imvk::utils

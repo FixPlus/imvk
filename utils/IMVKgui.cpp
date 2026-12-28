@@ -8,7 +8,7 @@
 #include <map>
 #include <ranges>
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 class GUIPlatform {
 public:
@@ -522,4 +522,4 @@ void GUI::m_fillBuffers(const imvk::Frame &frame) {
   indices.flush();
 }
 
-} // namespace imvk::examples
+} // namespace imvk::utils

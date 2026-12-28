@@ -9,7 +9,7 @@
 #include <vulkan/vulkan_format_traits.hpp>
 
 namespace ed = ax::NodeEditor;
-namespace imvk::examples {
+namespace imvk::utils {
 using ir::editor::DraftNode;
 using ir::editor::EditorID;
 namespace {
@@ -697,4 +697,4 @@ void GraphEditorUI::createMenu() {
     ImGui::EndMenu();
   }
 }
-} // namespace imvk::examples
+} // namespace imvk::utils

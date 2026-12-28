@@ -10,7 +10,7 @@
 
 #include <boost/compat/function_ref.hpp>
 
-namespace imvk::examples {
+namespace imvk::utils {
 
 class GUIPlatform;
 
@@ -99,4 +99,4 @@ private:
   using IndexBuffer = IndexBuffer<VK_INDEX_TYPE_UINT16, fon_type::swap_mut>;
   IndexBuffer m_indices;
 };
-} // namespace imvk::examples
+} // namespace imvk::utils

@@ -12,7 +12,7 @@ namespace imvk {
 class CopyEngine;
 }
 
-namespace imvk::examples {
+namespace imvk::utils {
 class GLTFModel {
 public:
   class Materialized {
@@ -46,4 +46,4 @@ private:
   tinygltf3::Model m_handle;
   std::filesystem::path m_sourcePath;
 };
-} // namespace imvk::examples
+} // namespace imvk::utils
