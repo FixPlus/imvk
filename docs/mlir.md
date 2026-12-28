@@ -35,6 +35,8 @@ ctest --preset sdk-release
 ```
 
 An installed `lit`/`llvm-lit` executable can replace `IMVK_LIT_SOURCE_DIR`.
+Textual lit tests and their configuration live in `tests/mlir/lit`; C++
+GoogleTest unit tests live in `tests/mlir/unittests`.
 Native builds discover matching generators on `PATH` when explicit paths are
 omitted. The native Nix development shell supplies both generators and an
 offline `llvm-lit` wrapper from the pinned LLVM source. Cross builds always

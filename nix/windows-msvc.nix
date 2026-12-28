@@ -65,10 +65,10 @@ in stdenvNoCC.mkDerivation {
     cp ${vkw}/bin/vkwrt.dll "$tests/bin/"
     cp build-msvc/tests/*.exe "$tests/bin/"
 
-    cp build-msvc/tests/mlir/*.exe "$tests/bin/"
+    cp build-msvc/tests/mlir/unittests/*.exe "$tests/bin/"
     cp "$out/bin/imvk-opt.exe" ${filecheckWindows}/bin/FileCheck.exe "$tests/bin/"
     mkdir -p "$tests/share/imvk/mlir-tests" "$tests/share/imvk/lit"
-    cp tests/mlir/*.mlir tests/mlir/lit.cfg.py "$tests/share/imvk/mlir-tests/"
+    cp tests/mlir/lit/*.mlir tests/mlir/lit/lit.cfg.py "$tests/share/imvk/mlir-tests/"
     # Ship lit's runtime only. Its own regression fixtures include fake .exe
     # files and are neither dependencies nor Windows artifacts.
     cp ${llvmPackages_21.llvm.src}/llvm/utils/lit/lit.py "$tests/share/imvk/lit/"
