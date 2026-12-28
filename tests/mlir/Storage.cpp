@@ -55,6 +55,19 @@ std::string text(mlir::ModuleOp module) {
   module.print(stream);
   return result;
 }
+mlir::LogicalResult combine(GraphBuilder &graph, bool verify = true) {
+  mlir::PassManager manager(graph.module().getContext());
+  manager.enableVerifier(verify);
+  manager.addPass(createCombineImageBarriersPass());
+  return manager.run(graph.module());
+}
+void expectStableBarrierPlan(GraphBuilder &graph) {
+  EXPECT_TRUE(mlir::succeeded(mlir::verify(graph.module())));
+  EXPECT_TRUE(mlir::succeeded(verifyBarrierPlan(graph.entry())));
+  auto combined = text(graph.module());
+  ASSERT_TRUE(mlir::succeeded(combine(graph)));
+  EXPECT_EQ(text(graph.module()), combined);
+}
 
 TEST(Storage, UndefinedOldVersionEscapesWithoutAPixelCopy) {
   mlir::MLIRContext context;
@@ -519,6 +532,193 @@ TEST(Storage, AdjacentIndependentBarriersCombineAndRemainIdempotent) {
   ASSERT_TRUE(mlir::succeeded(manager.run(graph.module())));
   EXPECT_EQ(before, text(graph.module()));
   EXPECT_TRUE(mlir::succeeded(plan(graph)));
+}
+
+TEST(Storage, NonAdjacentBarriersHoistAcrossPureUsersAndArithmetic) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto a = fresh(graph), b = fresh(graph);
+  auto x = graph.barrier(a, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  auto metadata = graph.imageExtent(x);
+  auto two = graph.extent({2, 2, 1}).components;
+  auto one = graph.extent({1, 1, 1}).components;
+  auto divided = graph.builder().create<mlir::arith::DivUIOp>(
+      graph.location(), metadata.components, two);
+  graph.builder().create<mlir::arith::MaxUIOp>(graph.location(), divided, one);
+  auto y = graph.barrier(b, VK_IMAGE_LAYOUT_UNDEFINED,
+                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"a", x}, {"b", y}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  ASSERT_EQ(count<BarrierOp>(graph), 2u);
+  ASSERT_TRUE(mlir::succeeded(combine(graph)));
+  ASSERT_EQ(count<BarrierOp>(graph), 1u);
+  auto batch = *graph.entry().getOps<BarrierOp>().begin();
+  EXPECT_TRUE(batch->isBeforeInBlock(metadata.components.getDefiningOp()));
+  EXPECT_EQ(imageMetadata(batch.getResult(1)).extent, imageMetadata(b).extent);
+  expectStableBarrierPlan(graph);
+}
+
+TEST(Storage, NonAdjacentBarriersSinkAcrossIndependentAllocations) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto a = fresh(graph);
+  auto x = graph.barrier(a, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  auto b = graph.cloneImage(a);
+  auto y = graph.barrier(b, VK_IMAGE_LAYOUT_UNDEFINED,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"a", x}, {"b", y}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  ASSERT_TRUE(mlir::succeeded(combine(graph)));
+  ASSERT_EQ(count<BarrierOp>(graph), 1u);
+  auto batch = *graph.entry().getOps<BarrierOp>().begin();
+  EXPECT_TRUE(b.getDefiningOp()->isBeforeInBlock(batch));
+  EXPECT_EQ(*storageId(batch.getResult(0)), *storageId(a));
+  EXPECT_EQ(*storageId(batch.getResult(1)), *storageId(b));
+  expectStableBarrierPlan(graph);
+}
+
+TEST(Storage, NonAdjacentBarriersMeetBetweenAllocationAndAnEarlierResultUse) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto a = fresh(graph);
+  auto x = graph.barrier(a, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  auto b = fresh(graph);
+  auto metadata = graph.imageExtent(x);
+  auto y = graph.barrier(b, VK_IMAGE_LAYOUT_UNDEFINED,
+                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"a", x}, {"b", y}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  ASSERT_TRUE(mlir::succeeded(combine(graph)));
+  ASSERT_EQ(count<BarrierOp>(graph), 1u);
+  auto batch = *graph.entry().getOps<BarrierOp>().begin();
+  EXPECT_TRUE(b.getDefiningOp()->isBeforeInBlock(batch));
+  EXPECT_TRUE(batch->isBeforeInBlock(metadata.components.getDefiningOp()));
+  EXPECT_EQ(metadata.components.getDefiningOp()->getOperand(0),
+            batch.getResult(0));
+  expectStableBarrierPlan(graph);
+}
+
+TEST(Storage, NonAdjacentBarriersKeepDisjointSSALiveRangesOrdered) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto a = fresh(graph);
+  auto x = graph.barrier(a, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  graph.imageExtent(x);
+  auto b = fresh(graph);
+  auto y = graph.barrier(b, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"a", x}, {"b", y}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto before = text(graph.module());
+  ASSERT_TRUE(mlir::succeeded(combine(graph)));
+  EXPECT_EQ(count<BarrierOp>(graph), 2u);
+  EXPECT_EQ(text(graph.module()), before);
+  expectStableBarrierPlan(graph);
+}
+
+TEST(Storage, NonAdjacentAliasedTransitionsCannotBeBatched) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto a = fresh(graph);
+  auto x = graph.barrier(a, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  auto alias = a;
+  graph.imageExtent(x);
+  auto y = graph.barrier(alias, VK_IMAGE_LAYOUT_GENERAL,
+                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"a", y}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  EXPECT_NE(x, alias);
+  EXPECT_EQ(*storageId(x), *storageId(alias));
+  auto before = text(graph.module());
+  ASSERT_TRUE(mlir::succeeded(combine(graph)));
+  EXPECT_EQ(count<BarrierOp>(graph), 2u);
+  EXPECT_EQ(text(graph.module()), before);
+  expectStableBarrierPlan(graph);
+}
+
+TEST(Storage, HostAndRuntimeSideEffectsBlockNonAdjacentBarrierMotion) {
+  for (bool host : {false, true}) {
+    mlir::MLIRContext context;
+    GraphBuilder graph(context);
+    auto a = fresh(graph), b = fresh(graph);
+    auto x =
+        graph.barrier(a, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    if (host) {
+      auto declaration = graph.declareWorkload(
+          "host", {WorkloadKind::host, HostResultKind::integer, {}, {}});
+      ASSERT_TRUE(mlir::succeeded(declaration));
+      ASSERT_TRUE(mlir::succeeded(graph.call(*declaration)));
+    } else
+      graph.screenExtent();
+    auto y =
+        graph.barrier(b, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"a", x}, {"b", y}})));
+    ASSERT_TRUE(mlir::succeeded(plan(graph)));
+    auto before = text(graph.module());
+    ASSERT_TRUE(mlir::succeeded(combine(graph)));
+    EXPECT_EQ(count<BarrierOp>(graph), 2u);
+    EXPECT_EQ(text(graph.module()), before);
+    expectStableBarrierPlan(graph);
+  }
+}
+
+TEST(Storage, UnknownEffectsAndRegionsBlockNonAdjacentBarrierMotion) {
+  for (bool region : {false, true}) {
+    mlir::MLIRContext context;
+    context.allowUnregisteredDialects();
+    GraphBuilder graph(context);
+    auto a = fresh(graph), b = fresh(graph);
+    auto x =
+        graph.barrier(a, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    auto y =
+        graph.barrier(b, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"a", x}, {"b", y}})));
+    ASSERT_TRUE(mlir::succeeded(plan(graph, true, false)));
+    // The entry whitelist currently rejects these operations. Inject one after
+    // planning and disable that verifier to test conservative motion if the
+    // whitelist is extended without a complete side-effect model in future.
+    graph.builder().setInsertionPoint(y.getDefiningOp());
+    mlir::OperationState state(graph.location(), "test.opaque");
+    if (region)
+      state.addRegion();
+    graph.builder().create(state);
+    auto before = text(graph.module());
+    ASSERT_TRUE(mlir::succeeded(combine(graph, false)));
+    EXPECT_EQ(count<BarrierOp>(graph), 2u);
+    EXPECT_EQ(text(graph.module()), before);
+    EXPECT_TRUE(mlir::succeeded(verifyBarrierPlan(graph.entry())));
+    ASSERT_TRUE(mlir::succeeded(combine(graph, false)));
+    EXPECT_EQ(text(graph.module()), before);
+  }
+}
+
+TEST(Storage, NonAdjacentBatchesCombineTransitivelyWithoutChangingStorage) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  llvm::SmallVector<mlir::Value> roots;
+  llvm::SmallVector<NamedOutput> outputs;
+  const char *names[] = {"a", "b", "c", "d"};
+  for (unsigned i = 0; i < 4; ++i) {
+    auto image = fresh(graph, i + 1);
+    roots.push_back(image);
+    auto result = graph.barrier(image, VK_IMAGE_LAYOUT_UNDEFINED,
+                                VK_IMAGE_LAYOUT_GENERAL);
+    graph.imageExtent(image);
+    outputs.push_back({names[i], result});
+  }
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs(outputs)));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  ASSERT_EQ(count<BarrierOp>(graph), 4u);
+  ASSERT_TRUE(mlir::succeeded(combine(graph)));
+  ASSERT_EQ(count<BarrierOp>(graph), 1u);
+  auto batch = *graph.entry().getOps<BarrierOp>().begin();
+  ASSERT_EQ(batch.getNumResults(), 4u);
+  for (unsigned i = 0; i < 4; ++i) {
+    EXPECT_EQ(batch.getImages()[i], roots[i]);
+    EXPECT_EQ(*storageId(batch.getResult(i)), *storageId(roots[i]));
+    EXPECT_EQ(imageMetadata(batch.getResult(i)).layers,
+              imageMetadata(roots[i]).layers);
+  }
+  expectStableBarrierPlan(graph);
 }
 
 TEST(Storage, DependentBarriersAndInterveningCommandsStayOrdered) {
