@@ -2,9 +2,11 @@
 
 #include <concepts>
 #include <exception>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 #include "imvk/base/EngineBase.hpp"
 #include "imvk/base/Object.hpp"
@@ -99,6 +101,7 @@ public:
         [&](const Frame &frame) -> std::optional<vkw::SubmitInfo> {
           if (!m_aquireSwapchainImage(frame))
             return std::nullopt;
+          const auto &imageReady = m_prepareSwapchainImage(frame);
           vkw::SubmitInfo submitInfo;
           try {
             submitInfo = std::invoke(
@@ -110,7 +113,7 @@ public:
             recordingFailure = std::current_exception();
           }
           submitInfo.addWaitCondition(
-              m_presentComplete->use(frame),
+              imageReady,
               // Graphs can first touch the acquired image in a layout
               // transition, transfer, compute pass, or recovery GUI pass.
               VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
@@ -144,6 +147,7 @@ private:
   void postSubmit(const Frame &frame) final;
 
   bool m_aquireSwapchainImage(const Frame &frame);
+  const vkw::Semaphore &m_prepareSwapchainImage(const Frame &frame);
   bool m_surface_minimized();
 
   vkw::SwapChain m_createSwapchain();
@@ -151,9 +155,14 @@ private:
 
   SwapchainFactory *m_swapchainFactory;
   VkImageUsageFlags m_swapchainUsage;
+  // Construct before m_swapchain: m_createSwapchain resets this state.
+  std::vector<bool> m_initializedSwapchainImages;
   Swapchain m_swapchain;
   SSemaphore m_renderComplete;
   Semaphore m_presentComplete;
+  struct SwapchainInitialization;
+  std::vector<std::unique_ptr<SwapchainInitialization>>
+      m_swapchainInitialization;
   bool m_needToRecreateSwapchain = false;
 };
 

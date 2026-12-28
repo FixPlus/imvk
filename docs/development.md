@@ -48,6 +48,15 @@ bounded CTest timeouts, and synchronization validation. It asserts buffer/image
 contents and cleanup behavior, not only process exit. See the [runtime support
 and ownership contract](lifetimes.md) for GPU prerequisites and shutdown order.
 
+When tools and `IMVK_BUILD_GPU_TESTS` are both enabled, the additional
+`imvk_presentation_tests` target requires a display as well as a Vulkan driver.
+Run it with `ctest --test-dir <build> -L presentation --output-on-failure`.
+It checks empty and cancelled first frames and swapchain recreation under
+validation. Headless GPU runs can exclude this lane with `-LE presentation`.
+Swapchain layout initialization is submitted only after acquisition and waits
+on the acquisition semaphore; unused images are left with the presentation
+engine until acquired.
+
 ## Native presets
 
 With dependencies discoverable in `CMAKE_PREFIX_PATH` (or `vkw_DIR`, Boost paths
