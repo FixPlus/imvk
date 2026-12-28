@@ -32,6 +32,36 @@
       }
     },
     {
+      "name": "tools-base",
+      "hidden": true,
+      "inherits": "sdk-base",
+      "cacheVariables": {
+        "IMVK_BUILD_TOOLS": "ON",
+        "IMVK_BUILD_SHADERS": "ON"
+      }
+    },
+    {
+      "name": "tools-release",
+      "inherits": "tools-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "tools-debug",
+      "inherits": "tools-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "tools-relwithdebinfo",
+      "inherits": "tools-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    },
+    {
       "name": "headers",
       "inherits": "sdk-base",
       "cacheVariables": {
@@ -96,6 +126,18 @@
     {
       "name": "sdk-release",
       "configurePreset": "sdk-release"
+    },
+    {
+      "name": "tools-release",
+      "configurePreset": "tools-release"
+    },
+    {
+      "name": "tools-debug",
+      "configurePreset": "tools-debug"
+    },
+    {
+      "name": "tools-relwithdebinfo",
+      "configurePreset": "tools-relwithdebinfo"
     },
     {
       "name": "headers",
