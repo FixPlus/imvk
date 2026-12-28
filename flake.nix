@@ -6,11 +6,15 @@
     url = "git+https://github.com/FixPlus/vkw.git?rev=abd326e2bf37783e767713b513c90dc729f3742f&submodules=1";
     inputs.nixpkgs.follows = "nixpkgs";
   };
+  inputs.nixgl = {
+    url = "github:nix-community/nixGL/4306ae1d15adf3d386f1462b330d4f2648404711";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
   inputs.glslang-src = {
     url = "github:FixPlus/glslang/310946e383036c510170fa18f11e69b5a78178de";
     flake = false;
   };
-  outputs = { self, nixpkgs, vkw, glslang-src }:
+  outputs = { self, nixpkgs, vkw, glslang-src, nixgl }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       each = nixpkgs.lib.genAttrs systems;
@@ -36,6 +40,17 @@
             inherit sourceRevision;
           };
           tools = sdk.override { enableTools = true; };
+          nativeVulkan = (import nixgl {
+            inherit pkgs;
+            enable32bits = false;
+            enableIntelX86Extensions = system == "x86_64-linux";
+          }).nixVulkanIntel;
+          editorLauncher = editor: pkgs.callPackage ./nix/graph-editor-launcher.nix {
+            inherit editor;
+            nixVulkan = nativeVulkan;
+          };
+          editorDev = editorLauncher null;
+          editorApp = editorLauncher tools;
           sanitizedMlir = pkgs.callPackage ./nix/llvm-mlir-sanitized.nix {
             stdenv = pkgs.llvmPackages_21.stdenv;
           };
@@ -62,13 +77,14 @@
             probe = mlirProbeWindows;
           };
           dist = package: kind: pkgs.callPackage ./nix/dist.nix { inherit package kind; };
-        in { inherit pkgs sdk tools glslang win winTools dist llvmMlirWindows mlirProbeWindows mlirProbeDist sanitizedMlir filecheckWindows; };
+        in { inherit pkgs sdk tools glslang editorDev editorApp nativeVulkan win winTools dist llvmMlirWindows mlirProbeWindows mlirProbeDist sanitizedMlir filecheckWindows; };
     in {
       packages = each (system:
         let d = definitions system; in {
           default = d.sdk;
           imvk = d.sdk;
           imvk-tools = d.tools;
+          graph-editor = d.editorApp;
           llvm-mlir-asan-ubsan = d.sanitizedMlir;
           glslang-linkage = d.glslang;
           mlir-dependency-probe = d.pkgs.callPackage ./nix/mlir-probe.nix { };
@@ -81,8 +97,20 @@
           mlir-dependency-probe-windows-msvc = d.mlirProbeWindows;
           mlir-dependency-probe-windows-msvc-dist = d.mlirProbeDist;
         });
+      apps = each (system:
+        let d = definitions system; in {
+          graph-editor = {
+            type = "app";
+            program = "${d.editorApp}/bin/graph-editor";
+            meta.description = "Run the packaged graph editor with native Linux Vulkan setup";
+          };
+        });
       checks = each (system:
         let d = definitions system; in {
+          graph-editor-launcher = d.pkgs.callPackage ./nix/tests/graph-editor-launcher.nix {
+            launcher = d.editorDev;
+            packagedLauncher = d.editorApp;
+          };
           formatting = d.pkgs.runCommand "imvk-formatting" {
             nativeBuildInputs = [ d.pkgs.python3 d.pkgs.llvmPackages_19.clang-tools ];
             src = nixpkgs.lib.fileset.toSource {
@@ -140,7 +168,7 @@
         let d = definitions system; in {
           default = d.pkgs.mkShell {
             inputsFrom = [ d.tools ];
-            packages = [ d.pkgs.llvmPackages_19.clang-tools d.pkgs.git ];
+            packages = [ d.pkgs.llvmPackages_19.clang-tools d.pkgs.git d.editorDev ];
             IMVK_GLSLANG_VALIDATOR = "${d.glslang}/bin/glslangValidator";
           };
         } // nixpkgs.lib.optionalAttrs (withWindows system) {
