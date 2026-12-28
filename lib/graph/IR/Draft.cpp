@@ -32,7 +32,7 @@ mlir::Location debugLocation(const DraftNode &node) {
 }
 } // namespace
 mlir::Type DraftNode::variadicInputType() const {
-  if (is<mlir::func::ReturnOp>())
+  if (is<mlir::func::ReturnOp>() || is<BarrierOp>())
     return ir::ImageType::get(location.getContext());
   return {};
 }
@@ -205,6 +205,25 @@ bool GraphDraft::connect(EditorID consumer, unsigned operand,
   if (!type || type != source->resultTypes[producer.result])
     return false;
   if (append) {
+    if (node->is<BarrierOp>()) {
+      mlir::Builder builder(context());
+      for (auto name : {"old_layouts", "new_layouts"}) {
+        auto attr =
+            mlir::cast<mlir::DenseI32ArrayAttr>(node->attributes.get(name));
+        llvm::SmallVector<int32_t> values(attr.asArrayRef());
+        // Match the preceding request, or use undefined -> general for the
+        // first image of an empty barrier.
+        values.push_back(values.empty() ? (name[0] == 'o' ? 0 : 1)
+                                        : values.back());
+        node->attributes.set(name, builder.getDenseI32ArrayAttr(values));
+      }
+      node->attributes.erase("source_scopes");
+      node->attributes.erase("destination_scopes");
+      node->operandTypes.push_back(type);
+      node->resultTypes.push_back(type);
+      node->inputs.push_back(producer);
+      return true;
+    }
     auto function = m_template->lookupSymbol<mlir::func::FuncOp>(m_entry);
     llvm::StringSet<> names;
     for (unsigned i = 0; i < function.getNumResults(); ++i)
@@ -232,6 +251,32 @@ void GraphDraft::disconnect(EditorID consumer, unsigned operand) {
   if (!node || operand >= node->inputs.size())
     return;
   if (node->variadicInputType()) {
+    if (node->is<BarrierOp>()) {
+      mlir::Builder builder(context());
+      for (auto name : {"old_layouts", "new_layouts"}) {
+        auto attr =
+            mlir::cast<mlir::DenseI32ArrayAttr>(node->attributes.get(name));
+        llvm::SmallVector<int32_t> values(attr.asArrayRef());
+        values.erase(values.begin() + operand);
+        node->attributes.set(name, builder.getDenseI32ArrayAttr(values));
+      }
+      node->attributes.erase("source_scopes");
+      node->attributes.erase("destination_scopes");
+      node->operandTypes.erase(node->operandTypes.begin() + operand);
+      node->resultTypes.erase(node->resultTypes.begin() + operand);
+      node->inputs.erase(node->inputs.begin() + operand);
+      // Disconnect consumers of the removed result and renumber later ones.
+      // Keep their ports so edits cannot recursively remove unrelated results.
+      for (auto &other : m_nodes)
+        for (auto &input : other.inputs)
+          if (input && input->node == consumer) {
+            if (input->result == operand)
+              input.reset();
+            else if (input->result > operand)
+              --input->result;
+          }
+      return;
+    }
     auto function = m_template->lookupSymbol<mlir::func::FuncOp>(m_entry);
     if (mlir::failed(function.eraseResult(operand)))
       return;

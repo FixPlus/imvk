@@ -103,13 +103,30 @@ def Imvk_AssumeCompatibleFormatOp : Imvk_ImageOp<"assume_compatible_format", [Pu
 def Imvk_AssumeCompatibleExtentsOp : Imvk_ImageOp<"assume_compatible_extents", [Pure]> {
   let arguments = (ins Imvk_Image:$image);
 }
-def Imvk_BarrierOp : Imvk_ImageOp<"barrier", [
+def Imvk_BarrierOp : Imvk_Op<"barrier", [
+  DeclareOpInterfaceMethods<Imvk_ImageMetadataOpInterface>,
+  DeclareOpInterfaceMethods<Imvk_ImageVersionOpInterface>,
   DeclareOpInterfaceMethods<MemoryEffectsOpInterface>]> {
-  let summary = "Whole-image memory dependency and layout transition";
-  let arguments = (ins Imvk_Image:$image, I32Attr:$old_layout, I32Attr:$new_layout,
-    OptionalAttr<Imvk_ImageAccessAttr>:$source_scope,
-    OptionalAttr<Imvk_ImageAccessAttr>:$destination_scope);
+  let summary = "Batched whole-image memory dependencies and layout transitions";
+  let arguments = (ins Variadic<Imvk_Image>:$images,
+    DenseI32ArrayAttr:$old_layouts, DenseI32ArrayAttr:$new_layouts,
+    OptionalAttr<TypedArrayAttrBase<Imvk_ImageAccessAttr, "image access scopes">>:$source_scopes,
+    OptionalAttr<TypedArrayAttrBase<Imvk_ImageAccessAttr, "image access scopes">>:$destination_scopes);
+  let results = (outs Variadic<Imvk_Image>:$results);
+  let assemblyFormat = "operands attr-dict `:` functional-type(operands, results)";
   let hasVerifier = 1;
+  let extraClassDeclaration = [{
+    uint32_t getOldLayout(unsigned index = 0) { return getOldLayouts()[index]; }
+    uint32_t getNewLayout(unsigned index = 0) { return getNewLayouts()[index]; }
+    std::optional<ImageAccessAttr> getSourceScope(unsigned index = 0) {
+      auto scopes = getSourceScopesAttr();
+      return scopes ? std::optional{::mlir::cast<ImageAccessAttr>(scopes[index])} : std::nullopt;
+    }
+    std::optional<ImageAccessAttr> getDestinationScope(unsigned index = 0) {
+      auto scopes = getDestinationScopesAttr();
+      return scopes ? std::optional{::mlir::cast<ImageAccessAttr>(scopes[index])} : std::nullopt;
+    }
+  }];
 }
 def Imvk_ExternOp : Imvk_Op<"extern", [Symbol, CallableOpInterface]> {
   let summary = "Bodyless named workload with a complete resource contract";

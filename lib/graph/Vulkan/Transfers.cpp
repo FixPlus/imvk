@@ -24,26 +24,38 @@ VkFormatFeatureFlags formatFeatures(vkw::Device &device,
 }
 } // namespace
 void Runtime::addBarrier(ir::BarrierOp operation) {
-  auto handle = image(operation.getImage());
-  auto source = *operation.getSourceScope(),
-       destination = *operation.getDestinationScope();
-  VkImageMemoryBarrier barrier{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-  barrier.srcAccessMask = source.getAccess();
-  barrier.dstAccessMask = destination.getAccess();
-  barrier.oldLayout = static_cast<VkImageLayout>(source.getLayout());
-  barrier.newLayout = static_cast<VkImageLayout>(destination.getLayout());
-  barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex =
-      VK_QUEUE_FAMILY_IGNORED;
-  addJob(*operation,
-         [handle, barrier, sourceStages = source.getStages(),
-          destinationStages = destination.getStages()](
-             vkw::BufferRecorder &recorder, const Frame &frame) mutable {
-           barrier.image = handle->useImage(frame);
-           barrier.subresourceRange = wholeImage(handle->info());
-           auto transfer = recorder.beginTransferPass();
-           transfer.imageMemoryBarrier(sourceStages, destinationStages,
-                                       std::array{barrier});
-         });
+  if (operation.getImages().empty())
+    return;
+  std::vector<MatImage> handles;
+  std::vector<VkImageMemoryBarrier> barriers;
+  VkPipelineStageFlags sourceStages = 0, destinationStages = 0;
+  for (auto [i, value] : llvm::enumerate(operation.getImages())) {
+    handles.push_back(image(value));
+    auto source = *operation.getSourceScope(i),
+         destination = *operation.getDestinationScope(i);
+    VkImageMemoryBarrier barrier{.sType =
+                                     VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.srcAccessMask = source.getAccess();
+    barrier.dstAccessMask = destination.getAccess();
+    barrier.oldLayout = static_cast<VkImageLayout>(source.getLayout());
+    barrier.newLayout = static_cast<VkImageLayout>(destination.getLayout());
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex =
+        VK_QUEUE_FAMILY_IGNORED;
+    barriers.push_back(barrier);
+    sourceStages |= source.getStages();
+    destinationStages |= destination.getStages();
+  }
+  addJob(*operation, [handles = std::move(handles),
+                      barriers = std::move(barriers), sourceStages,
+                      destinationStages](vkw::BufferRecorder &recorder,
+                                         const Frame &frame) mutable {
+    for (size_t i = 0; i < handles.size(); ++i) {
+      barriers[i].image = handles[i]->useImage(frame);
+      barriers[i].subresourceRange = wholeImage(handles[i]->info());
+    }
+    auto transfer = recorder.beginTransferPass();
+    transfer.imageMemoryBarrier(sourceStages, destinationStages, barriers);
+  });
 }
 void Runtime::addTransfer(mlir::Operation &operation) {
   auto source = image(operation.getOperand(0)),

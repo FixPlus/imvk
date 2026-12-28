@@ -12,7 +12,7 @@ include(GoogleTest)
 
 if(IMVK_BUILD_TOOLS)
   add_executable(imvk_graph_editor_ui_tests examples/GraphEditorUI.cpp)
-  target_link_libraries(imvk_graph_editor_ui_tests PRIVATE imvk_graph_editor_ui GTest::gtest_main)
+  target_link_libraries(imvk_graph_editor_ui_tests PRIVATE imvk_graph_editor_ui GTest::gtest_main Vulkan::Headers)
   if(MSVC)
     target_compile_options(imvk_graph_editor_ui_tests PRIVATE /UNDEBUG)
   else()

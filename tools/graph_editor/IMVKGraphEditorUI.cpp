@@ -14,6 +14,20 @@ namespace imvk::utils {
 using ir::editor::DraftNode;
 using ir::editor::EditorID;
 namespace {
+constexpr VkImageLayout barrierLayouts[] = {
+    VK_IMAGE_LAYOUT_UNDEFINED,
+    VK_IMAGE_LAYOUT_GENERAL,
+    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+    VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+    VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+    VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL,
+    VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
+    VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+    VK_IMAGE_LAYOUT_PRESENT_SRC_KHR};
 bool isFormatConstant(const DraftNode &node) {
   return node.is<ir::FormatOp>() || node.is<ir::FormatExplicitOp>();
 }
@@ -34,6 +48,47 @@ float iconSize() { return ImGui::GetTextLineHeight(); }
 float graphPinWidth(const std::string &label) {
   return ImGui::CalcTextSize(label.c_str()).x +
          ImGui::GetStyle().ItemInnerSpacing.x + iconSize();
+}
+void drawGraphPinTooltip(const graph::debug::Pin &pin) {
+  std::string body = "Type: " + pin.type;
+  if (pin.layout) {
+    body += "\nLayout: ";
+    body += string_VkImageLayout(static_cast<VkImageLayout>(*pin.layout));
+    if (pin.scope) {
+      body += "\nStages: ";
+      body += pin.scope->stages ? string_VkPipelineStageFlags(pin.scope->stages)
+                                : "None";
+      body += "\nAccess: ";
+      body +=
+          pin.scope->access ? string_VkAccessFlags(pin.scope->access) : "None";
+    } else
+      body += "\nAccess scope: resolved during compilation";
+  }
+  const auto &style = ImGui::GetStyle();
+  float maxWidth =
+      (std::max)(1.0F, (std::min)(ImGui::GetFontSize() * 40,
+                                  ImGui::GetMainViewport()->WorkSize.x -
+                                      2 * (style.WindowPadding.x +
+                                           style.DisplaySafeAreaPadding.x)));
+  float width =
+      (std::min)(maxWidth, (std::max)(ImGui::CalcTextSize(pin.label.c_str()).x,
+                                      ImGui::CalcTextSize(body.c_str()).x));
+  float height =
+      ImGui::CalcTextSize(pin.label.c_str(), nullptr, false, width).y +
+      ImGui::CalcTextSize(body.c_str(), nullptr, false, width).y +
+      2 * style.ItemSpacing.y + (std::max)(style.SeparatorSize, 1.0F);
+  // ImGui recycles one tooltip window across pins. Supply the new content size
+  // before BeginTooltip positions and draws its frame, instead of auto-fitting
+  // from the previous pin's text. Wrap at the same measured width when drawing.
+  ImGui::SetNextWindowContentSize(ImVec2(width, height));
+  if (ImGui::BeginTooltip()) {
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+    ImGui::TextUnformatted(pin.label.c_str());
+    ImGui::Separator();
+    ImGui::TextUnformatted(body.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::EndTooltip();
+  }
 }
 void drawPinIcon(PinIconStyle style, bool connected, bool error) {
   const float size = iconSize();
@@ -171,7 +226,7 @@ mlir::Type GraphEditorUI::previewInputType(const DraftNode &node) const {
 }
 std::string GraphEditorUI::pinLabel(const DraftNode &node, bool output,
                                     unsigned index) const {
-  if (!output && node.variadicInputType() && index < node.inputs.size())
+  if (!output && node.terminator && index < node.inputs.size())
     return draft.outputName(index).str();
   std::optional<ir::WorkloadContract> contract;
   if (auto symbol = mlir::dyn_cast_or_null<mlir::FlatSymbolRefAttr>(
@@ -205,12 +260,22 @@ void GraphEditorUI::drawTooltips() {
                                                       : mlir::Type{});
   if (!type)
     return;
-  if (ImGui::BeginTooltip()) {
-    ImGui::TextUnformatted(pinLabel(*node, key.output, key.index).c_str());
-    ImGui::Separator();
-    ImGui::Text("Type: %s", typeName(type).c_str());
-    ImGui::EndTooltip();
+  graph::debug::Pin description;
+  description.label = pinLabel(*node, key.output, key.index);
+  description.type = typeName(type);
+  if (node->is<ir::BarrierOp>() && key.index < node->inputs.size()) {
+    auto layouts = mlir::cast<mlir::DenseI32ArrayAttr>(
+        node->attributes.get(key.output ? "new_layouts" : "old_layouts"));
+    auto scopes = mlir::dyn_cast_or_null<mlir::ArrayAttr>(node->attributes.get(
+        key.output ? "destination_scopes" : "source_scopes"));
+    if (scopes) {
+      auto attr = mlir::cast<ir::ImageAccessAttr>(scopes[key.index]);
+      description.scope = ir::ImageAccess{attr.getStages(), attr.getAccess(),
+                                          attr.getUsage(), attr.getLayout()};
+    }
+    description.layout = layouts[key.index];
   }
+  drawGraphPinTooltip(description);
 }
 bool GraphEditorUI::focus(EditorID id) {
   if (!draft.find(id))
@@ -222,7 +287,7 @@ bool GraphEditorUI::focus(EditorID id) {
 }
 void GraphEditorUI::widget(DraftNode &node, float width) {
   mlir::Builder builder(draft.context());
-  if (node.variadicInputType()) {
+  if (node.terminator) {
     if (ImGui::RadioButton("No presentation", !draft.presentedOutput()) &&
         draft.presentedOutput()) {
       draft.setPresentedOutput(std::nullopt);
@@ -270,15 +335,31 @@ void GraphEditorUI::widget(DraftNode &node, float width) {
     state.min = ImGui::GetItemRectMin();
     state.max = ImGui::GetItemRectMax();
   } else if (node.is<ir::BarrierOp>()) {
-    for (auto name : {"old_layout", "new_layout"}) {
-      auto value = static_cast<uint32_t>(
-          mlir::cast<mlir::IntegerAttr>(node.attributes.get(name)).getInt());
-      ImGui::TextUnformatted(name);
-      ImGui::SetNextItemWidth(width);
-      ImGui::PushID(name);
-      if (ImGui::InputScalar("##layout", ImGuiDataType_U32, &value)) {
-        node.attributes.set(name, builder.getI32IntegerAttr(value));
-        edited = true;
+    auto &state = popups[node.id];
+    state.requested = false;
+    for (unsigned i = 0; i < node.inputs.size(); ++i) {
+      ImGui::PushID(static_cast<int>(i));
+      for (auto name : {"old_layouts", "new_layouts"}) {
+        auto layouts =
+            mlir::cast<mlir::DenseI32ArrayAttr>(node.attributes.get(name));
+        auto value = static_cast<VkImageLayout>(layouts[i]);
+        ImGui::Text("Image %u %s", i,
+                    name[0] == 'o' ? "source" : "destination");
+        ImGui::PushID(name);
+        bool source = name[0] == 'o';
+        if (ImGui::Button(
+                (std::string(string_VkImageLayout(value)) + "  v###layout")
+                    .c_str(),
+                ImVec2(width, 0))) {
+          state.requested = true;
+          state.image = i;
+          state.sourceLayout = source;
+        }
+        if (state.image == i && state.sourceLayout == source) {
+          state.min = ImGui::GetItemRectMin();
+          state.max = ImGui::GetItemRectMax();
+        }
+        ImGui::PopID();
       }
       ImGui::PopID();
     }
@@ -427,6 +508,32 @@ void GraphEditorUI::popup(DraftNode &node) {
           }
         }
         ImGui::EndChild();
+      } else if (node.is<ir::BarrierOp>()) {
+        auto name = state.sourceLayout ? "old_layouts" : "new_layouts";
+        auto layouts =
+            mlir::cast<mlir::DenseI32ArrayAttr>(node.attributes.get(name));
+        if (state.image >= layouts.size())
+          ImGui::CloseCurrentPopup();
+        else
+          for (auto layout : barrierLayouts) {
+            if (!state.sourceLayout && layout == VK_IMAGE_LAYOUT_UNDEFINED)
+              continue;
+            bool selected = layouts[state.image] == layout;
+            if (ImGui::Selectable(string_VkImageLayout(layout), selected)) {
+              if (!selected) {
+                llvm::SmallVector<int32_t> values(layouts.asArrayRef());
+                values[state.image] = layout;
+                mlir::Builder builder(draft.context());
+                node.attributes.set(name, builder.getDenseI32ArrayAttr(values));
+                node.attributes.erase("source_scopes");
+                node.attributes.erase("destination_scopes");
+                edited = true;
+              }
+              ImGui::CloseCurrentPopup();
+            }
+            if (selected)
+              ImGui::SetItemDefaultFocus();
+          }
       } else if (auto symbol = mlir::dyn_cast_or_null<mlir::FlatSymbolRefAttr>(
                      node.attributes.get("callee"))) {
         auto current = draft.contract(symbol.getValue());
@@ -468,6 +575,17 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
                    node.attributes.get("callee") || node.variadicInputType();
   if (hasWidget)
     width = (std::max)(width, ImGui::GetFontSize() * 20);
+  if (node.is<ir::BarrierOp>())
+    for (auto name : {"old_layouts", "new_layouts"})
+      for (auto layout :
+           mlir::cast<mlir::DenseI32ArrayAttr>(node.attributes.get(name))
+               .asArrayRef())
+        width = (std::max)(
+            width, ImGui::CalcTextSize(
+                       string_VkImageLayout(static_cast<VkImageLayout>(layout)))
+                           .x +
+                       ImGui::GetFrameHeight() +
+                       ImGui::GetStyle().FramePadding.x * 2);
   if (isFormatConstant(node)) {
     auto value = formatValue(node);
     width = (std::max)(
@@ -490,7 +608,7 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
   auto rows = (std::max)(inputs.size(), outputs.size());
   for (size_t i = 0; i < rows; ++i) {
     float in = i < inputs.size() ? graphPinWidth(inputs[i]) : 0;
-    if (node.variadicInputType() && i < node.inputs.size())
+    if (node.terminator && i < node.inputs.size())
       in = ImGui::GetFontSize() * 20;
     float out = i < outputs.size() ? graphPinWidth(outputs[i]) : 0;
     width = (std::max)(width,
@@ -515,7 +633,7 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
   widget(*draft.find(node.id), width);
   for (unsigned i = 0; i < rows; ++i) {
     float y = ImGui::GetCursorPosY();
-    if (i < node.inputs.size() && node.variadicInputType()) {
+    if (i < node.inputs.size() && node.terminator) {
       ImGui::SetCursorPosX(origin);
       returnInput(node, i, width);
     } else if (i < inputs.size()) {
@@ -763,7 +881,9 @@ void GraphEditorUI::disconnect(EditorID node, unsigned index) {
       reverse.emplace(handle, key);
     }
   };
-  shift(pins, reversePins, [](const PinKey &key) { return !key.output; });
+  bool barrier = draft.find(node)->is<ir::BarrierOp>();
+  shift(pins, reversePins,
+        [=](const PinKey &key) { return !key.output || barrier; });
   shift(linkIDs, reverseLinks, [](const LinkKey &) { return true; });
   if (diagnosticNode == node && diagnosticOperand) {
     if (*diagnosticOperand == index)

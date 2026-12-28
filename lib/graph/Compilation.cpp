@@ -33,6 +33,7 @@ mlir::FailureOr<CompiledModule> compile(mlir::ModuleOp source,
       entry->hasAttr("imvk.planned_version")) {
     manager.addPass(ir::createPlanImageStoragePass());
     manager.addPass(ir::createPlanImageBarriersPass());
+    manager.addPass(ir::createCombineImageBarriersPass());
     manager.addPass(ir::createVerifyMaterializablePass());
   } else
     ir::buildCompilationPipeline(manager);

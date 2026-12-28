@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cstdio>
 #include <string_view>
+#include <vulkan/vk_enum_string_helper.h>
 
 namespace ed = ax::NodeEditor;
 namespace imvk::utils {
@@ -410,12 +411,8 @@ void GraphDebugUI::drawCompiled() {
         if (handles[i].outputs[p] == hovered)
           pin = &compiled.nodes[i].outputs[p];
     }
-    if (pin && ImGui::BeginTooltip()) {
-      ImGui::TextUnformatted(pin->label.c_str());
-      ImGui::Separator();
-      ImGui::Text("Type: %s", pin->type.c_str());
-      ImGui::EndTooltip();
-    }
+    if (pin)
+      drawGraphPinTooltip(*pin);
   }
   ed::SetCurrentEditor(nullptr);
 }
@@ -488,7 +485,8 @@ void GraphDebugUI::drawCompilation() {
       else
         ImGui::TextDisabled("Unknown / dynamic");
       ImGui::TableNextColumn();
-      ImGui::Text("0x%x", resource.usage);
+      ImGui::TextWrapped("%s",
+                         string_VkImageUsageFlags(resource.usage).c_str());
     }
     ImGui::EndTable();
   }
@@ -549,9 +547,10 @@ void GraphDebugUI::drawRuntime() {
       ImGui::Text("S%lld%s", static_cast<long long>(resource.storage),
                   resource.external ? " (external)" : "");
       ImGui::TableNextColumn();
-      ImGui::Text("%u x %u x %u, fmt %u\n%u layers, %u mips",
-                  resource.extent[0], resource.extent[1], resource.extent[2],
-                  resource.format, resource.layers, resource.mips);
+      ImGui::Text("%u x %u x %u, %s\n%u layers, %u mips", resource.extent[0],
+                  resource.extent[1], resource.extent[2],
+                  string_VkFormat(static_cast<VkFormat>(resource.format)),
+                  resource.layers, resource.mips);
       ImGui::TableNextColumn();
       ImGui::Text("%llu copies",
                   static_cast<unsigned long long>(resource.liveAllocations));
