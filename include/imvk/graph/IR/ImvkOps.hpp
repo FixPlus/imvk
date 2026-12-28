@@ -12,4 +12,8 @@
 #include <mlir/Interfaces/SideEffectInterfaces.h>
 #define GET_OP_CLASSES
 #include "imvk/graph/IR/ImvkOps.h.inc"
+namespace imvk::ir {
+// True only for the return operand selected for swapchain presentation.
+bool isPresentedOperand(mlir::OpOperand &operand);
+} // namespace imvk::ir
 #include "imvk/graph/IR/detail/MLIRHeadersEnd.inc"

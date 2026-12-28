@@ -70,6 +70,18 @@ TEST(Dialect, NumericFormatSyntaxIsRejected) {
   EXPECT_GT(count, 0u);
 }
 
+TEST(Dialect, PresentationOperationIsNotRegistered) {
+  mlir::MLIRContext context;
+  context.getOrLoadDialect<ImvkDialect>();
+  EXPECT_FALSE(mlir::RegisteredOperationName::lookup("imvk.present", &context));
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  EXPECT_FALSE(mlir::parseSourceString<mlir::ModuleOp>(
+      "module { func.func @frame(%image: !imvk.image) { "
+      "imvk.present %image : !imvk.image return } }",
+      &context));
+}
+
 TEST(Dialect, ReservedBufferTypeIsNotRegistered) {
   mlir::MLIRContext context;
   context.getOrLoadDialect<ImvkDialect>();

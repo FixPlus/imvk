@@ -45,6 +45,19 @@ TEST(Frontend, NamedOffscreenWriterSurvivesSerializationAndContextDestruction) {
             "color");
 }
 
+TEST(Frontend, DuplicatePresentedOutputsLeaveThePreviousSignatureIntact) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = graph.makeImage(graph.extent({16, 16, 1}), graph.format(37));
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"color", image, true}})));
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  EXPECT_TRUE(
+      mlir::failed(graph.setOutputs({{"a", image, true}, {"b", image, true}})));
+  EXPECT_EQ(graph.entry().getNumResults(), 1u);
+  EXPECT_TRUE(mlir::succeeded(mlir::verify(graph.module())));
+}
+
 TEST(Frontend, DefaultRenderComputeModuleRoundTripsAndCompilesWithoutRegistry) {
   std::string text;
   {
@@ -79,9 +92,9 @@ TEST(Frontend, DefaultRenderComputeModuleRoundTripsAndCompilesWithoutRegistry) {
     ASSERT_TRUE(mlir::succeeded(texture));
     auto rendered = graph.call(*main, {color, depth, texture->front()});
     ASSERT_TRUE(mlir::succeeded(rendered));
-    graph.present(graph.assumeCompatibleFormat(rendered->front()));
     ASSERT_TRUE(mlir::succeeded(graph.setOutputs(
-        {{"color", rendered->front()}, {"texture", texture->front()}})));
+        {{"color", graph.assumeCompatibleFormat(rendered->front()), true},
+         {"texture", texture->front()}})));
     llvm::raw_string_ostream stream(text);
     graph.module().print(stream);
   }

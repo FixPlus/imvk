@@ -173,23 +173,51 @@ TEST(Storage, DescriptorConsumersStayOffscreenBeforePresentation) {
   mlir::MLIRContext context;
   GraphBuilder graph(context);
   auto image = write(graph, fresh(graph));
-  graph.present(image);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"display", image, true}})));
   ASSERT_TRUE(mlir::succeeded(plan(graph)));
   EXPECT_EQ(count<CopyImageOp>(graph), 1u);
   auto resources = readResourcePlan(graph.entry());
   ASSERT_TRUE(mlir::succeeded(resources));
   ASSERT_EQ(resources->size(), 2u);
   EXPECT_FALSE((*resources)[*storageId(image)].presented);
-  auto present = *graph.entry().getOps<PresentOp>().begin();
-  EXPECT_TRUE((*resources)[*storageId(present.getImage())].presented);
-  EXPECT_NE(*storageId(image), *storageId(present.getImage()));
+  auto present = mlir::cast<mlir::func::ReturnOp>(
+      graph.entry().getBody().front().getTerminator());
+  EXPECT_TRUE((*resources)[*storageId(present.getOperand(0))].presented);
+  EXPECT_NE(*storageId(image), *storageId(present.getOperand(0)));
+}
+
+TEST(Storage, OnlyTheSelectedReturnUsesPresentedStorageAndFinalLayout) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = write(graph, fresh(graph));
+  ASSERT_TRUE(mlir::succeeded(
+      graph.setOutputs({{"offscreen", image}, {"display", image, true}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto returned = mlir::cast<mlir::func::ReturnOp>(
+      graph.entry().getBody().front().getTerminator());
+  EXPECT_FALSE(isPresentedOperand(returned->getOpOperand(0)));
+  EXPECT_TRUE(isPresentedOperand(returned->getOpOperand(1)));
+  auto resources = readResourcePlan(graph.entry());
+  ASSERT_TRUE(mlir::succeeded(resources));
+  EXPECT_FALSE((*resources)[*storageId(returned.getOperand(0))].presented);
+  EXPECT_TRUE((*resources)[*storageId(returned.getOperand(1))].presented);
+  auto barrier = returned.getOperand(1).getDefiningOp<BarrierOp>();
+  ASSERT_TRUE(barrier);
+  EXPECT_EQ(barrier.getNewLayout(), VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+  // Changing the selected return makes the frozen plan stale.
+  graph.entry().removeResultAttr(1, "imvk.presented");
+  graph.entry().setResultAttr(0, "imvk.presented",
+                              graph.builder().getUnitAttr());
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  EXPECT_TRUE(mlir::failed(verifyStoragePlan(graph.entry())));
 }
 
 TEST(Storage, PresentationEscapesThroughTheEndOfRecording) {
   mlir::MLIRContext context;
   GraphBuilder graph(context);
   auto original = fresh(graph);
-  graph.present(original);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"display", original, true}})));
   auto updated = write(graph, original);
   read(graph, updated);
   ASSERT_TRUE(mlir::succeeded(plan(graph)));
@@ -273,7 +301,8 @@ TEST(Storage, InvalidBlitSignednessAndPresentationSubresourcesDiagnose) {
     mlir::MLIRContext context;
     GraphBuilder graph(context);
     if (present)
-      graph.present(fresh(graph, 1, 2));
+      ASSERT_TRUE(mlir::succeeded(
+          graph.setOutputs({{"display", fresh(graph, 1, 2), true}})));
     else {
       auto source =
           graph.makeImage(graph.extent({16, 16, 1}), graph.format(98));

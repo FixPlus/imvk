@@ -40,6 +40,8 @@ mlir::LogicalResult
 ImvkDialect::verifyOperationAttribute(mlir::Operation *operation,
                                       mlir::NamedAttribute attribute) {
   auto name = attribute.getName().getValue();
+  if (name == "imvk.presented")
+    return operation->emitOpError("imvk.presented belongs on an entry result");
   if (name == "imvk.ir_version") {
     auto version = mlir::dyn_cast<mlir::IntegerAttr>(attribute.getValue());
     if (!mlir::isa<mlir::ModuleOp>(operation) || !version ||
@@ -55,6 +57,7 @@ ImvkDialect::verifyOperationAttribute(mlir::Operation *operation,
       return operation->emitOpError(
           "imvk.entry requires a defined single-block func with no arguments");
     llvm::StringSet<> names;
+    unsigned presents = 0;
     for (unsigned i = 0; i < entry.getNumResults(); ++i) {
       auto exportName =
           entry.getResultAttrOfType<mlir::StringAttr>(i, "imvk.export_name");
@@ -64,11 +67,11 @@ ImvkDialect::verifyOperationAttribute(mlir::Operation *operation,
         return operation->emitOpError(
             "each entry result requires an image type and unique nonempty "
             "imvk.export_name");
+      if (entry.getResultAttr(i, "imvk.presented") && ++presents > 1)
+        return operation->emitOpError(
+            "an entry may present at most one result");
     }
-    unsigned presents = 0;
     for (auto &op : entry.getBody().front()) {
-      if (mlir::isa<PresentOp>(op) && ++presents > 1)
-        return op.emitOpError("an entry may present at most one image");
       auto *dialect = op.getDialect();
       if (op.getNumRegions() ||
           mlir::isa<mlir::func::CallOp, mlir::func::CallIndirectOp>(op) ||
@@ -86,6 +89,15 @@ mlir::LogicalResult
 ImvkDialect::verifyRegionResultAttribute(mlir::Operation *operation,
                                          unsigned region, unsigned result,
                                          mlir::NamedAttribute attribute) {
+  if (attribute.getName().getValue() == "imvk.presented") {
+    auto entry = mlir::dyn_cast<mlir::func::FuncOp>(operation);
+    if (!entry || !entry->hasAttr("imvk.entry") || region != 0 ||
+        !mlir::isa<mlir::UnitAttr>(attribute.getValue()) ||
+        !mlir::isa<ImageType>(entry.getResultTypes()[result]))
+      return operation->emitOpError(
+          "imvk.presented requires a unit attribute on an image entry result");
+    return mlir::success();
+  }
   if (attribute.getName().getValue() != "imvk.export_name")
     return mlir::success();
   auto function = mlir::dyn_cast<mlir::func::FuncOp>(operation);

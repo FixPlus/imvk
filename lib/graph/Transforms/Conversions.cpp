@@ -34,7 +34,7 @@ struct Constraint {
 };
 Constraint constraintFor(mlir::OpOperand &operand) {
   auto *operation = operand.getOwner();
-  if (mlir::isa<PresentOp>(operation)) {
+  if (isPresentedOperand(operand)) {
     auto *context = operation->getContext();
     llvm::SmallVector<mlir::Attribute> channels;
     for (unsigned i = 0; i != 6; ++i)

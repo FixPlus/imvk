@@ -286,6 +286,32 @@ storage annotations. They do not invoke callbacks or require a Vulkan device.
 Storage planning, synchronization and device validation are subsequent stages;
 conversion output alone is not an executable runtime plan.
 
+## Presentation through entry results
+
+Presentation is selected by a unit `imvk.presented` attribute on one image
+result of the entry function. `frame` returns the image to display; other named
+results remain available as named exports. Entries with no marked result run
+without presentation. At most one result may be marked, at any result position.
+
+```mlir
+func.func @frame() -> (!imvk.image {imvk.export_name = "color", imvk.presented}) attributes {imvk.entry} {
+  // ... produce %color ...
+  return %color : !imvk.image
+}
+```
+
+In C++, use `graph.setOutputs({{"color", image, true}})`; the optional third
+`NamedOutput` field defaults to false. The graph editor connects this value
+through its Return node. Format/kind conversion, descriptor storage isolation,
+swapchain metadata checks and the final presentation barrier apply only to the
+marked return operand. Named lookup of that result follows the compiled return,
+including any inserted presentation copy.
+
+The `imvk.present` operation and `GraphBuilder::present` are removed. To migrate,
+add the formerly presented value to the entry results with a unique
+`imvk.export_name` and `imvk.presented`, and return it. Keep compatibility markers
+on that returned value when using a dynamic swapchain format.
+
 ## Storage and synchronization plans
 
 `imvk-compile` runs the conversion passes, storage planning, barrier planning and

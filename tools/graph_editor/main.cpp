@@ -218,9 +218,9 @@ basicModule(mlir::MLIRContext &context, const imvk::graph::Scene &mainScene,
   auto rendered = graph.call(*main, {color, depth, texture->front()});
   if (mlir::failed(rendered))
     throw std::runtime_error("default graph scene call failed");
-  graph.present(graph.assumeCompatibleFormat(rendered->front()));
   if (mlir::failed(graph.setOutputs(
-          {{"color", rendered->front()}, {"texture", texture->front()}})))
+          {{"color", graph.assumeCompatibleFormat(rendered->front()), true},
+           {"texture", texture->front()}})))
     throw std::runtime_error("default graph export declaration failed");
   return graph.takeModule();
 }

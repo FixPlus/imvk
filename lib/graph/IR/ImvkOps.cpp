@@ -4,6 +4,7 @@
 #include <bit>
 #include <limits>
 #include <mlir/Dialect/Arith/IR/Arith.h>
+#include <mlir/Dialect/Func/IR/FuncOps.h>
 #include <mlir/IR/Builders.h>
 #include <mlir/IR/Matchers.h>
 #include <mlir/IR/OpImplementation.h>
@@ -13,6 +14,16 @@
 #include "imvk/graph/IR/ImvkOps.cpp.inc"
 
 namespace imvk::ir {
+bool isPresentedOperand(mlir::OpOperand &operand) {
+  auto returned = mlir::dyn_cast<mlir::func::ReturnOp>(operand.getOwner());
+  if (!returned)
+    return false;
+  auto entry = mlir::dyn_cast<mlir::func::FuncOp>(returned->getParentOp());
+  return entry && entry->hasAttr("imvk.entry") &&
+         operand.getOperandNumber() < entry.getNumResults() &&
+         entry.getResultAttrOfType<mlir::UnitAttr>(operand.getOperandNumber(),
+                                                   "imvk.presented");
+}
 namespace {
 mlir::Attribute constant(mlir::Value value) {
   mlir::Attribute result;

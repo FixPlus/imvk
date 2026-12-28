@@ -3,6 +3,7 @@
 #include <llvm/ADT/StringSet.h>
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <stdexcept>
+#include <utility>
 
 namespace imvk::ir {
 GraphBuilder::GraphBuilder(mlir::MLIRContext &context, llvm::StringRef name)
@@ -129,9 +130,6 @@ mlir::Value GraphBuilder::barrier(mlir::Value image, uint32_t oldLayout,
                                      m_builder.getI32IntegerAttr(newLayout),
                                      ImageAccessAttr{}, ImageAccessAttr{});
 }
-void GraphBuilder::present(mlir::Value image) {
-  m_builder.create<PresentOp>(m_location, image);
-}
 
 mlir::FailureOr<ExternOp>
 GraphBuilder::declareWorkload(llvm::StringRef name,
@@ -208,6 +206,7 @@ GraphBuilder::call(ExternOp declaration, mlir::ValueRange operands) {
 mlir::LogicalResult
 GraphBuilder::setOutputs(llvm::ArrayRef<NamedOutput> outputs) {
   llvm::StringSet<> names;
+  bool presented = false;
   llvm::SmallVector<mlir::Value> values;
   llvm::SmallVector<mlir::Type> types;
   llvm::SmallVector<mlir::Attribute> attributes;
@@ -218,10 +217,17 @@ GraphBuilder::setOutputs(llvm::ArrayRef<NamedOutput> outputs) {
       return mlir::emitError(
           m_location,
           "outputs require unique names and image values from this entry");
+    if (output.presented && std::exchange(presented, true))
+      return mlir::emitError(m_location,
+                             "an entry may present at most one result");
     values.push_back(output.image);
     types.push_back(output.image.getType());
-    attributes.push_back(m_builder.getDictionaryAttr({m_builder.getNamedAttr(
-        "imvk.export_name", m_builder.getStringAttr(output.name))}));
+    llvm::SmallVector<mlir::NamedAttribute> resultAttrs{m_builder.getNamedAttr(
+        "imvk.export_name", m_builder.getStringAttr(output.name))};
+    if (output.presented)
+      resultAttrs.push_back(
+          m_builder.getNamedAttr("imvk.presented", m_builder.getUnitAttr()));
+    attributes.push_back(m_builder.getDictionaryAttr(resultAttrs));
   }
   m_entry.setFunctionType(m_builder.getFunctionType({}, types));
   m_entry.setResAttrsAttr(m_builder.getArrayAttr(attributes));

@@ -111,12 +111,6 @@ def Imvk_BarrierOp : Imvk_ImageOp<"barrier", [
     OptionalAttr<Imvk_ImageAccessAttr>:$destination_scope);
   let hasVerifier = 1;
 }
-def Imvk_PresentOp : Imvk_Op<"present", [
-  DeclareOpInterfaceMethods<MemoryEffectsOpInterface>]> {
-  let arguments = (ins Imvk_Image:$image);
-  let assemblyFormat = "$image attr-dict `:` type($image)";
-}
-
 def Imvk_ExternOp : Imvk_Op<"extern", [Symbol, CallableOpInterface]> {
   let summary = "Bodyless named workload with a complete resource contract";
   let arguments = (ins SymbolNameAttr:$sym_name, TypeAttrOf<FunctionType>:$function_type,
