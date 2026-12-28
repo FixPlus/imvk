@@ -234,7 +234,7 @@ protected:
         lastEdited = ui->draw();
         edits += lastEdited;
         ed::End();
-        ui->drawPinTooltip();
+        ui->drawTooltips();
         if (captureText) {
           renderedText = GImGui->LogBuffer.c_str();
           ImGui::LogFinish();
@@ -741,6 +741,117 @@ TEST_F(GraphEditorUIFrame,
   ASSERT_EQ(draft->find(returned)->inputs.size(), 1u);
   EXPECT_EQ(draft->find(returned)->inputs[0], (ir::editor::DraftPin{image, 0}));
   EXPECT_TRUE(mlir::succeeded(draft->commit()));
+}
+
+TEST_F(GraphEditorUIFrame,
+       ReturnNamesAndPresentationAreEditableWithoutRelinking) {
+  auto returned = find("func.return");
+  auto clone = find("imvk.clone_image");
+  ASSERT_TRUE(draft->connect(returned, 1, {clone, 0}));
+  position(returned, {100, 200});
+  captureText = true;
+  settle();
+  auto inputs = draft->find(returned)->inputs;
+  auto namePoint = [&](unsigned index) {
+    auto *pin = internal().FindPin(Access::pin(*ui, returned, false, index));
+    return internal().ToScreen(
+        {pin->m_Bounds.Max.x + ImGui::GetStyle().ItemInnerSpacing.x + 20,
+         pin->m_Pivot.GetCenter().y});
+  };
+  auto presentPoint = [&](unsigned index) {
+    auto bounds = internal().FindNode(Access::node(*ui, returned))->m_Bounds;
+    auto *pin = internal().FindPin(Access::pin(*ui, returned, false, index));
+    return internal().ToScreen(
+        {bounds.Max.x - 8 - ImGui::CalcTextSize("Present").x -
+             ImGui::GetStyle().ItemInnerSpacing.x - ImGui::GetFrameHeight() / 2,
+         pin->m_Pivot.GetCenter().y});
+  };
+  auto typeName = [&](unsigned index, const std::string &name) {
+    click(namePoint(index));
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    key(ImGuiKey_A);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    key(ImGuiKey_Backspace);
+    ImGui::GetIO().AddInputCharactersUTF8(name.c_str());
+    settle();
+  };
+  EXPECT_EQ(Access::label(*ui, returned, false), "color");
+  EXPECT_EQ(Access::label(*ui, returned, false, 1), "output0");
+  typeName(0, "beauty");
+  EXPECT_EQ(draft->outputName(0), "color"); // Still typing.
+  EXPECT_EQ(edits, 0u);
+  key(ImGuiKey_Enter);
+  EXPECT_EQ(draft->outputName(0), "beauty");
+  EXPECT_EQ(Access::label(*ui, returned, false), "beauty");
+  EXPECT_EQ(draft->presentedOutput(), 0u);
+  typeName(1, "beauty");
+  key(ImGuiKey_Enter);
+  EXPECT_EQ(draft->outputName(1), "output0");
+  EXPECT_NE(renderedText.find("Use a unique, nonempty name."),
+            std::string::npos);
+  typeName(1, "");
+  key(ImGuiKey_Enter);
+  EXPECT_EQ(draft->outputName(1), "output0");
+  EXPECT_TRUE(mlir::succeeded(draft->commit()));
+  std::string longName(300, 'x');
+  typeName(1, longName);
+  // Clicking the presentation control also commits a valid name on blur.
+  click(presentPoint(1));
+  EXPECT_EQ(draft->outputName(1), longName);
+  EXPECT_EQ(draft->presentedOutput(), 1u);
+  EXPECT_EQ(renderedText.find("Use a unique, nonempty name."),
+            std::string::npos);
+  EXPECT_EQ(draft->find(returned)->inputs, inputs);
+  EXPECT_TRUE(mlir::succeeded(draft->commit()));
+  typeName(0, "cancelled");
+  key(ImGuiKey_Escape);
+  EXPECT_EQ(draft->outputName(0), "beauty");
+  auto *first = internal().FindPin(Access::pin(*ui, returned, false, 0));
+  click(internal().ToScreen(
+      {first->m_Bounds.Min.x + ImGui::GetFrameHeight() / 2,
+       first->m_Pivot.GetCenter().y - ImGui::GetFrameHeightWithSpacing()}));
+  EXPECT_FALSE(draft->presentedOutput());
+  click(presentPoint(0));
+  EXPECT_EQ(draft->presentedOutput(), 0u);
+  EXPECT_EQ(draft->find(returned)->inputs, inputs);
+  EXPECT_TRUE(mlir::succeeded(draft->commit()));
+}
+
+TEST_F(GraphEditorUIFrame, ReturnNameTooltipUsesScreenSpaceAfterPanAndZoom) {
+  auto returned = find("func.return");
+  useHost = false;
+  offset = {170, 95};
+  captureText = true;
+  settle();
+  for (float wheel : {0.0F, -2.0F, 4.0F}) {
+    panZoom(wheel);
+    position(returned, internal().ToCanvas({350, 250}));
+    auto *pin = internal().FindPin(Access::pin(*ui, returned, false));
+    hover(internal().ToScreen(
+        {pin->m_Bounds.Max.x + ImGui::GetStyle().ItemInnerSpacing.x + 20,
+         pin->m_Pivot.GetCenter().y}));
+    EXPECT_NE(renderedText.find(
+                  "Export name. Press Enter or leave the field to save."),
+              std::string::npos);
+    ImGuiWindow *tooltip = nullptr;
+    for (auto *window : GImGui->Windows)
+      if (window->Active && !window->Hidden &&
+          (window->Flags & ImGuiWindowFlags_Tooltip))
+        tooltip = window;
+    ASSERT_NE(tooltip, nullptr);
+    auto mouse = ImGui::GetIO().MousePos;
+    EXPECT_GE(tooltip->Pos.x, mouse.x);
+    EXPECT_LE(tooltip->Pos.x, mouse.x + 40);
+    EXPECT_GE(tooltip->Pos.y, mouse.y);
+    EXPECT_LE(tooltip->Pos.y, mouse.y + 40);
+    EXPECT_LE(tooltip->Pos.x + tooltip->Size.x, size.x);
+    EXPECT_LE(tooltip->Pos.y + tooltip->Size.y, size.y);
+  }
+  hover({1150, 750});
+  EXPECT_EQ(
+      renderedText.find("Export name. Press Enter or leave the field to save."),
+      std::string::npos);
+  EXPECT_EQ(edits, 0u);
 }
 
 TEST_F(GraphEditorUIFrame, PopupsFollowPanZoomFilterSelectionDismissAndReopen) {

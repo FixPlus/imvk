@@ -152,6 +152,57 @@ TEST(EditorDraft, DeletingProducerRemovesAllOfItsVariadicInputs) {
             "keep");
   EXPECT_TRUE(mlir::succeeded(graph::compile(**committed)));
 }
+TEST(EditorDraft, OutputNamesAndPresentationCanBeEditedAndRoundTripped) {
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  auto image = source.makeImage(source.extent({16, 8, 1}), source.format(37));
+  auto clone = source.cloneImage(image);
+  ASSERT_TRUE(mlir::succeeded(
+      source.setOutputs({{"color", image, true}, {"texture", clone}})));
+  GraphDraft draft(source.module());
+  auto returned = draft.nodes().back().id;
+  EXPECT_EQ(draft.outputName(0), "color");
+  EXPECT_EQ(draft.presentedOutput(), 0u);
+  EXPECT_TRUE(draft.outputName(2).empty());
+  EXPECT_FALSE(draft.renameOutput(0, ""));
+  EXPECT_FALSE(draft.renameOutput(0, "texture"));
+  EXPECT_FALSE(draft.renameOutput(2, "missing"));
+  EXPECT_EQ(draft.outputName(0), "color");
+  EXPECT_FALSE(draft.setPresentedOutput(2));
+  EXPECT_EQ(draft.presentedOutput(), 0u);
+  std::string name(300, 'x');
+  ASSERT_TRUE(draft.renameOutput(1, name));
+  ASSERT_TRUE(draft.setPresentedOutput(1));
+  auto committed = draft.commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  auto entry = (*committed)->lookupSymbol<mlir::func::FuncOp>("frame");
+  EXPECT_FALSE(entry.getResultAttr(0, "imvk.presented"));
+  EXPECT_TRUE(entry.getResultAttr(1, "imvk.presented"));
+  EXPECT_EQ(entry.getResultAttrOfType<mlir::StringAttr>(1, "imvk.export_name")
+                .getValue(),
+            name);
+  EXPECT_TRUE(mlir::succeeded(graph::compile(**committed)));
+  std::string text;
+  llvm::raw_string_ostream stream(text);
+  (*committed)->print(stream);
+  auto parsed = mlir::parseSourceString<mlir::ModuleOp>(text, &context);
+  ASSERT_TRUE(parsed);
+  GraphDraft reopened(*parsed);
+  EXPECT_EQ(reopened.outputName(1), name);
+  EXPECT_EQ(reopened.presentedOutput(), 1u);
+  // Attributes and the selected image must follow the surviving input.
+  reopened.disconnect(returned, 0);
+  EXPECT_EQ(reopened.outputName(0), name);
+  EXPECT_EQ(reopened.presentedOutput(), 0u);
+  ASSERT_TRUE(reopened.setPresentedOutput(std::nullopt));
+  EXPECT_FALSE(reopened.presentedOutput());
+  EXPECT_TRUE(mlir::succeeded(reopened.commit()));
+  EXPECT_EQ(source.entry()
+                .getResultAttrOfType<mlir::StringAttr>(1, "imvk.export_name")
+                .getValue(),
+            "texture");
+  EXPECT_TRUE(source.entry().getResultAttr(0, "imvk.presented"));
+}
 TEST(EditorDraft, CyclesFailBeforeCompilation) {
   mlir::MLIRContext context;
   ir::GraphBuilder source(context);

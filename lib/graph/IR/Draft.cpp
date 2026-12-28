@@ -154,6 +154,45 @@ mlir::LogicalResult GraphDraft::addDeclaration(ExternOp declaration) {
   m_template->getBody()->push_back(declaration->clone());
   return mlir::success();
 }
+llvm::StringRef GraphDraft::outputName(unsigned index) const {
+  auto function = (*m_template).lookupSymbol<mlir::func::FuncOp>(m_entry);
+  if (index >= function.getNumResults())
+    return {};
+  return function
+      .getResultAttrOfType<mlir::StringAttr>(index, "imvk.export_name")
+      .getValue();
+}
+bool GraphDraft::renameOutput(unsigned index, llvm::StringRef name) {
+  auto function = m_template->lookupSymbol<mlir::func::FuncOp>(m_entry);
+  if (index >= function.getNumResults() || name.empty())
+    return false;
+  for (unsigned i = 0; i < function.getNumResults(); ++i)
+    if (i != index && outputName(i) == name)
+      return false;
+  function.setResultAttr(index, "imvk.export_name",
+                         mlir::StringAttr::get(context(), name));
+  return true;
+}
+std::optional<unsigned> GraphDraft::presentedOutput() const {
+  auto function = (*m_template).lookupSymbol<mlir::func::FuncOp>(m_entry);
+  for (unsigned i = 0; i < function.getNumResults(); ++i)
+    if (function.getResultAttr(i, "imvk.presented"))
+      return i;
+  return std::nullopt;
+}
+bool GraphDraft::setPresentedOutput(std::optional<unsigned> index) {
+  auto function = m_template->lookupSymbol<mlir::func::FuncOp>(m_entry);
+  if (index && *index >= function.getNumResults())
+    return false;
+  for (unsigned i = 0; i < function.getNumResults(); ++i) {
+    if (index && i == *index)
+      function.setResultAttr(i, "imvk.presented",
+                             mlir::UnitAttr::get(context()));
+    else
+      function.removeResultAttr(i, "imvk.presented");
+  }
+  return true;
+}
 bool GraphDraft::connect(EditorID consumer, unsigned operand,
                          DraftPin producer) {
   auto *node = find(consumer);
