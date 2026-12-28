@@ -181,6 +181,37 @@ TEST_F(VulkanTest, MlirMultiMipCopiesAndOldExportsPreserveGpuContents) {
   }
 }
 
+TEST_F(VulkanTest, MlirConsecutiveImageTransitionsPreserveGpuContents) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  constexpr uint32_t width = 17, height = 7, mips = 4;
+  auto count = pixelCount(width, height, mips);
+  auto initial = hostWords(*state->allocator, count);
+  auto output = hostWords(*state->allocator, count);
+  fillWords(*initial, width, height, mips, 31);
+  graph::WorkloadRegistry registry;
+  registerUpload(registry, "upload", initial);
+  registerDownload(registry, "readback", output);
+  ir::GraphBuilder source(context);
+  auto original = commandImage(source, "upload", uploadContract(),
+                               moduleImage(source, width, height, mips));
+  auto general = source.barrier(original, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                VK_IMAGE_LAYOUT_GENERAL);
+  source.imageExtent(general);
+  source.barrier(general, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+  auto readable = source.barrier(original, VK_IMAGE_LAYOUT_GENERAL,
+                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  commandImage(source, "readback", downloadContract(), readable);
+  // An unused trailing transition still has to wait for the transfer reader.
+  source.barrier(original, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                 VK_IMAGE_LAYOUT_GENERAL);
+  graph::MaterializationContext materialization(environment, source.module(),
+                                                registry);
+  executeGraph(engine, environment, materialization);
+  expectWords(*output, width, height, mips, 31);
+}
+
 TEST_F(VulkanTest, MlirComputeStorageWritesBecomeVisibleToSampledReads) {
   GraphicsEngine engine(state->context, {});
   GraphTestEnvironment environment(engine);

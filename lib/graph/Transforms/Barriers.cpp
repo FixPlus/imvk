@@ -2,6 +2,7 @@
 #include "imvk/graph/IR/ImvkOps.hpp"
 #include "imvk/graph/Transforms/Passes.hpp"
 #include "imvk/graph/Transforms/Storage.hpp"
+#include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/DenseSet.h>
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <mlir/IR/PatternMatch.h>
@@ -11,17 +12,14 @@
 
 namespace imvk::ir {
 namespace {
-constexpr uint32_t allStages =
-    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT;
-constexpr uint32_t allAccess =
-    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
 struct AccessState {
   uint32_t layout = VK_IMAGE_LAYOUT_UNDEFINED;
   uint32_t stages = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
   uint32_t access = 0;
   bool writes = false;
-  // A resolved broad destination scope admits the next operation without a
-  // second dependency. Once actual access occurs, track its precise source.
+  // The destination scope admits the next access without a second dependency.
+  // Until then, retain its stages to chain consecutive transitions. Transition
+  // writes are automatically available and need no source access mask.
   bool prepared = false;
 };
 ImageAccess incoming(ImageOperandAccess access) {
@@ -59,11 +57,46 @@ ImageAccess sourceScope(AccessState state) {
                        : uint32_t{VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT},
           state.access, 0, state.layout};
 }
-ImageAccess destinationScope(uint32_t layout) {
-  return {allStages, allAccess, 0, layout};
+AccessState transitioned(uint32_t layout,
+                         uint32_t stages = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT) {
+  return {layout, stages, 0, true, true};
 }
-AccessState transitioned(uint32_t layout) {
-  return {layout, allStages, allAccess, true, true};
+using DestinationScopes = llvm::DenseMap<mlir::OpOperand *, ImageAccess>;
+DestinationScopes collectDestinationScopes(mlir::func::FuncOp entry,
+                                           size_t resourceCount) {
+  struct PendingAccess {
+    uint32_t stages = 0, access = 0;
+    uint32_t nextStages = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+  };
+  llvm::SmallVector<PendingAccess> pending(resourceCount);
+  DestinationScopes scopes;
+  // Physical storage, rather than SSA users, determines the scope. Include all
+  // readers up to the next barrier, including repeated/aliased operands, and
+  // both the incoming use and the definition of the next writer.
+  for (auto &operation : llvm::reverse(entry.getBody().front())) {
+    if (auto barrier = mlir::dyn_cast<BarrierOp>(operation)) {
+      for (auto &operand : operation.getOpOperands()) {
+        auto &state = pending[*storageId(operand.get())];
+        ImageAccess scope{state.stages ? state.stages : state.nextStages,
+                          state.access, 0,
+                          barrier.getNewLayout(operand.getOperandNumber())};
+        scopes[&operand] = scope;
+        // With no intervening access, consecutive transitions share a stage
+        // for their execution dependency chain, but require no visibility.
+        state = {0, 0, scope.stages};
+      }
+      continue;
+    }
+    for (auto &operand : operation.getOpOperands()) {
+      if (!mlir::isa<ImageType>(operand.get().getType()))
+        continue;
+      auto scope = incoming(imageOperandAccess(operand));
+      auto &state = pending[*storageId(operand.get())];
+      state.stages |= scope.stages;
+      state.access |= scope.access;
+    }
+  }
+  return scopes;
 }
 ImageAccessAttr encode(mlir::Builder &builder, ImageAccess access) {
   return ImageAccessAttr::get(builder.getContext(), access.stages,
@@ -143,9 +176,7 @@ mlir::LogicalResult planBarriers(mlir::func::FuncOp entry) {
         mlir::ValueRange{operand.get()},
         rewriter.getDenseI32ArrayAttr({static_cast<int32_t>(state.layout)}),
         rewriter.getDenseI32ArrayAttr({static_cast<int32_t>(destination)}),
-        rewriter.getArrayAttr({encode(rewriter, sourceScope(state))}),
-        rewriter.getArrayAttr(
-            {encode(rewriter, destinationScope(destination))}));
+        mlir::ArrayAttr{}, mlir::ArrayAttr{});
     barrier->setAttr("imvk.storage_ids", rewriter.getDenseI64ArrayAttr({id}));
     barrier->setAttr("imvk.storage_roots", rewriter.getDenseI64ArrayAttr({-1}));
     rewriter.modifyOpInPlace(operation,
@@ -155,7 +186,6 @@ mlir::LogicalResult planBarriers(mlir::func::FuncOp entry) {
   };
   for (auto &operation : llvm::make_early_inc_range(entry.getBody().front())) {
     if (auto barrier = mlir::dyn_cast<BarrierOp>(operation)) {
-      llvm::SmallVector<mlir::Attribute> sources, destinations;
       llvm::DenseSet<int64_t> ids;
       for (unsigned i = 0; i < barrier.getNumOperands(); ++i) {
         auto id = *storageId(barrier.getImages()[i]);
@@ -172,13 +202,8 @@ mlir::LogicalResult planBarriers(mlir::func::FuncOp entry) {
                                       barrier.getNewLayout(i),
                                       (*resources)[id].presented)))
           return mlir::failure();
-        sources.push_back(encode(rewriter, sourceScope(state)));
-        destinations.push_back(
-            encode(rewriter, destinationScope(barrier.getNewLayout(i))));
         state = transitioned(barrier.getNewLayout(i));
       }
-      barrier.setSourceScopesAttr(rewriter.getArrayAttr(sources));
-      barrier.setDestinationScopesAttr(rewriter.getArrayAttr(destinations));
       continue;
     }
     if (mlir::failed(checkCallLayouts(&operation)))
@@ -193,6 +218,28 @@ mlir::LogicalResult planBarriers(mlir::func::FuncOp entry) {
         return mlir::failure();
       recordAccess(states[id], access);
     }
+  }
+  // Barrier placement delimits the destination access groups. Resolve them in
+  // reverse, then replay forwards to preserve precise source scopes as well.
+  auto destinations = collectDestinationScopes(entry, resources->size());
+  states.assign(resources->size(), AccessState{});
+  for (auto &operation : entry.getBody().front()) {
+    if (auto barrier = mlir::dyn_cast<BarrierOp>(operation)) {
+      llvm::SmallVector<mlir::Attribute> sources, scopes;
+      for (auto &operand : operation.getOpOperands()) {
+        auto &state = states[*storageId(operand.get())];
+        auto destination = destinations.lookup(&operand);
+        sources.push_back(encode(rewriter, sourceScope(state)));
+        scopes.push_back(encode(rewriter, destination));
+        state = transitioned(destination.layout, destination.stages);
+      }
+      barrier.setSourceScopesAttr(rewriter.getArrayAttr(sources));
+      barrier.setDestinationScopesAttr(rewriter.getArrayAttr(scopes));
+    } else
+      for (auto &operand : operation.getOpOperands())
+        if (mlir::isa<ImageType>(operand.get().getType()))
+          recordAccess(states[*storageId(operand.get())],
+                       imageOperandAccess(operand));
   }
   entry->setAttr("imvk.plan_stage", rewriter.getStringAttr("barriers"));
   return verifyBarrierPlan(entry);
@@ -399,6 +446,7 @@ mlir::LogicalResult verifyBarrierPlan(mlir::func::FuncOp entry) {
   if (mlir::failed(resources))
     return mlir::failure();
   llvm::SmallVector<AccessState> states(resources->size());
+  auto destinations = collectDestinationScopes(entry, resources->size());
   for (auto &operation : entry.getBody().front()) {
     if (auto barrier = mlir::dyn_cast<BarrierOp>(operation)) {
       llvm::DenseSet<int64_t> ids;
@@ -408,19 +456,20 @@ mlir::LogicalResult verifyBarrierPlan(mlir::func::FuncOp entry) {
           return barrier.emitOpError(
               "batched images must have distinct storage");
         auto &state = states[id];
+        auto destination = destinations.lookup(&operation.getOpOperand(i));
         if (barrier.getOldLayout(i) != state.layout ||
             !equalScope(barrier.getSourceScope(i).value_or(ImageAccessAttr{}),
                         sourceScope(state)) ||
             !equalScope(
                 barrier.getDestinationScope(i).value_or(ImageAccessAttr{}),
-                destinationScope(barrier.getNewLayout(i))))
+                destination))
           return barrier.emitOpError(
               "planned barrier scopes are missing or stale");
         if (mlir::failed(checkLayouts(barrier, state.layout,
                                       barrier.getNewLayout(i),
                                       (*resources)[id].presented)))
           return mlir::failure();
-        state = transitioned(barrier.getNewLayout(i));
+        state = transitioned(destination.layout, destination.stages);
       }
       continue;
     }

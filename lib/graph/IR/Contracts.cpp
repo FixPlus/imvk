@@ -363,7 +363,10 @@ AttachmentContract depthAttachment(LoadOp load) {
       load == LoadOp::load ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT : 0u,
       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
       VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL};
-  result.definition = {VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+  // Clears and early depth tests can write before late fragment tests. Both
+  // stages must be visible to synchronization derived from this contract.
+  result.definition = {VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                           VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
                        VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL};

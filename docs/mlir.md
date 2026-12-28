@@ -335,8 +335,12 @@ coverage. They are backend commands, not shader compilation or LLVM lowering.
 
 `imvk-plan-image-barriers` resolves whole-image transitions over allocation
 aliases. Source scopes accumulate actual readers/writers. Destination scopes
-conservatively cover all command and host stages with memory read/write access;
-this keeps the existing stage/access model without claiming minimal barriers.
+combine actual uses and definitions of that storage until its next barrier,
+including all compatible readers and aliased operands. Metadata queries and
+offscreen exports add no access. Consecutive transitions without an intervening
+access share destination stages for their execution dependency chain, with empty
+access masks; an unused final transition uses bottom-of-pipe with no access.
+Depth attachment contracts include writes at both early and late fragment tests.
 Explicit user transitions remain in the plan. Memory effects additionally name
 the allocation root through the `imvk.image_storage` resource.
 
