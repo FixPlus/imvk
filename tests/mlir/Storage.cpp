@@ -354,7 +354,259 @@ TEST(Storage, ReadScopesAccumulateBeforeTheNextWriter) {
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
   EXPECT_EQ(barrier.getSourceScope()->getAccess(), VK_ACCESS_SHADER_READ_BIT);
+  auto reader = *graph.entry().getOps<CommandCallOp>().begin();
+  auto beforeReaders = reader.getInputs()[0].getDefiningOp<BarrierOp>();
+  ASSERT_TRUE(beforeReaders);
+  EXPECT_EQ(beforeReaders.getDestinationScope()->getStages(),
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+  EXPECT_EQ(beforeReaders.getDestinationScope()->getAccess(),
+            VK_ACCESS_SHADER_READ_BIT);
   EXPECT_EQ(count<CopyImageOp>(graph), 0u);
+}
+
+TEST(Storage, DestinationIncludesImmediateUseAndDefinition) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  CommandContract binding;
+  binding.writable = true;
+  binding.use = {VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                 VK_ACCESS_SHADER_READ_BIT, VK_IMAGE_USAGE_STORAGE_BIT,
+                 VK_IMAGE_LAYOUT_GENERAL};
+  binding.definition = {VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_SHADER_WRITE_BIT, VK_IMAGE_USAGE_STORAGE_BIT,
+                        VK_IMAGE_LAYOUT_GENERAL};
+  auto declaration = graph.declareWorkload(
+      "read.write", {WorkloadKind::command, {}, {binding}, {0}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  auto result = graph.call(*declaration, fresh(graph));
+  ASSERT_TRUE(mlir::succeeded(result));
+  auto output = write(graph, result->front());
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto call = result->front().getDefiningOp<CommandCallOp>();
+  auto barrier = call.getInputs()[0].getDefiningOp<BarrierOp>();
+  ASSERT_TRUE(barrier);
+  auto destination = *barrier.getDestinationScope();
+  EXPECT_EQ(destination.getStages(), VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  EXPECT_EQ(destination.getAccess(),
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+  EXPECT_EQ(destination.getUsage(), 0u);
+  EXPECT_EQ(destination.getLayout(), VK_IMAGE_LAYOUT_GENERAL);
+  auto next = output.getDefiningOp<ComputePassOp>()
+                  .getInputs()[0]
+                  .getDefiningOp<BarrierOp>();
+  ASSERT_TRUE(next);
+  EXPECT_EQ(next.getSourceScope()->getStages(),
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  EXPECT_EQ(next.getSourceScope()->getAccess(), VK_ACCESS_SHADER_WRITE_BIT);
+  expectStableBarrierPlan(graph);
+}
+
+TEST(Storage, DepthDestinationsCoverEarlyAndLateAttachmentWrites) {
+  for (auto load : {LoadOp::clear, LoadOp::load, LoadOp::dontCare}) {
+    mlir::MLIRContext context;
+    GraphBuilder graph(context);
+    auto depth = graph.makeImage(graph.extent({16, 16, 1}),
+                                 graph.format(VK_FORMAT_D32_SFLOAT));
+    auto declaration = graph.declareWorkload(
+        "depth", {WorkloadKind::render, {}, {depthAttachment(load)}, {0}});
+    ASSERT_TRUE(mlir::succeeded(declaration));
+    auto result = graph.call(*declaration, depth);
+    ASSERT_TRUE(mlir::succeeded(result));
+    ASSERT_TRUE(mlir::succeeded(plan(graph)));
+    auto call = result->front().getDefiningOp<RenderPassOp>();
+    auto barrier = call.getInputs()[0].getDefiningOp<BarrierOp>();
+    ASSERT_TRUE(barrier);
+    EXPECT_EQ(barrier.getDestinationScope()->getStages(),
+              VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                  VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT);
+    EXPECT_EQ(barrier.getDestinationScope()->getAccess(),
+              VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+                  (load == LoadOp::load
+                       ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                       : 0u));
+    expectStableBarrierPlan(graph);
+  }
+}
+
+TEST(Storage, DestinationIncludesAllAliasedReadersUntilTheNextWriter) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = write(graph, fresh(graph));
+  auto alias =
+      graph.barrier(image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+  CommandContract compute, fragment, host;
+  compute.use = {VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                 VK_ACCESS_SHADER_READ_BIT, VK_IMAGE_USAGE_STORAGE_BIT,
+                 VK_IMAGE_LAYOUT_GENERAL};
+  fragment.use = compute.use;
+  fragment.use.stages = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+  host.use = {VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT, 0,
+              VK_IMAGE_LAYOUT_GENERAL};
+  auto readers = graph.declareWorkload(
+      "read.aliases", {WorkloadKind::command, {}, {compute, fragment}, {}});
+  auto hostReader = graph.declareWorkload(
+      "read.host", {WorkloadKind::command, {}, {host}, {}});
+  ASSERT_TRUE(mlir::succeeded(readers));
+  ASSERT_TRUE(mlir::succeeded(hostReader));
+  ASSERT_TRUE(mlir::succeeded(graph.call(*readers, {image, alias})));
+  ASSERT_TRUE(mlir::succeeded(graph.call(*hostReader, image)));
+  auto output = write(graph, image);
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto reader = *graph.entry().getOps<CommandCallOp>().begin();
+  auto barrier = alias.getDefiningOp<BarrierOp>();
+  ASSERT_TRUE(barrier);
+  EXPECT_EQ(*storageId(reader.getInputs()[0]),
+            *storageId(reader.getInputs()[1]));
+  EXPECT_EQ(barrier.getDestinationScope()->getStages(),
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                VK_PIPELINE_STAGE_HOST_BIT);
+  EXPECT_EQ(barrier.getDestinationScope()->getAccess(),
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_HOST_READ_BIT);
+  auto next = output.getDefiningOp<ComputePassOp>()
+                  .getInputs()[0]
+                  .getDefiningOp<BarrierOp>();
+  ASSERT_TRUE(next);
+  EXPECT_EQ(next.getSourceScope()->getStages(),
+            barrier.getDestinationScope()->getStages());
+  EXPECT_EQ(next.getSourceScope()->getAccess(),
+            barrier.getDestinationScope()->getAccess());
+  EXPECT_EQ(next.getDestinationScope()->getStages(),
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  EXPECT_EQ(next.getDestinationScope()->getAccess(),
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+  EXPECT_EQ(count<BarrierOp>(graph), 3u);
+  expectStableBarrierPlan(graph);
+}
+
+TEST(Storage, DestinationStopsAtTheNextLayoutTransition) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = fresh(graph);
+  auto declaration = graph.declareWorkload(
+      "compute.read", {WorkloadKind::compute, {}, {storageImage()}, {}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(graph.call(*declaration, image)));
+  read(graph, image);
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto barriers = graph.entry().getOps<BarrierOp>();
+  ASSERT_EQ(count<BarrierOp>(graph), 2u);
+  auto iterator = barriers.begin();
+  auto first = *iterator++, second = *iterator;
+  EXPECT_EQ(first.getDestinationScope()->getStages(),
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  EXPECT_EQ(first.getDestinationScope()->getAccess(),
+            VK_ACCESS_SHADER_READ_BIT);
+  EXPECT_EQ(second.getDestinationScope()->getStages(),
+            VK_PIPELINE_STAGE_TRANSFER_BIT);
+  EXPECT_EQ(second.getDestinationScope()->getAccess(),
+            VK_ACCESS_TRANSFER_READ_BIT);
+  expectStableBarrierPlan(graph);
+}
+
+TEST(Storage, UnusedTransitionsHaveEmptyDestinationAccess) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = graph.barrier(fresh(graph), VK_IMAGE_LAYOUT_UNDEFINED,
+                             VK_IMAGE_LAYOUT_GENERAL);
+  graph.imageExtent(image);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"image", image}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto barrier = image.getDefiningOp<BarrierOp>();
+  EXPECT_EQ(barrier.getDestinationScope()->getStages(),
+            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+  EXPECT_EQ(barrier.getDestinationScope()->getAccess(), 0u);
+  expectStableBarrierPlan(graph);
+}
+
+TEST(Storage, ConsecutiveTransitionsChainWithoutBroadMemoryScopes) {
+  for (bool used : {false, true}) {
+    mlir::MLIRContext context;
+    GraphBuilder graph(context);
+    auto root = fresh(graph);
+    auto first =
+        graph.barrier(root, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL)
+            .getDefiningOp<BarrierOp>();
+    graph.imageExtent(first.getResult(0));
+    // Use the original SSA value: synchronization follows physical aliases.
+    auto second = graph
+                      .barrier(root, VK_IMAGE_LAYOUT_GENERAL,
+                               VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+                      .getDefiningOp<BarrierOp>();
+    if (used)
+      read(graph, second.getResult(0));
+    ASSERT_TRUE(mlir::succeeded(plan(graph)));
+    auto stages = used ? VK_PIPELINE_STAGE_TRANSFER_BIT
+                       : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+    EXPECT_EQ(first.getDestinationScope()->getStages(), stages);
+    EXPECT_EQ(first.getDestinationScope()->getAccess(), 0u);
+    EXPECT_EQ(second.getSourceScope()->getStages(), stages);
+    EXPECT_EQ(second.getSourceScope()->getAccess(), 0u);
+    EXPECT_EQ(second.getDestinationScope()->getStages(), stages);
+    EXPECT_EQ(second.getDestinationScope()->getAccess(),
+              used ? VK_ACCESS_TRANSFER_READ_BIT : 0u);
+    EXPECT_EQ(count<BarrierOp>(graph), 2u);
+    expectStableBarrierPlan(graph);
+    auto parsed =
+        mlir::parseSourceString<mlir::ModuleOp>(text(graph.module()), &context);
+    ASSERT_TRUE(parsed);
+    EXPECT_TRUE(mlir::succeeded(
+        verifyBarrierPlan(parsed->lookupSymbol<mlir::func::FuncOp>("frame"))));
+  }
+}
+
+TEST(Storage, BatchedDestinationsKeepIndependentConsumerScopes) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto a = fresh(graph), b = fresh(graph);
+  auto images = graph.barrier(
+      mlir::ValueRange{a, b},
+      {VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_UNDEFINED},
+      {VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL});
+  auto declaration = graph.declareWorkload(
+      "compute.read", {WorkloadKind::compute, {}, {storageImage()}, {}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(graph.call(*declaration, images[0])));
+  read(graph, images[1]);
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto barrier = images[0].getDefiningOp<BarrierOp>();
+  EXPECT_EQ(barrier.getDestinationScope(0)->getStages(),
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  EXPECT_EQ(barrier.getDestinationScope(0)->getAccess(),
+            VK_ACCESS_SHADER_READ_BIT);
+  EXPECT_EQ(barrier.getDestinationScope(1)->getStages(),
+            VK_PIPELINE_STAGE_TRANSFER_BIT);
+  EXPECT_EQ(barrier.getDestinationScope(1)->getAccess(),
+            VK_ACCESS_TRANSFER_READ_BIT);
+  expectStableBarrierPlan(graph);
+}
+
+TEST(Storage, TransferDestinationsIncludeOnlyTheirActualAccess) {
+  for (bool blit : {false, true}) {
+    mlir::MLIRContext context;
+    GraphBuilder graph(context);
+    auto image = write(graph, fresh(graph));
+    auto output = blit ? graph.resizeImage(image, graph.extent({8, 8, 1}))
+                       : graph.copyImage(image, fresh(graph));
+    ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"image", output}})));
+    ASSERT_TRUE(mlir::succeeded(plan(graph)));
+    mlir::Operation *transfer =
+        blit ? (*graph.entry().getOps<BlitImageOp>().begin()).getOperation()
+             : (*graph.entry().getOps<CopyImageOp>().begin()).getOperation();
+    for (unsigned i = 0; i != 2; ++i) {
+      auto barrier = transfer->getOperand(i).getDefiningOp<BarrierOp>();
+      ASSERT_TRUE(barrier);
+      EXPECT_EQ(barrier.getDestinationScope()->getStages(),
+                VK_PIPELINE_STAGE_TRANSFER_BIT);
+      EXPECT_EQ(barrier.getDestinationScope()->getAccess(),
+                i == 0 ? VK_ACCESS_TRANSFER_READ_BIT
+                       : VK_ACCESS_TRANSFER_WRITE_BIT);
+    }
+    ASSERT_TRUE(mlir::succeeded(combine(graph)));
+    expectStableBarrierPlan(graph);
+  }
 }
 
 TEST(Storage, CompatibleRepeatedReadOnlyViewsShareOneStorage) {

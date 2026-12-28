@@ -16,13 +16,16 @@ module attributes {imvk.ir_version = 2 : i32} {
   // CHECK: imvk.make_image
   // CHECK-SAME: imvk.storage_roots = array<i64: 0>
   // CHECK: imvk.barrier
+  // CHECK-SAME: destination_scopes = [#imvk.access<2048, 96, 0, 1>]
   // CHECK: imvk.compute_pass @writer
   // CHECK: imvk.clone_image
   // CHECK-SAME: imvk.storage_roots = array<i64: 1>
   // CHECK: imvk.barrier
+  // CHECK-SAME: destination_scopes = [#imvk.access<4096, 2048, 0, 6>, #imvk.access<4096, 4096, 0, 7>]
   // CHECK-SAME: -> (!imvk.image, !imvk.image)
   // CHECK: imvk.copy_image
   // CHECK: imvk.barrier
+  // CHECK-SAME: destination_scopes = [#imvk.access<2048, 96, 0, 1>]
   // CHECK: imvk.compute_pass @writer
   // CHECK: return
   func.func @frame() -> (!imvk.image {imvk.export_name = "old"}, !imvk.image {imvk.export_name = "new"}) attributes {imvk.entry} {
@@ -40,6 +43,7 @@ module attributes {imvk.ir_version = 2 : i32} {
   // CHECK-NOT: imvk.barrier
   // CHECK: imvk.make_image
   // CHECK: imvk.barrier
+  // CHECK-SAME: destination_scopes = [#imvk.access<8192, 0, 0, 1>, #imvk.access<8192, 0, 0, 1>]
   // CHECK-SAME: old_layouts = array<i32: 0, 0>
   // CHECK-SAME: -> (!imvk.image, !imvk.image)
   // CHECK-NOT: imvk.barrier
