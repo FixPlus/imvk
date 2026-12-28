@@ -663,7 +663,7 @@ bool GraphDebugUI::drawPanels(GraphEditorUI &ui, ed::EditorContext *editor,
               focusSource = false;
             }
             ed::End();
-            ui.drawPinTooltip();
+            ui.drawTooltips();
             ed::SetCurrentEditor(nullptr);
             ImGui::EndTabItem();
           }

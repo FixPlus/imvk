@@ -40,7 +40,7 @@ public:
   bool draw();
   // Called after ed::End(), before clearing the current editor, in screen
   // space.
-  void drawPinTooltip();
+  void drawTooltips();
   void untangle() {
     positioned.clear();
     navigate = true;
@@ -70,6 +70,11 @@ private:
     bool requested = false;
     std::array<char, 128> filter{};
   };
+  struct OutputEdit {
+    std::string source;
+    std::vector<char> buffer;
+    bool invalid = false;
+  };
   ir::editor::GraphDraft &draft;
   const Choices &choices;
   // One monotonically allocated namespace: node-editor hashes raw handles
@@ -83,8 +88,9 @@ private:
   std::map<uintptr_t, LinkKey> reverseLinks;
   std::set<EditorID> positioned;
   std::map<EditorID, Popup> popups;
+  std::map<uintptr_t, OutputEdit> outputEdits;
   ImVec2 createPosition{};
-  bool navigate = true, edited = false;
+  bool navigate = true, edited = false, outputNameHovered = false;
   EditorID diagnosticNode = 0;
   std::optional<unsigned> diagnosticOperand;
   std::optional<ir::editor::DraftPin> draggedOutput;
@@ -100,6 +106,8 @@ private:
   std::string pinLabel(const ir::editor::DraftNode &node, bool output,
                        unsigned index) const;
   void widget(ir::editor::DraftNode &node, float width);
+  void returnInput(const ir::editor::DraftNode &node, unsigned index,
+                   float width);
   void popup(ir::editor::DraftNode &node);
   void drawNode(const ir::editor::DraftNode &node);
   void layout();

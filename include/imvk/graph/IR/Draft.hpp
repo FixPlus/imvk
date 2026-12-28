@@ -51,6 +51,11 @@ public:
   EditorID append(mlir::Operation &prototype);
   mlir::LogicalResult addDeclaration(ExternOp declaration);
   mlir::FailureOr<WorkloadContract> contract(llvm::StringRef name) const;
+  llvm::StringRef outputName(unsigned index) const;
+  // Names must be unique and nonempty. Invalid edits leave the draft unchanged.
+  bool renameOutput(unsigned index, llvm::StringRef name);
+  std::optional<unsigned> presentedOutput() const;
+  bool setPresentedOutput(std::optional<unsigned> index);
   // A variadic node also accepts operand == inputs.size() to append an input.
   bool connect(EditorID consumer, unsigned operand, DraftPin producer);
   // Variadic inputs are removed; fixed inputs remain as disconnected ports.

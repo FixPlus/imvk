@@ -171,6 +171,8 @@ mlir::Type GraphEditorUI::previewInputType(const DraftNode &node) const {
 }
 std::string GraphEditorUI::pinLabel(const DraftNode &node, bool output,
                                     unsigned index) const {
+  if (!output && node.variadicInputType() && index < node.inputs.size())
+    return draft.outputName(index).str();
   std::optional<ir::WorkloadContract> contract;
   if (auto symbol = mlir::dyn_cast_or_null<mlir::FlatSymbolRefAttr>(
           node.attributes.get("callee"))) {
@@ -183,7 +185,11 @@ std::string GraphEditorUI::pinLabel(const DraftNode &node, bool output,
                                        : node.operandTypes.size(),
                                 contract ? &*contract : nullptr);
 }
-void GraphEditorUI::drawPinTooltip() {
+void GraphEditorUI::drawTooltips() {
+  if (outputNameHovered) {
+    ImGui::SetTooltip("Export name. Press Enter or leave the field to save.");
+    return;
+  }
   auto found = reversePins.find(ed::GetHoveredPin().Get());
   if (found == reversePins.end())
     return;
@@ -216,7 +222,13 @@ bool GraphEditorUI::focus(EditorID id) {
 }
 void GraphEditorUI::widget(DraftNode &node, float width) {
   mlir::Builder builder(draft.context());
-  if (node.is<mlir::arith::ConstantOp>()) {
+  if (node.variadicInputType()) {
+    if (ImGui::RadioButton("No presentation", !draft.presentedOutput()) &&
+        draft.presentedOutput()) {
+      draft.setPresentedOutput(std::nullopt);
+      edited = true;
+    }
+  } else if (node.is<mlir::arith::ConstantOp>()) {
     auto attribute = node.attributes.get("value");
     if (auto integer = mlir::dyn_cast<mlir::IntegerAttr>(attribute)) {
       uint64_t value = integer.getValue().getZExtValue();
@@ -271,6 +283,67 @@ void GraphEditorUI::widget(DraftNode &node, float width) {
       ImGui::PopID();
     }
   }
+}
+void GraphEditorUI::returnInput(const DraftNode &node, unsigned index,
+                                float width) {
+  auto handle = pin(node.id, false, index);
+  auto name = draft.outputName(index);
+  auto &state = outputEdits[handle];
+  if (state.buffer.empty() || state.source != name) {
+    state.source = name.str();
+    state.buffer.assign(name.begin(), name.end());
+    state.buffer.resize((std::max)(size_t{128}, name.size() + 1), '\0');
+    state.invalid = false;
+  }
+  auto start = ImGui::GetCursorPos();
+  ImGui::SetCursorPosY(start.y + ImGui::GetStyle().FramePadding.y);
+  ed::BeginPin(ed::PinId(handle), ed::PinKind::Input);
+  ed::PinPivotAlignment(ImVec2(0, .5F));
+  ed::PinPivotSize(ImVec2(0, 0));
+  drawPinIcon(pinIconStyle(node.operandTypes[index]),
+              node.inputs[index].has_value(), pinError(node.id, false, index));
+  ed::EndPin();
+  auto spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+  auto radioWidth =
+      ImGui::GetFrameHeight() + spacing + ImGui::CalcTextSize("Present").x;
+  ImGui::SetCursorPos(ImVec2(start.x + iconSize() + spacing, start.y));
+  ImGui::PushID(reinterpret_cast<void *>(handle));
+  ImGui::SetNextItemWidth(width - iconSize() - spacing * 2 - radioWidth);
+  if (state.invalid)
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(105, 35, 35, 255));
+  auto resize = [](ImGuiInputTextCallbackData *data) {
+    auto &buffer = *static_cast<std::vector<char> *>(data->UserData);
+    buffer.resize(data->BufSize);
+    data->Buf = buffer.data();
+    return 0;
+  };
+  bool accepted = ImGui::InputTextWithHint(
+      "##OutputName", "Output name", state.buffer.data(), state.buffer.size(),
+      ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize,
+      resize, &state.buffer);
+  if (state.invalid)
+    ImGui::PopStyleColor();
+  if (accepted || ImGui::IsItemDeactivatedAfterEdit()) {
+    llvm::StringRef candidate(state.buffer.data());
+    state.invalid = !draft.renameOutput(index, candidate);
+    if (!state.invalid && candidate != name) {
+      state.source = candidate.str();
+      edited = true;
+    }
+  }
+  // Only test hover in canvas space. Render the tooltip after ed::End(), when
+  // ImGui's mouse position, clipping and viewport are back in screen space.
+  outputNameHovered |= ImGui::IsItemHovered();
+  ImGui::SameLine(0, spacing);
+  if (ImGui::RadioButton("Present", draft.presentedOutput() == index) &&
+      draft.presentedOutput() != index) {
+    draft.setPresentedOutput(index);
+    edited = true;
+  }
+  if (state.invalid)
+    ImGui::TextColored(ImVec4(1, .35F, .35F, 1),
+                       "Use a unique, nonempty name.");
+  ImGui::PopID();
 }
 void GraphEditorUI::popup(DraftNode &node) {
   auto found = popups.find(node.id);
@@ -392,7 +465,7 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
   float width = ImGui::CalcTextSize(title.c_str()).x;
   bool hasWidget = node.is<mlir::arith::ConstantOp>() ||
                    isFormatConstant(node) || node.is<ir::BarrierOp>() ||
-                   node.attributes.get("callee");
+                   node.attributes.get("callee") || node.variadicInputType();
   if (hasWidget)
     width = (std::max)(width, ImGui::GetFontSize() * 20);
   if (isFormatConstant(node)) {
@@ -417,6 +490,8 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
   auto rows = (std::max)(inputs.size(), outputs.size());
   for (size_t i = 0; i < rows; ++i) {
     float in = i < inputs.size() ? graphPinWidth(inputs[i]) : 0;
+    if (node.variadicInputType() && i < node.inputs.size())
+      in = ImGui::GetFontSize() * 20;
     float out = i < outputs.size() ? graphPinWidth(outputs[i]) : 0;
     width = (std::max)(width,
                        in + out + (in && out ? ImGui::GetFontSize() * 2 : 0));
@@ -440,7 +515,10 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
   widget(*draft.find(node.id), width);
   for (unsigned i = 0; i < rows; ++i) {
     float y = ImGui::GetCursorPosY();
-    if (i < inputs.size()) {
+    if (i < node.inputs.size() && node.variadicInputType()) {
+      ImGui::SetCursorPosX(origin);
+      returnInput(node, i, width);
+    } else if (i < inputs.size()) {
       ImGui::SetCursorPosX(origin);
       ed::BeginPin(ed::PinId(pin(node.id, false, i)), ed::PinKind::Input);
       ed::PinPivotAlignment(ImVec2(0, .5F));
@@ -515,6 +593,7 @@ void GraphEditorUI::place(EditorID id) {
 }
 bool GraphEditorUI::draw() {
   edited = false;
+  outputNameHovered = false;
   {
     Suspended suspended;
     std::erase_if(popups, [&](const auto &entry) {
@@ -655,6 +734,9 @@ void GraphEditorUI::links() {
 }
 void GraphEditorUI::disconnect(EditorID node, unsigned index) {
   bool variadic = draft.find(node)->variadicInputType() != nullptr;
+  if (variadic)
+    if (auto found = pins.find({node, false, index}); found != pins.end())
+      outputEdits.erase(found->second);
   draft.disconnect(node, index);
   if (!variadic)
     return;
