@@ -5,6 +5,13 @@
 
 namespace imvk {
 
+struct GraphicsEngine::SwapchainInitialization {
+  explicit SwapchainInitialization(GraphicsEngine &engine)
+      : commands(engine.commandPool()), ready(engine.context().device()) {}
+  vkw::PrimaryCommandBuffer commands;
+  vkw::Semaphore ready;
+};
+
 vkw::Semaphore SSemaphoreImpl::constructOne(FramedEngine &engine,
                                             unsigned image) {
   return vkw::Semaphore(engine.context().device());
@@ -24,7 +31,14 @@ GraphicsEngine::GraphicsEngine(Context &context,
       m_renderComplete(CI.swapchainFactory ? SSemaphore{*this, m_swapchain}
                                            : SSemaphore{nullptr}),
       m_presentComplete(CI.swapchainFactory ? Semaphore{*this}
-                                            : Semaphore{nullptr}) {}
+                                            : Semaphore{nullptr}) {
+  if (m_swapchainFactory) {
+    m_swapchainInitialization.reserve(getFIFCount());
+    for (unsigned i = 0; i < getFIFCount(); ++i)
+      m_swapchainInitialization.push_back(
+          std::make_unique<SwapchainInitialization>(*this));
+  }
+}
 
 bool GraphicsEngine::m_aquireSwapchainImage(const Frame &frame) {
   if (m_needToRecreateSwapchain && !m_surface_minimized()) {
@@ -38,11 +52,11 @@ bool GraphicsEngine::m_aquireSwapchainImage(const Frame &frame) {
   auto status =
       m_swapchain.get().acquireNextImage(m_presentComplete->use(frame),
                                          /* timeout in milliseconds*/ 1000);
-  if (status == vkw::SwapChain::AcquireStatus::TIMEOUT) {
+  if (status == vkw::SwapChain::AcquireStatus::TIMEOUT ||
+      status == vkw::SwapChain::AcquireStatus::NOT_READY) {
     return false;
   }
-  if (status == vkw::SwapChain::AcquireStatus::OUT_OF_DATE ||
-      status == vkw::SwapChain::AcquireStatus::SUBOPTIMAL) {
+  if (status == vkw::SwapChain::AcquireStatus::OUT_OF_DATE) {
     flush();
     if (!m_surface_minimized()) {
       m_swapchain->destroy(/* immediate*/ true);
@@ -51,7 +65,50 @@ bool GraphicsEngine::m_aquireSwapchainImage(const Frame &frame) {
 
     return false;
   }
+  // SUBOPTIMAL still acquires an image and signals the semaphore. Consume it
+  // normally, then recreate on the next frame instead of abandoning the signal.
+  if (status == vkw::SwapChain::AcquireStatus::SUBOPTIMAL)
+    m_needToRecreateSwapchain = true;
   return true;
+}
+
+const vkw::Semaphore &
+GraphicsEngine::m_prepareSwapchainImage(const Frame &frame) {
+  const auto &acquired = m_presentComplete->use(frame);
+  auto &swapchain = m_swapchain.get();
+  auto index = swapchain.currentImage();
+  if (m_initializedSwapchainImages[index])
+    return acquired;
+
+  auto &initialization = *m_swapchainInitialization[frame.id()];
+  {
+    vkw::BufferRecorder recorder{initialization.commands,
+                                 VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    VkImageMemoryBarrier barrier{.sType =
+                                     VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex =
+        VK_QUEUE_FAMILY_IGNORED;
+    const auto &image = swapchain.images()[index];
+    barrier.image = image;
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0,
+                                image.fullInfo().arrayLayers};
+    auto transfer = recorder.beginTransferPass();
+    transfer.imageMemoryBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                                std::array{barrier});
+  }
+  vkw::SubmitInfo initialize;
+  initialize.addWaitCondition(acquired, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+  initialize.addCommands(initialization.commands);
+  initialize.addSignalTo(initialization.ready);
+  queue().acquire().get().submit(initialize);
+  m_initializedSwapchainImages[index] = true;
+  // The frame submission consumes this signal, even if its recorder throws.
+  // Its fence also protects these per-frame initialization resources from
+  // reuse.
+  return initialization.ready;
 }
 
 bool GraphicsEngine::m_surface_minimized() {
@@ -62,7 +119,10 @@ bool GraphicsEngine::m_surface_minimized() {
   return extents.width == 0 || extents.height == 0;
 }
 
-GraphicsEngine::~GraphicsEngine() = default;
+GraphicsEngine::~GraphicsEngine() {
+  if (m_swapchainFactory)
+    flush();
+}
 
 void GraphicsEngine::postSubmit(const Frame &frame) {
   if (!m_swapchainFactory)

@@ -71,6 +71,15 @@ if(IMVK_BUILD_GPU_TESTS)
                   TEST_PREFIX "imvk.gpu." TEST_LIST cases)
   set_tests_properties(${cases} PROPERTIES LABELS "gpu;validation" TIMEOUT 60
     ENVIRONMENT "VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT")
+  if(IMVK_BUILD_TOOLS)
+    add_executable(imvk_presentation_tests examples/Presentation.cpp)
+    target_link_libraries(imvk_presentation_tests PRIVATE imvk_utils GTest::gtest_main)
+    imvk_apply_developer_checks(imvk_presentation_tests)
+    gtest_add_tests(TARGET imvk_presentation_tests SOURCES examples/Presentation.cpp
+      TEST_PREFIX "imvk.presentation." TEST_LIST presentation_cases)
+    set_tests_properties(${presentation_cases} PROPERTIES LABELS "gpu;validation;presentation" TIMEOUT 60
+      ENVIRONMENT "VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT")
+  endif()
 endif()
 
 set_tests_properties(

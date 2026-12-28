@@ -45,8 +45,8 @@ public:
   virtual ~SwapchainFactory() = default;
 };
 
-/// @brief Thin wrapper over vkw::SwapChain that creates image views for
-/// swapchain images and transits image layout to present_src.
+/// @brief Thin wrapper over vkw::SwapChain. The graphics engine initializes
+/// each image's present layout after its first acquisition.
 class SwapchainImpl final
     : public FONode<vkw::SwapChain, fon_type::cow, SwapchainImpl> {
 public:
