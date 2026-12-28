@@ -54,8 +54,8 @@ mlir::LogicalResult verifyEntry(mlir::func::FuncOp entry) {
                   MakeImageOp, CloneImageOp, CopyImageOp, BlitImageOp,
                   BarrierOp, ImageExtentOp, ImageKindOp, ImageFormatOp,
                   ImageLayersOp, ImageMipsOp, HostCallOp, RenderPassOp,
-                  ComputePassOp, CommandCallOp, PresentOp,
-                  mlir::func::ReturnOp>(operation);
+                  ComputePassOp, CommandCallOp, mlir::func::ReturnOp>(
+            operation);
     if (auto constant = mlir::dyn_cast<mlir::arith::ConstantOp>(operation))
       supported = supportedConstant(constant);
     if (mlir::isa<mlir::arith::DivUIOp, mlir::arith::MaxUIOp>(operation))
@@ -106,7 +106,7 @@ mlir::LogicalResult verifyEntry(mlir::func::FuncOp entry) {
           (*resources)[*storageId(operand.get())].presented)
         return operation.emitOpError(
             "descriptor images must use regular offscreen storage");
-      if (mlir::isa<PresentOp>(operation)) {
+      if (isPresentedOperand(operand)) {
         if ((kind && *kind != 2) || (layers && *layers != 1) ||
             (constantUnsigned(metadata.mips) &&
              *constantUnsigned(metadata.mips) != 1))

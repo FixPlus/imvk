@@ -16,6 +16,7 @@ struct ExtentValue {
 struct NamedOutput {
   llvm::StringRef name;
   mlir::Value image;
+  bool presented = false;
 };
 
 // Owns ordinary MLIR operations, not a second graph representation. The caller
@@ -52,7 +53,6 @@ public:
   mlir::Value assumeCompatibleExtents(mlir::Value image);
   mlir::Value barrier(mlir::Value image, uint32_t oldLayout,
                       uint32_t newLayout);
-  void present(mlir::Value image);
 
   mlir::FailureOr<ExternOp> declareWorkload(llvm::StringRef name,
                                             const WorkloadContract &contract);

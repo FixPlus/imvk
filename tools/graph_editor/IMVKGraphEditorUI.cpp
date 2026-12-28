@@ -656,11 +656,6 @@ void GraphEditorUI::createMenu() {
   if (ImGui::MenuItem("Barrier"))
     append(prototype.barrier(image, VK_IMAGE_LAYOUT_GENERAL,
                              VK_IMAGE_LAYOUT_GENERAL));
-  if (ImGui::MenuItem("Present")) {
-    prototype.present(image);
-    auto operation = *prototype.entry().getOps<ir::PresentOp>().begin();
-    place(draft.append(*operation.getOperation()));
-  }
   if (ImGui::BeginMenu("Image metadata")) {
     if (ImGui::MenuItem("Extent"))
       append(prototype.imageExtent(image).components);

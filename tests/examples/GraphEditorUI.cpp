@@ -131,8 +131,7 @@ protected:
     auto image = source.makeImage(extent, format);
     source.imageExtent(image);
     source.cloneImage(image);
-    source.present(image);
-    ASSERT_TRUE(mlir::succeeded(source.setOutputs({{"color", image}})));
+    ASSERT_TRUE(mlir::succeeded(source.setOutputs({{"color", image, true}})));
     ir::WorkloadContract contract{
         ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}};
     choices.emplace("host.alpha", contract);

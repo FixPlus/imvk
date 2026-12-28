@@ -141,8 +141,11 @@ struct StoragePlanner {
     return mlir::success();
   }
   void isolatePresentationDescriptors() {
-    for (auto present : entry.getOps<PresentOp>()) {
-      auto image = present.getImage();
+    auto *returned = entry.getBody().front().getTerminator();
+    for (auto &operand : returned->getOpOperands()) {
+      if (!isPresentedOperand(operand))
+        continue;
+      auto image = operand.get();
       auto id = ids.lookup(image);
       bool descriptor = false;
       for (auto &operation : entry.getBody().front())
@@ -153,15 +156,15 @@ struct StoragePlanner {
             descriptor = true;
       if (!descriptor)
         continue;
-      rewriter.setInsertionPoint(present);
-      auto clone = rewriter.create<CloneImageOp>(present.getLoc(),
+      rewriter.setInsertionPoint(returned);
+      auto clone = rewriter.create<CloneImageOp>(returned->getLoc(),
                                                  image.getType(), image);
       auto newId = addRoot(clone);
-      auto copy = rewriter.create<CopyImageOp>(present.getLoc(),
+      auto copy = rewriter.create<CopyImageOp>(returned->getLoc(),
                                                image.getType(), image, clone);
       bind(copy, newId);
       storages[newId].defined = storages[id].defined;
-      present.getImageMutable().assign(copy);
+      operand.set(copy);
     }
   }
   void annotate() {
@@ -189,7 +192,7 @@ struct StoragePlanner {
           if (access.view != ViewType::any &&
               !llvm::is_contained(storage.views, access.view))
             storage.views.push_back(access.view);
-          if (mlir::isa<PresentOp>(operation))
+          if (isPresentedOperand(operand))
             storage.presented = true;
         }
     }

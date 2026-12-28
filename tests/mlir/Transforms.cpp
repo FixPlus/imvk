@@ -228,7 +228,7 @@ TEST(Conversions, PresentationRepairsColorAndKindContractsAndIsIdempotent) {
     mlir::MLIRContext context;
     GraphBuilder graph(context);
     auto source = definedImage(graph, format, graph.extent({16, 1, 1}));
-    graph.present(source);
+    ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"display", source, true}})));
     mlir::ScopedDiagnosticHandler handler(
         &context, [](mlir::Diagnostic &) { return mlir::success(); });
     const bool convertible = format != 41u && format != 126u;
@@ -238,8 +238,9 @@ TEST(Conversions, PresentationRepairsColorAndKindContractsAndIsIdempotent) {
       continue; // integer/depth cannot blit to UNORM color
     ASSERT_TRUE(
         mlir::succeeded(run(graph, createInsertImageKindConversionsPass())));
-    auto present = *graph.entry().getOps<PresentOp>().begin();
-    auto image = present.getImage();
+    auto present = mlir::cast<mlir::func::ReturnOp>(
+        graph.entry().getBody().front().getTerminator());
+    auto image = present.getOperand(0);
     auto metadata = imageMetadata(image);
     auto resultFormat = constantFormat(metadata.format);
     ASSERT_TRUE(resultFormat);
@@ -254,7 +255,7 @@ TEST(Conversions, PresentationRepairsColorAndKindContractsAndIsIdempotent) {
         mlir::succeeded(run(graph, createInsertFormatConversionsPass())));
     ASSERT_TRUE(
         mlir::succeeded(run(graph, createInsertImageKindConversionsPass())));
-    EXPECT_EQ(present.getImage(), image);
+    EXPECT_EQ(present.getOperand(0), image);
   }
 }
 

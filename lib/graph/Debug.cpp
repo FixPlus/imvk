@@ -204,8 +204,6 @@ std::string pinLabel(llvm::StringRef operation, bool output, unsigned index,
         operation == "imvk.assume_compatible_format" ||
         operation == "imvk.assume_compatible_extents")
       return "Image";
-    if (operation == "imvk.present")
-      return "Presented image";
     if (operation == "func.return")
       return pinCount == 1 ? "Output" : "Output " + std::to_string(index);
     if (operation == "arith.divui")

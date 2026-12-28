@@ -61,7 +61,7 @@ Runtime::Runtime(const MaterializationEnvironment &environment,
                   .getValue()
                   .str(),
               value);
-      } else if (!mlir::isa<ir::PresentOp>(operation))
+      } else
         addHostOperation(operation);
     } catch (const std::exception &error) {
       auto *typed = dynamic_cast<const MaterializationError *>(&error);

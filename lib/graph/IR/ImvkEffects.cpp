@@ -43,7 +43,7 @@ void imageEffects(mlir::Operation *operation, Effects &effects) {
       continue;
     auto access = imageOperandAccess(operand);
     bool barrier = mlir::isa<BarrierOp>(operation);
-    if (access.use.access || barrier || mlir::isa<PresentOp>(operation))
+    if (access.use.access || barrier)
       effects.emplace_back(mlir::MemoryEffects::Read::get(), root,
                            ImageStorageResource::get());
     if (access.updatedResult || barrier)
@@ -79,11 +79,4 @@ IMVK_COMMAND_EFFECTS(RenderPassOp)
 IMVK_COMMAND_EFFECTS(ComputePassOp)
 IMVK_COMMAND_EFFECTS(CommandCallOp)
 #undef IMVK_COMMAND_EFFECTS
-void PresentOp::getEffects(Effects &effects) {
-  effects.emplace_back(mlir::MemoryEffects::Write::get(),
-                       CommandResource::get());
-  effects.emplace_back(mlir::MemoryEffects::Read::get(),
-                       RuntimeResource::get());
-  imageEffects(*this, effects);
-}
 } // namespace imvk::ir

@@ -129,9 +129,8 @@ TEST(EditorDraft, NewComputePassesCanBeInsertedBeforeExistingEffects) {
   ASSERT_TRUE(mlir::succeeded(rendered));
   auto shuffled = source.call(*shuffle, *rendered);
   ASSERT_TRUE(mlir::succeeded(shuffled));
-  source.present(source.assumeCompatibleFormat(shuffled->front()));
-  ASSERT_TRUE(
-      mlir::succeeded(source.setOutputs({{"color", shuffled->front()}})));
+  ASSERT_TRUE(mlir::succeeded(source.setOutputs(
+      {{"color", source.assumeCompatibleFormat(shuffled->front()), true}})));
   GraphDraft draft(source.module());
   auto *original = shuffled->front().getDefiningOp();
   EditorID originalID = 0;

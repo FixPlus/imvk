@@ -235,9 +235,9 @@ TEST(GraphDebug, ExternalAndDynamicImagesAreNotCountedAsKnownOwnedMemory) {
   mlir::MLIRContext context;
   ir::GraphBuilder builder(context);
   auto image = builder.makeImage(builder.screenExtent(), builder.format(37));
-  builder.present(image);
   auto dynamic = builder.makeImage(builder.screenExtent(), builder.format(37));
-  ASSERT_TRUE(mlir::succeeded(builder.setOutputs({{"dynamic", dynamic}})));
+  ASSERT_TRUE(mlir::succeeded(
+      builder.setOutputs({{"display", image, true}, {"dynamic", dynamic}})));
   auto compiled = graph::compile(builder.module());
   ASSERT_TRUE(mlir::succeeded(compiled));
   auto data = inspect(compiled->module());

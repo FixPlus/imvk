@@ -176,12 +176,13 @@ struct GraphEditor::Impl {
     auto entry = module.lookupSymbol<mlir::func::FuncOp>(draft.entryName());
     auto returned = mlir::cast<mlir::func::ReturnOp>(
         entry.getBody().front().getTerminator());
-    ir::PresentOp present;
-    for (auto operation : entry.getOps<ir::PresentOp>())
-      present = operation;
-    mlir::Value preview = present                     ? present.getImage()
-                          : returned.getNumOperands() ? returned.getOperand(0)
-                                                      : mlir::Value{};
+    std::optional<unsigned> presented;
+    for (auto &operand : returned->getOpOperands())
+      if (ir::isPresentedOperand(operand))
+        presented = operand.getOperandNumber();
+    mlir::Value preview = returned.getNumOperands()
+                              ? returned.getOperand(presented.value_or(0))
+                              : mlir::Value{};
     auto &scene = preview ? guiPreview : guiEmpty;
     auto external = declaration(
         module, preview ? "scene.graph_gui" : "scene.graph_gui_empty",
@@ -190,9 +191,8 @@ struct GraphEditor::Impl {
         module, "surface.format",
         {ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}});
     mlir::OpBuilder builder(module.getContext());
-    builder.setInsertionPoint(present ? present.getOperation()
-                                      : returned.getOperation());
-    auto location = present ? present.getLoc() : returned.getLoc();
+    builder.setInsertionPoint(returned);
+    auto location = returned.getLoc();
     auto components = builder.create<ir::ScreenExtentOp>(
         location, mlir::VectorType::get({3}, builder.getI32Type()));
     auto kind = builder.create<mlir::arith::ConstantIntOp>(location, 2, 32);
@@ -213,10 +213,28 @@ struct GraphEditor::Impl {
     auto result = call(builder, location, external, operands)->getResult(0);
     auto shown = builder.create<ir::AssumeCompatibleFormatOp>(
         location, result.getType(), result);
-    if (present)
-      present->setOperand(0, shown);
-    else
-      builder.create<ir::PresentOp>(location, shown);
+    if (presented)
+      returned->setOperand(*presented, shown);
+    else {
+      // Preserve named preview/readback results and append the editor display.
+      auto index = entry.getNumResults();
+      std::string name = "editor.display";
+      for (unsigned suffix = 0;
+           llvm::any_of(llvm::seq(0u, index), [&](unsigned i) {
+             return entry
+                        .getResultAttrOfType<mlir::StringAttr>(
+                            i, "imvk.export_name")
+                        .getValue() == name;
+           });)
+        name = "editor.display." + std::to_string(++suffix);
+      auto attrs = builder.getDictionaryAttr(
+          {builder.getNamedAttr("imvk.export_name",
+                                builder.getStringAttr(name)),
+           builder.getNamedAttr("imvk.presented", builder.getUnitAttr())});
+      if (mlir::failed(entry.insertResult(index, shown.getType(), attrs)))
+        throw std::runtime_error("could not append the editor display result");
+      returned->insertOperands(returned.getNumOperands(), shown.getResult());
+    }
   }
   void prepareRecovery() {
     // Keep diagnostics editable even if a dynamic resource/callback fails
@@ -478,7 +496,7 @@ struct GraphEditor::Impl {
   void validationEdit(unsigned step) {
     if (step == 0) {
       for (const auto &node : draft.nodes())
-        if (node.is<ir::PresentOp>()) {
+        if (node.is<mlir::func::ReturnOp>() && !node.inputs.empty()) {
           validationDisconnected = std::pair{node.id, *node.inputs[0]};
           draft.disconnect(node.id, 0);
           requested = true;

@@ -26,7 +26,7 @@ static ImageOperandAccess rawImageOperandAccess(mlir::OpOperand &operand) {
             ViewType::any,
             false};
   }
-  if (mlir::isa<PresentOp>(operation))
+  if (isPresentedOperand(operand))
     return {{VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_ACCESS_MEMORY_READ_BIT, 0,
              VK_IMAGE_LAYOUT_PRESENT_SRC_KHR},
             {},
@@ -88,8 +88,7 @@ bool hasLaterImageUse(mlir::Value image, mlir::Operation *writer) {
     auto *user = use.getOwner();
     if (user == writer || !readsImageContents(use))
       continue;
-    if (mlir::isa<PresentOp>(user) || user->getBlock() != writer->getBlock() ||
-        writer->isBeforeInBlock(user))
+    if (user->getBlock() != writer->getBlock() || writer->isBeforeInBlock(user))
       return true;
   }
   return false;
@@ -261,7 +260,7 @@ mlir::LogicalResult verifyStoragePlan(mlir::func::FuncOp entry) {
         if (access.view != ViewType::any &&
             !llvm::is_contained(views[*id], access.view))
           views[*id].push_back(access.view);
-        if (mlir::isa<PresentOp>(operation))
+        if (isPresentedOperand(operand))
           presented[*id] = true;
       }
   }
