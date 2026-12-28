@@ -137,34 +137,46 @@ mlir::LogicalResult planBarriers(mlir::func::FuncOp entry) {
       return mlir::failure();
     rewriter.setInsertionPoint(operation);
     auto barrier = rewriter.create<BarrierOp>(
-        operation->getLoc(), operand.get().getType(), operand.get(),
-        rewriter.getI32IntegerAttr(state.layout),
-        rewriter.getI32IntegerAttr(destination),
-        encode(rewriter, sourceScope(state)),
-        encode(rewriter, destinationScope(destination)));
+        operation->getLoc(), mlir::TypeRange{operand.get().getType()},
+        mlir::ValueRange{operand.get()},
+        rewriter.getDenseI32ArrayAttr({static_cast<int32_t>(state.layout)}),
+        rewriter.getDenseI32ArrayAttr({static_cast<int32_t>(destination)}),
+        rewriter.getArrayAttr({encode(rewriter, sourceScope(state))}),
+        rewriter.getArrayAttr(
+            {encode(rewriter, destinationScope(destination))}));
     barrier->setAttr("imvk.storage_ids", rewriter.getDenseI64ArrayAttr({id}));
     barrier->setAttr("imvk.storage_roots", rewriter.getDenseI64ArrayAttr({-1}));
-    rewriter.modifyOpInPlace(operation, [&] { operand.set(barrier); });
+    rewriter.modifyOpInPlace(operation,
+                             [&] { operand.set(barrier.getResult(0)); });
     state = transitioned(destination);
     return mlir::success();
   };
   for (auto &operation : llvm::make_early_inc_range(entry.getBody().front())) {
     if (auto barrier = mlir::dyn_cast<BarrierOp>(operation)) {
-      auto id = *storageId(barrier.getImage());
-      auto &state = states[id];
-      if (state.layout != barrier.getOldLayout()) {
-        if (mlir::failed(barrierBefore(operation.getOpOperand(0),
-                                       barrier.getOldLayout())))
+      llvm::SmallVector<mlir::Attribute> sources, destinations;
+      llvm::DenseSet<int64_t> ids;
+      for (unsigned i = 0; i < barrier.getNumOperands(); ++i) {
+        auto id = *storageId(barrier.getImages()[i]);
+        if (!ids.insert(id).second)
+          return barrier.emitOpError(
+              "batched images must have distinct storage");
+        auto &state = states[id];
+        if (state.layout != barrier.getOldLayout(i)) {
+          if (mlir::failed(barrierBefore(operation.getOpOperand(i),
+                                         barrier.getOldLayout(i))))
+            return mlir::failure();
+        }
+        if (mlir::failed(checkLayouts(barrier, state.layout,
+                                      barrier.getNewLayout(i),
+                                      (*resources)[id].presented)))
           return mlir::failure();
+        sources.push_back(encode(rewriter, sourceScope(state)));
+        destinations.push_back(
+            encode(rewriter, destinationScope(barrier.getNewLayout(i))));
+        state = transitioned(barrier.getNewLayout(i));
       }
-      if (mlir::failed(checkLayouts(barrier, state.layout,
-                                    barrier.getNewLayout(),
-                                    (*resources)[id].presented)))
-        return mlir::failure();
-      barrier.setSourceScopeAttr(encode(rewriter, sourceScope(state)));
-      barrier.setDestinationScopeAttr(
-          encode(rewriter, destinationScope(barrier.getNewLayout())));
-      state = transitioned(barrier.getNewLayout());
+      barrier.setSourceScopesAttr(rewriter.getArrayAttr(sources));
+      barrier.setDestinationScopesAttr(rewriter.getArrayAttr(destinations));
       continue;
     }
     if (mlir::failed(checkCallLayouts(&operation)))
@@ -211,6 +223,87 @@ struct PlanImageBarriers
       }
   }
 };
+
+// Only adjacent commands may be batched. In particular, two transitions of
+// the same storage must remain ordered even when they use different SSA values.
+struct CombineImageBarriers
+    : mlir::PassWrapper<CombineImageBarriers,
+                        mlir::OperationPass<mlir::ModuleOp>> {
+  MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(CombineImageBarriers)
+  llvm::StringRef getArgument() const override {
+    return "imvk-combine-image-barriers";
+  }
+  llvm::StringRef getDescription() const override {
+    return "Batch adjacent planned barriers over independent image storage";
+  }
+  void runOnOperation() override {
+    for (auto entry : getOperation().getOps<mlir::func::FuncOp>()) {
+      if (!entry->hasAttr("imvk.entry"))
+        continue;
+      if (mlir::failed(verifyBarrierPlan(entry)))
+        return signalPassFailure();
+      BarrierOp previous;
+      mlir::IRRewriter rewriter(entry.getContext());
+      for (auto &operation :
+           llvm::make_early_inc_range(entry.getBody().front())) {
+        auto current = mlir::dyn_cast<BarrierOp>(operation);
+        if (!current) {
+          previous = {};
+          continue;
+        }
+        if (current.getImages().empty()) {
+          rewriter.eraseOp(current);
+          continue;
+        }
+        bool independent = static_cast<bool>(previous);
+        if (previous)
+          for (auto a : previous.getImages())
+            for (auto b : current.getImages())
+              if (*storageId(a) == *storageId(b))
+                independent = false;
+        if (!independent) {
+          previous = current;
+          continue;
+        }
+        llvm::SmallVector<mlir::Value> images(previous.getImages());
+        llvm::append_range(images, current.getImages());
+        auto layouts = [&](bool source) {
+          llvm::SmallVector<int32_t> values(source ? previous.getOldLayouts()
+                                                   : previous.getNewLayouts());
+          llvm::append_range(values, source ? current.getOldLayouts()
+                                            : current.getNewLayouts());
+          return rewriter.getDenseI32ArrayAttr(values);
+        };
+        auto scopes = [&](bool source) {
+          llvm::SmallVector<mlir::Attribute> values(
+              source ? previous.getSourceScopesAttr().getValue()
+                     : previous.getDestinationScopesAttr().getValue());
+          llvm::append_range(
+              values, source ? current.getSourceScopesAttr().getValue()
+                             : current.getDestinationScopesAttr().getValue());
+          return rewriter.getArrayAttr(values);
+        };
+        rewriter.setInsertionPoint(previous);
+        auto merged = rewriter.create<BarrierOp>(
+            rewriter.getFusedLoc({previous.getLoc(), current.getLoc()}),
+            mlir::TypeRange(images), images, layouts(true), layouts(false),
+            scopes(true), scopes(false));
+        llvm::SmallVector<int64_t> ids, roots(images.size(), -1);
+        for (auto image : images)
+          ids.push_back(*storageId(image));
+        merged->setAttr("imvk.storage_ids", rewriter.getDenseI64ArrayAttr(ids));
+        merged->setAttr("imvk.storage_roots",
+                        rewriter.getDenseI64ArrayAttr(roots));
+        auto leftCount = previous.getNumResults();
+        rewriter.replaceOp(previous, merged.getResults().take_front(leftCount));
+        rewriter.replaceOp(current, merged.getResults().drop_front(leftCount));
+        previous = merged;
+      }
+      if (mlir::failed(verifyBarrierPlan(entry)))
+        return signalPassFailure();
+    }
+  }
+};
 } // namespace
 mlir::LogicalResult verifyBarrierPlan(mlir::func::FuncOp entry) {
   if (mlir::failed(verifyStoragePlan(entry)))
@@ -221,19 +314,27 @@ mlir::LogicalResult verifyBarrierPlan(mlir::func::FuncOp entry) {
   llvm::SmallVector<AccessState> states(resources->size());
   for (auto &operation : entry.getBody().front()) {
     if (auto barrier = mlir::dyn_cast<BarrierOp>(operation)) {
-      auto id = *storageId(barrier.getImage());
-      auto &state = states[id];
-      if (barrier.getOldLayout() != state.layout ||
-          !equalScope(barrier.getSourceScopeAttr(), sourceScope(state)) ||
-          !equalScope(barrier.getDestinationScopeAttr(),
-                      destinationScope(barrier.getNewLayout())))
-        return barrier.emitOpError(
-            "planned barrier scopes are missing or stale");
-      if (mlir::failed(checkLayouts(barrier, state.layout,
-                                    barrier.getNewLayout(),
-                                    (*resources)[id].presented)))
-        return mlir::failure();
-      state = transitioned(barrier.getNewLayout());
+      llvm::DenseSet<int64_t> ids;
+      for (unsigned i = 0; i < barrier.getNumOperands(); ++i) {
+        auto id = *storageId(barrier.getImages()[i]);
+        if (!ids.insert(id).second)
+          return barrier.emitOpError(
+              "batched images must have distinct storage");
+        auto &state = states[id];
+        if (barrier.getOldLayout(i) != state.layout ||
+            !equalScope(barrier.getSourceScope(i).value_or(ImageAccessAttr{}),
+                        sourceScope(state)) ||
+            !equalScope(
+                barrier.getDestinationScope(i).value_or(ImageAccessAttr{}),
+                destinationScope(barrier.getNewLayout(i))))
+          return barrier.emitOpError(
+              "planned barrier scopes are missing or stale");
+        if (mlir::failed(checkLayouts(barrier, state.layout,
+                                      barrier.getNewLayout(i),
+                                      (*resources)[id].presented)))
+          return mlir::failure();
+        state = transitioned(barrier.getNewLayout(i));
+      }
       continue;
     }
     if (mlir::failed(checkCallLayouts(&operation)))
@@ -254,7 +355,11 @@ mlir::LogicalResult verifyBarrierPlan(mlir::func::FuncOp entry) {
 std::unique_ptr<mlir::Pass> createPlanImageBarriersPass() {
   return std::make_unique<PlanImageBarriers>();
 }
+std::unique_ptr<mlir::Pass> createCombineImageBarriersPass() {
+  return std::make_unique<CombineImageBarriers>();
+}
 void registerBarrierPasses() {
   mlir::registerPass(createPlanImageBarriersPass);
+  mlir::registerPass(createCombineImageBarriersPass);
 }
 } // namespace imvk::ir

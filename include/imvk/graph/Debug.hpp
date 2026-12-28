@@ -31,6 +31,8 @@ struct Pin {
   std::optional<int64_t> storage;
   ValueKind kind = ValueKind::other;
   std::string type;
+  std::optional<uint32_t> layout;
+  std::optional<ir::ImageAccess> scope;
 };
 struct Edge {
   size_t producer, consumer;

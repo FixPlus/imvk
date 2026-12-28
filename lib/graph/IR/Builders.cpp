@@ -125,10 +125,18 @@ mlir::Value GraphBuilder::assumeCompatibleExtents(mlir::Value image) {
 }
 mlir::Value GraphBuilder::barrier(mlir::Value image, uint32_t oldLayout,
                                   uint32_t newLayout) {
-  return m_builder.create<BarrierOp>(m_location, image.getType(), image,
-                                     m_builder.getI32IntegerAttr(oldLayout),
-                                     m_builder.getI32IntegerAttr(newLayout),
-                                     ImageAccessAttr{}, ImageAccessAttr{});
+  return barrier(mlir::ValueRange{image}, {static_cast<int32_t>(oldLayout)},
+                 {static_cast<int32_t>(newLayout)})[0];
+}
+mlir::ResultRange GraphBuilder::barrier(mlir::ValueRange images,
+                                        llvm::ArrayRef<int32_t> oldLayouts,
+                                        llvm::ArrayRef<int32_t> newLayouts) {
+  return m_builder
+      .create<BarrierOp>(m_location, images.getTypes(), images,
+                         m_builder.getDenseI32ArrayAttr(oldLayouts),
+                         m_builder.getDenseI32ArrayAttr(newLayouts),
+                         mlir::ArrayAttr{}, mlir::ArrayAttr{})
+      .getResults();
 }
 
 mlir::FailureOr<ExternOp>

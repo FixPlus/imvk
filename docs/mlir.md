@@ -314,8 +314,8 @@ on that returned value when using a dynamic swapchain format.
 
 ## Storage and synchronization plans
 
-`imvk-compile` runs the conversion passes, storage planning, barrier planning and
-final materializability verification. The resulting entry has
+`imvk-compile` runs the conversion passes, storage planning, barrier planning,
+barrier combining and final materializability verification. The resulting entry has
 `imvk.plan_stage = "materializable"` and `imvk.planned_version = 1 : i32`.
 `imvk.resource_plan` records allocation IDs, usage, required views and presented
 storage. Per-result `imvk.storage_ids` and `imvk.storage_roots` arrays use -1 for
@@ -339,6 +339,23 @@ conservatively cover all command and host stages with memory read/write access;
 this keeps the existing stage/access model without claiming minimal barriers.
 Explicit user transitions remain in the plan. Memory effects additionally name
 the allocation root through the `imvk.image_storage` resource.
+
+`imvk.barrier` takes variadic image operands and returns one corresponding image
+version per operand. `old_layouts` and `new_layouts` are `array<i32>` attributes
+with one layout per image. Planned `source_scopes` and `destination_scopes` are
+arrays of `#imvk.access` attributes, also indexed by image. Both scope arrays
+are omitted for unresolved requests. To migrate a single-image barrier, wrap
+each former scalar layout and scope in its corresponding array. The existing
+single-image `GraphBuilder::barrier` overload remains available; the batch
+overload accepts an image range and two layout arrays.
+
+`imvk-combine-image-barriers` runs after barrier planning. It combines adjacent
+barriers only when every image has distinct planned storage, preserving layout,
+scope and result mappings. It does not move barriers across other operations or
+combine ordered transitions of aliased storage. Empty batches are removed.
+Vulkan records each resulting batch with one image memory barrier command;
+pipeline stage masks are the union of the per-image scopes. Barrier pin tooltips
+show the source or destination image state using semantic Vulkan enum names.
 
 Storage and barrier passes verify and reuse intact planned input. They reject
 partial mappings, changed scopes, lost dependencies, conflicting aliases and

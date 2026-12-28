@@ -14,6 +14,7 @@
 #include <limits>
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <mlir/IR/Diagnostics.h>
+#include <vulkan/vulkan_core.h>
 
 namespace ed = ax::NodeEditor;
 namespace detail = ax::NodeEditor::Detail;
@@ -280,6 +281,29 @@ protected:
   void hover(ImVec2 point) {
     ImGui::GetIO().AddMousePosEvent(point.x, point.y);
     settle();
+  }
+  void expectStableTooltipSwitch(ImVec2 point) {
+    ImGui::GetIO().AddMousePosEvent(point.x, point.y);
+    frame();
+    auto tooltip = []() -> ImGuiWindow * {
+      for (auto *window : GImGui->Windows)
+        if (window->Active && !window->Hidden &&
+            (window->Flags & ImGuiWindowFlags_Tooltip))
+          return window;
+      return nullptr;
+    };
+    auto *first = tooltip();
+    ASSERT_NE(first, nullptr);
+    auto firstSize = first->Size, firstPosition = first->Pos;
+    auto contents = first->DC.CursorMaxPos - first->DC.CursorStartPos;
+    EXPECT_LE(contents.y + first->WindowPadding.y * 2, firstSize.y + 1);
+    settle();
+    auto *settled = tooltip();
+    ASSERT_NE(settled, nullptr);
+    EXPECT_NEAR(firstSize.x, settled->Size.x, 1);
+    EXPECT_NEAR(firstSize.y, settled->Size.y, 1);
+    EXPECT_NEAR(firstPosition.x, settled->Pos.x, 1);
+    EXPECT_NEAR(firstPosition.y, settled->Pos.y, 1);
   }
   void click(ImVec2 point, int button = 0) {
     hover(point);
@@ -1449,6 +1473,140 @@ TEST_F(GraphEditorUIFrame, CompiledPinsUseSemanticLabelsIconsAndOppositeEdges) {
   }
   EXPECT_EQ(edits, 0u);
   ed::SetCurrentEditor(editor);
+}
+TEST_F(GraphEditorUIFrame,
+       BarrierPinTooltipsUseSemanticLayoutsAndAccessScopes) {
+  ir::GraphBuilder source(context);
+  auto image = source.makeImage(source.extent({16, 8, 1}), source.format(37));
+  auto value =
+      source.barrier(image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  auto operation = value.getDefiningOp<ir::BarrierOp>();
+  mlir::Builder builder(&context);
+  operation.setSourceScopesAttr(builder.getArrayAttr({ir::ImageAccessAttr::get(
+      &context, VK_PIPELINE_STAGE_TRANSFER_BIT,
+      VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, 0,
+      VK_IMAGE_LAYOUT_UNDEFINED)}));
+  operation.setDestinationScopesAttr(builder.getArrayAttr(
+      {ir::ImageAccessAttr::get(&context, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                VK_ACCESS_SHADER_READ_BIT, 0,
+                                VK_IMAGE_LAYOUT_GENERAL)}));
+  auto id = draft->append(*operation);
+  position(id, {100, 100});
+  captureText = true;
+  for (bool output : {false, true}) {
+    hover(pinPoint(id, output));
+    EXPECT_NE(renderedText.find(output ? "VK_IMAGE_LAYOUT_GENERAL"
+                                       : "VK_IMAGE_LAYOUT_UNDEFINED"),
+              std::string::npos);
+    EXPECT_NE(renderedText.find(output ? "COMPUTE_SHADER" : "TRANSFER"),
+              std::string::npos);
+    EXPECT_NE(renderedText.find(output ? "SHADER_READ" : "TRANSFER_READ"),
+              std::string::npos);
+    if (!output)
+      EXPECT_NE(renderedText.find("TRANSFER_WRITE"), std::string::npos);
+    EXPECT_NE(renderedText.find("Type: !imvk.image"), std::string::npos);
+  }
+  auto *node = draft->find(id);
+  node->attributes.erase("source_scopes");
+  node->attributes.erase("destination_scopes");
+  hover(pinPoint(id, false));
+  EXPECT_NE(renderedText.find("resolved during compilation"),
+            std::string::npos);
+  EXPECT_EQ(edits, 0u);
+}
+TEST_F(GraphEditorUIFrame, BarrierLayoutChoicesStayOnScreenAfterPanAndZoom) {
+  auto image = *source.entry().getOps<ir::MakeImageOp>().begin();
+  auto value =
+      source.barrier(image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  auto id = draft->append(*value.getDefiningOp());
+  position(id, {100, 100});
+  captureText = true;
+  for (float wheel : {0.0F, -2.0F, 4.0F}) {
+    panZoom(wheel);
+    position(id, internal().ToCanvas({100, 100}));
+    click(Access::trigger(*ui, id).GetCenter());
+    auto *menu = popup();
+    ASSERT_NE(menu, nullptr);
+    EXPECT_GE(menu->Pos.x, 0);
+    EXPECT_GE(menu->Pos.y, 0);
+    EXPECT_LE(menu->Pos.x + menu->Size.x, size.x);
+    EXPECT_LE(menu->Pos.y + menu->Size.y, size.y);
+    EXPECT_NE(renderedText.find("VK_IMAGE_LAYOUT_GENERAL"), std::string::npos);
+    auto target = menu->Pos + ImGui::GetStyle().WindowPadding +
+                  ImVec2(50, ImGui::GetTextLineHeightWithSpacing() * 1.5F);
+    click(target);
+    auto *node = draft->find(id);
+    EXPECT_EQ(mlir::cast<mlir::DenseI32ArrayAttr>(
+                  node->attributes.get("old_layouts"))[0],
+              VK_IMAGE_LAYOUT_GENERAL);
+    EXPECT_EQ(mlir::cast<mlir::DenseI32ArrayAttr>(
+                  node->attributes.get("new_layouts"))[0],
+              VK_IMAGE_LAYOUT_GENERAL);
+    node->attributes.set("old_layouts", source.builder().getDenseI32ArrayAttr(
+                                            {VK_IMAGE_LAYOUT_UNDEFINED}));
+    settle();
+  }
+  EXPECT_EQ(edits, 3u);
+}
+TEST_F(GraphEditorUIFrame, RapidBarrierPinSwitchKeepsTooltipFrameStable) {
+  auto image = *source.entry().getOps<ir::MakeImageOp>().begin();
+  auto value =
+      source.barrier(image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  auto operation = value.getDefiningOp<ir::BarrierOp>();
+  operation.setSourceScopesAttr(
+      source.builder().getArrayAttr({ir::ImageAccessAttr::get(
+          &context, 0x1ffff, 0x1ffff, 0, VK_IMAGE_LAYOUT_UNDEFINED)}));
+  operation.setDestinationScopesAttr(source.builder().getArrayAttr(
+      {ir::ImageAccessAttr::get(&context, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                VK_ACCESS_SHADER_READ_BIT, 0,
+                                VK_IMAGE_LAYOUT_GENERAL)}));
+  auto id = draft->append(*operation);
+  position(id, {100, 400});
+  hover(pinPoint(id, false));
+  for (unsigned i = 0; i < 4; ++i) {
+    expectStableTooltipSwitch(pinPoint(id, true));
+    expectStableTooltipSwitch(pinPoint(id, false));
+  }
+}
+
+TEST_F(GraphEditorUIFrame,
+       RapidCompiledBarrierPinSwitchKeepsTooltipFrameStable) {
+  using DebugAccess = GraphDebugUITestAccess;
+  workspace = std::make_unique<GraphDebugUI>();
+  graph::debug::Compilation compilation;
+  graph::debug::Node barrier;
+  barrier.operation = "imvk.barrier";
+  barrier.kind = graph::debug::NodeKind::barrier;
+  graph::debug::Pin input, output;
+  input.label = output.label = "Image";
+  input.type = output.type = "!imvk.image";
+  input.kind = output.kind = graph::debug::ValueKind::image;
+  input.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+  input.scope = ir::ImageAccess{0x1ffff, 0x1ffff, 0, *input.layout};
+  output.layout = VK_IMAGE_LAYOUT_GENERAL;
+  output.scope = ir::ImageAccess{VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                 VK_ACCESS_SHADER_READ_BIT, 0, *output.layout};
+  barrier.inputs.push_back(input);
+  barrier.outputs.push_back(output);
+  compilation.nodes.push_back(barrier);
+  workspace->setCompilation(std::move(compilation));
+  DebugAccess::compiledTab(*workspace);
+  size = {2400, 1500};
+  settle();
+  auto &canvas = *reinterpret_cast<detail::EditorContext *>(
+      DebugAccess::editor(*workspace));
+  DebugAccess::position(*workspace, 0, canvas.ToCanvas({1000, 180}));
+  settle();
+  auto point = [&](bool output) {
+    auto *pin = canvas.FindPin(DebugAccess::pin(*workspace, 0, output, 0));
+    return canvas.ToScreen(pin->m_Pivot.GetCenter()) +
+           ImVec2(output ? -3 : 3, 0);
+  };
+  hover(point(false));
+  for (unsigned i = 0; i < 4; ++i) {
+    expectStableTooltipSwitch(point(true));
+    expectStableTooltipSwitch(point(false));
+  }
 }
 } // namespace
 } // namespace imvk::utils

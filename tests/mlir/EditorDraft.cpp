@@ -381,5 +381,36 @@ TEST(EditorDraft, NewNamedWorkloadsOwnTheirDeclarationAndKeepFullContracts) {
       &context, [](mlir::Diagnostic &) { return mlir::success(); });
   EXPECT_TRUE(mlir::failed(draft.addDeclaration(*declaration)));
 }
+TEST(EditorDraft, BarrierInputsGrowAndRemoveMatchingResults) {
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  auto a = source.makeImage(source.extent({16, 8, 1}), source.format(37));
+  auto b = source.cloneImage(a);
+  auto first = source.barrier(a, 0, 1);
+  ASSERT_TRUE(mlir::succeeded(source.setOutputs({{"a", first}, {"b", b}})));
+  GraphDraft draft(source.module());
+  EditorID barrierID = 0, cloneID = 0, returnID = 0;
+  for (const auto &node : draft.nodes()) {
+    if (node.is<BarrierOp>())
+      barrierID = node.id;
+    if (node.is<CloneImageOp>())
+      cloneID = node.id;
+    if (node.terminator)
+      returnID = node.id;
+  }
+  ASSERT_TRUE(barrierID && cloneID && returnID);
+  ASSERT_TRUE(draft.connect(barrierID, 1, {cloneID, 0}));
+  ASSERT_TRUE(draft.connect(returnID, 1, {barrierID, 1}));
+  EXPECT_EQ(draft.find(barrierID)->resultTypes.size(), 2u);
+  auto committed = draft.commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  EXPECT_TRUE(mlir::succeeded(graph::compile(**committed)));
+  draft.disconnect(barrierID, 0);
+  EXPECT_EQ(draft.find(barrierID)->resultTypes.size(), 1u);
+  EXPECT_FALSE(draft.find(returnID)->inputs[0]);
+  EXPECT_EQ(draft.find(returnID)->inputs[1], (DraftPin{barrierID, 0}));
+  ASSERT_TRUE(draft.connect(returnID, 0, {cloneID, 0}));
+  EXPECT_TRUE(mlir::succeeded(draft.commit()));
+}
 } // namespace
 } // namespace imvk::ir::editor

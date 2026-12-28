@@ -172,7 +172,6 @@ ImageMetadata BlitImageOp::getImageMetadata(unsigned) {
 IMVK_FORWARD(CloneImageOp)
 IMVK_FORWARD(AssumeCompatibleFormatOp)
 IMVK_FORWARD(AssumeCompatibleExtentsOp)
-IMVK_FORWARD(BarrierOp)
 #undef IMVK_FORWARD
 #define IMVK_VERSION(OP, INDEX)                                                \
   int64_t OP::getUpdatedOperand(unsigned) { return INDEX; }
@@ -185,8 +184,12 @@ IMVK_VERSION(CopyImageOp, 1)
 IMVK_VERSION(BlitImageOp, 1)
 IMVK_VERSION(AssumeCompatibleFormatOp, 0)
 IMVK_VERSION(AssumeCompatibleExtentsOp, 0)
-IMVK_VERSION(BarrierOp, 0)
 #undef IMVK_VERSION
+
+ImageMetadata BarrierOp::getImageMetadata(unsigned index) {
+  return imageMetadata(getImages()[index]);
+}
+int64_t BarrierOp::getUpdatedOperand(unsigned index) { return index; }
 
 mlir::LogicalResult MakeImageOp::verify() {
   return verifyImage(*this, getImageMetadata(0));
@@ -213,13 +216,28 @@ mlir::LogicalResult CopyImageOp::verify() {
   return mlir::success();
 }
 mlir::LogicalResult BarrierOp::verify() {
-  if (static_cast<bool>(getSourceScope()) !=
-      static_cast<bool>(getDestinationScope()))
+  auto count = getImages().size();
+  if (getNumResults() != count || getOldLayouts().size() != count ||
+      getNewLayouts().size() != count)
+    return emitOpError("requires one result and layout pair per image");
+  auto sources = getSourceScopesAttr(),
+       destinations = getDestinationScopesAttr();
+  if (static_cast<bool>(sources) != static_cast<bool>(destinations))
     return emitOpError("planned barriers require both access scopes");
-  if (getSourceScope() &&
-      (getSourceScope()->getLayout() != getOldLayout() ||
-       getDestinationScope()->getLayout() != getNewLayout()))
-    return emitOpError("barrier access scopes disagree with requested layouts");
+  if (sources) {
+    if (sources.size() != count || destinations.size() != count)
+      return emitOpError("requires one access scope pair per image");
+    for (unsigned i = 0; i < count; ++i)
+      if (getSourceScope(i)->getLayout() != getOldLayout(i) ||
+          getDestinationScope(i)->getLayout() != getNewLayout(i))
+        return emitOpError(
+            "barrier access scopes disagree with requested layouts");
+  }
+  llvm::DenseSet<mlir::Value> images;
+  for (auto image : getImages())
+    if (!images.insert(image).second)
+      return emitOpError(
+          "cannot transition the same image more than once in a batch");
   return mlir::success();
 }
 mlir::LogicalResult BlitImageOp::verify() {

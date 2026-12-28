@@ -53,6 +53,9 @@ public:
   mlir::Value assumeCompatibleExtents(mlir::Value image);
   mlir::Value barrier(mlir::Value image, uint32_t oldLayout,
                       uint32_t newLayout);
+  mlir::ResultRange barrier(mlir::ValueRange images,
+                            llvm::ArrayRef<int32_t> oldLayouts,
+                            llvm::ArrayRef<int32_t> newLayouts);
 
   mlir::FailureOr<ExternOp> declareWorkload(llvm::StringRef name,
                                             const WorkloadContract &contract);

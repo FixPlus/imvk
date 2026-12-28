@@ -26,6 +26,7 @@ PinIconStyle pinIconStyle(mlir::Type type);
 PinIconStyle pinIconStyle(graph::debug::ValueKind kind);
 float graphPinWidth(const std::string &label);
 void drawPinIcon(PinIconStyle style, bool connected, bool error = false);
+void drawGraphPinTooltip(const graph::debug::Pin &pin);
 // Always pair with ImGui::End(), including when this returns false.
 bool beginGraphEditorHost();
 
@@ -69,6 +70,8 @@ private:
     ImVec2 min{}, max{};
     bool requested = false;
     std::array<char, 128> filter{};
+    unsigned image = 0;
+    bool sourceLayout = true;
   };
   struct OutputEdit {
     std::string source;

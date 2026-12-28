@@ -260,7 +260,7 @@ TEST(Storage, StaleAndPartialPlansAreRejected) {
   mlir::ScopedDiagnosticHandler handler(
       &context, [](mlir::Diagnostic &) { return mlir::success(); });
   auto barrier = *graph.entry().getOps<BarrierOp>().begin();
-  barrier.getResult().replaceAllUsesWith(barrier.getImage());
+  barrier.getResult(0).replaceAllUsesWith(barrier.getImages()[0]);
   barrier.erase();
   EXPECT_TRUE(mlir::failed(plan(graph)));
   graph.entry()->removeAttr("imvk.resource_plan");
@@ -404,9 +404,10 @@ TEST(Storage, PlannedBarrierScopeEditsAreRejected) {
   write(graph, fresh(graph));
   ASSERT_TRUE(mlir::succeeded(plan(graph)));
   auto barrier = *graph.entry().getOps<BarrierOp>().begin();
-  barrier.setDestinationScopeAttr(
-      ImageAccessAttr::get(&context, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, 0,
-                           barrier.getNewLayout()));
+  barrier.setDestinationScopesAttr(mlir::ArrayAttr::get(
+      &context,
+      {ImageAccessAttr::get(&context, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, 0,
+                            barrier.getNewLayout())}));
   mlir::ScopedDiagnosticHandler handler(
       &context, [](mlir::Diagnostic &) { return mlir::success(); });
   EXPECT_TRUE(mlir::failed(plan(graph)));
@@ -459,6 +460,127 @@ TEST(Storage, PlannedMemoryEffectsIdentifyTheSharedAllocationRoot) {
       }
     EXPECT_TRUE(foundWrite);
   }
+}
+TEST(Storage, BatchedBarrierPreservesPerImageMetadataScopesAndRoundTrip) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto a = fresh(graph, 2, 3), b = fresh(graph);
+  auto images = graph.barrier(
+      mlir::ValueRange{a, b},
+      {VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_UNDEFINED},
+      {VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL});
+  ASSERT_TRUE(
+      mlir::succeeded(graph.setOutputs({{"a", images[0]}, {"b", images[1]}})));
+  auto barrier = images[0].getDefiningOp<BarrierOp>();
+  EXPECT_EQ(barrier.getUpdatedOperand(1), 1);
+  EXPECT_EQ(imageMetadata(images[0]).mips, imageMetadata(a).mips);
+  EXPECT_EQ(imageMetadata(images[1]).layers, imageMetadata(b).layers);
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  EXPECT_EQ(*storageId(images[0]), *storageId(a));
+  EXPECT_EQ(*storageId(images[1]), *storageId(b));
+  EXPECT_EQ(barrier.getDestinationScope(0)->getLayout(),
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  EXPECT_EQ(barrier.getDestinationScope(1)->getLayout(),
+            VK_IMAGE_LAYOUT_GENERAL);
+  auto parsed =
+      mlir::parseSourceString<mlir::ModuleOp>(text(graph.module()), &context);
+  ASSERT_TRUE(parsed);
+  EXPECT_TRUE(mlir::succeeded(
+      verifyBarrierPlan(parsed->lookupSymbol<mlir::func::FuncOp>("frame"))));
+  EXPECT_TRUE(mlir::succeeded(plan(graph)));
+}
+
+TEST(Storage, AdjacentIndependentBarriersCombineAndRemainIdempotent) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto a = fresh(graph), b = fresh(graph), c = fresh(graph);
+  auto x = graph.barrier(a, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  auto y = graph.barrier(b, VK_IMAGE_LAYOUT_UNDEFINED,
+                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  auto z = graph.barrier(c, VK_IMAGE_LAYOUT_UNDEFINED,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  ASSERT_TRUE(
+      mlir::succeeded(graph.setOutputs({{"x", x}, {"y", y}, {"z", z}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  EXPECT_EQ(count<BarrierOp>(graph), 3u);
+  mlir::PassManager manager(&context);
+  manager.addPass(createCombineImageBarriersPass());
+  ASSERT_TRUE(mlir::succeeded(manager.run(graph.module())));
+  ASSERT_EQ(count<BarrierOp>(graph), 1u);
+  auto barrier = *graph.entry().getOps<BarrierOp>().begin();
+  ASSERT_EQ(barrier.getNumResults(), 3u);
+  EXPECT_EQ(barrier.getImages()[0], a);
+  EXPECT_EQ(barrier.getImages()[1], b);
+  EXPECT_EQ(barrier.getImages()[2], c);
+  auto returned = mlir::cast<mlir::func::ReturnOp>(
+      graph.entry().getBody().front().getTerminator());
+  EXPECT_EQ(returned.getOperands(), barrier.getResults());
+  auto before = text(graph.module());
+  ASSERT_TRUE(mlir::succeeded(manager.run(graph.module())));
+  EXPECT_EQ(before, text(graph.module()));
+  EXPECT_TRUE(mlir::succeeded(plan(graph)));
+}
+
+TEST(Storage, DependentBarriersAndInterveningCommandsStayOrdered) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto a = fresh(graph), b = fresh(graph);
+  graph.barrier(a, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  auto second = graph.barrier(a, VK_IMAGE_LAYOUT_GENERAL,
+                              VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  read(graph, second);
+  auto third =
+      graph.barrier(b, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"a", second}, {"b", third}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto before = text(graph.module());
+  mlir::PassManager manager(&context);
+  manager.addPass(createCombineImageBarriersPass());
+  ASSERT_TRUE(mlir::succeeded(manager.run(graph.module())));
+  EXPECT_EQ(before, text(graph.module()));
+}
+
+TEST(Storage, BatchedAliasesAreRejectedEvenWithDifferentSSAValues) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = fresh(graph);
+  auto alias = graph.assumeCompatibleFormat(image);
+  auto batch =
+      graph.barrier(mlir::ValueRange{image, alias},
+                    {VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_UNDEFINED},
+                    {VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL});
+  ASSERT_TRUE(
+      mlir::succeeded(graph.setOutputs({{"a", batch[0]}, {"b", batch[1]}})));
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  EXPECT_TRUE(mlir::failed(plan(graph)));
+}
+
+TEST(Storage, EmptyBarrierIsRemovedAndMalformedBatchesAreRejected) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto image = fresh(graph);
+  graph.barrier(mlir::ValueRange{}, {}, {});
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"image", image}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  mlir::PassManager manager(&context);
+  manager.addPass(createCombineImageBarriersPass());
+  ASSERT_TRUE(mlir::succeeded(manager.run(graph.module())));
+  EXPECT_EQ(count<BarrierOp>(graph), 0u);
+  GraphBuilder invalid(context);
+  auto bad = invalid
+                 .barrier(fresh(invalid), VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_IMAGE_LAYOUT_GENERAL)
+                 .getDefiningOp<BarrierOp>();
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  bad.setOldLayoutsAttr(invalid.builder().getDenseI32ArrayAttr({}));
+  EXPECT_TRUE(mlir::failed(mlir::verify(bad)));
+  bad.setOldLayoutsAttr(invalid.builder().getDenseI32ArrayAttr({0}));
+  bad.setSourceScopesAttr(invalid.builder().getArrayAttr({}));
+  EXPECT_TRUE(mlir::failed(mlir::verify(bad)));
+  bad.setDestinationScopesAttr(invalid.builder().getArrayAttr({}));
+  EXPECT_TRUE(mlir::failed(mlir::verify(bad)));
 }
 } // namespace
 } // namespace imvk::ir

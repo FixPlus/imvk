@@ -229,6 +229,15 @@ TEST(GraphDebug, StorageAliasesBarriersTransfersAndMipEstimatesAgreeWithIR) {
     if (node.kind == NodeKind::barrier) {
       EXPECT_TRUE(node.inserted);
       EXPECT_NE(node.source, 0u);
+      ASSERT_EQ(node.inputs.size(), node.outputs.size());
+      for (size_t i = 0; i < node.inputs.size(); ++i) {
+        ASSERT_TRUE(node.inputs[i].scope);
+        ASSERT_TRUE(node.outputs[i].scope);
+        EXPECT_EQ(node.inputs[i].layout, node.inputs[i].scope->layout);
+        EXPECT_EQ(node.outputs[i].layout, node.outputs[i].scope->layout);
+        EXPECT_NE(node.inputs[i].scope->stages, 0u);
+        EXPECT_EQ(node.inputs[i].storage, node.outputs[i].storage);
+      }
     }
 }
 TEST(GraphDebug, ExternalAndDynamicImagesAreNotCountedAsKnownOwnedMemory) {

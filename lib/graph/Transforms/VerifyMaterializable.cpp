@@ -211,6 +211,7 @@ void buildCompilationPipeline(mlir::OpPassManager &manager) {
   manager.addPass(createLowerHalfExtentPass());
   manager.addPass(createPlanImageStoragePass());
   manager.addPass(createPlanImageBarriersPass());
+  manager.addPass(createCombineImageBarriersPass());
   manager.addPass(createVerifyMaterializablePass());
 }
 void registerMaterializationPasses() {

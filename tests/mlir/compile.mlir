@@ -1,4 +1,4 @@
-// RUN: %imvk-opt %s --imvk-compile | %imvk-opt --imvk-plan-image-storage --imvk-plan-image-barriers --imvk-verify-materializable | %FileCheck %s
+// RUN: %imvk-opt %s --imvk-compile | %imvk-opt --imvk-plan-image-storage --imvk-plan-image-barriers --imvk-combine-image-barriers --imvk-verify-materializable | %FileCheck %s
 #channel = #imvk.channel<any, -1, any>
 #format = #imvk.format_constraint<[#channel, #channel, #channel, #channel, #channel, #channel]>
 #view = #imvk.view<any>
@@ -20,7 +20,7 @@ module attributes {imvk.ir_version = 2 : i32} {
   // CHECK: imvk.clone_image
   // CHECK-SAME: imvk.storage_roots = array<i64: 1>
   // CHECK: imvk.barrier
-  // CHECK: imvk.barrier
+  // CHECK-SAME: -> (!imvk.image, !imvk.image)
   // CHECK: imvk.copy_image
   // CHECK: imvk.barrier
   // CHECK: imvk.compute_pass @writer

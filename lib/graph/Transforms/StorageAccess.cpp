@@ -75,8 +75,9 @@ ImageOperandAccess imageOperandAccess(mlir::OpOperand &operand) {
   result.use.usage |=
       layoutUsage(result.use.layout) | layoutUsage(result.definition.layout);
   if (auto barrier = mlir::dyn_cast<BarrierOp>(operand.getOwner()))
-    result.use.usage |= layoutUsage(barrier.getOldLayout()) |
-                        layoutUsage(barrier.getNewLayout());
+    result.use.usage |=
+        layoutUsage(barrier.getOldLayout(operand.getOperandNumber())) |
+        layoutUsage(barrier.getNewLayout(operand.getOperandNumber()));
   return result;
 }
 bool readsImageContents(mlir::OpOperand &operand) {

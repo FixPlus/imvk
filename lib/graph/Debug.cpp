@@ -151,6 +151,8 @@ ValueKind valueKind(mlir::Type type) {
 }
 std::string pinLabel(llvm::StringRef operation, bool output, unsigned index,
                      size_t pinCount, const ir::WorkloadContract *contract) {
+  if (operation == "imvk.barrier")
+    return pinCount == 1 ? "Image" : "Image " + std::to_string(index);
   auto fallback = [&] {
     std::string name = output ? "Out" : "In";
     if (pinCount > 1)
@@ -346,6 +348,20 @@ Compilation inspect(mlir::ModuleOp module, llvm::StringRef entryName) {
       node.outputs.push_back(pin(value, label(true, static_cast<unsigned>(i))));
       result.images += mlir::isa<ir::ImageType>(value.getType());
       values.try_emplace(value, index, static_cast<unsigned>(i));
+    }
+    if (auto barrier = mlir::dyn_cast<ir::BarrierOp>(op)) {
+      auto describe = [&](Pin &pin, bool output, unsigned i) {
+        pin.layout = output ? barrier.getNewLayout(i) : barrier.getOldLayout(i);
+        auto scope =
+            output ? barrier.getDestinationScope(i) : barrier.getSourceScope(i);
+        if (scope)
+          pin.scope = ir::ImageAccess{scope->getStages(), scope->getAccess(),
+                                      scope->getUsage(), scope->getLayout()};
+      };
+      for (unsigned i = 0; i < node.inputs.size(); ++i)
+        describe(node.inputs[i], false, i);
+      for (unsigned i = 0; i < node.outputs.size(); ++i)
+        describe(node.outputs[i], true, i);
     }
     result.nodes.push_back(std::move(node));
   }
