@@ -2,8 +2,10 @@
 #include "imvk/graph/IR/ImvkOps.hpp"
 #include "imvk/graph/Transforms/Passes.hpp"
 #include "imvk/graph/Transforms/Storage.hpp"
+#include <llvm/ADT/DenseSet.h>
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <mlir/IR/PatternMatch.h>
+#include <mlir/Interfaces/SideEffectInterfaces.h>
 #include <mlir/Pass/PassRegistry.h>
 #include <vulkan/vulkan_core.h>
 
@@ -224,8 +226,127 @@ struct PlanImageBarriers
   }
 };
 
-// Only adjacent commands may be batched. In particular, two transitions of
-// the same storage must remain ordered even when they use different SSA values.
+using StorageSet = llvm::SmallDenseSet<int64_t, 8>;
+StorageSet barrierStorage(BarrierOp barrier) {
+  StorageSet ids;
+  for (auto image : barrier.getImages())
+    ids.insert(*storageId(image));
+  return ids;
+}
+bool disjoint(const StorageSet &a, const StorageSet &b) {
+  return llvm::none_of(a, [&](int64_t id) { return b.contains(id); });
+}
+bool canCross(mlir::Operation *operation, const StorageSet &moving) {
+  // Regions, unknown effects and observable runtime/command effects are motion
+  // boundaries. Pure metadata queries do not access the image's pixel storage.
+  if (operation->getNumRegions() ||
+      operation->hasTrait<mlir::OpTrait::IsTerminator>())
+    return false;
+  if (mlir::isMemoryEffectFree(operation))
+    return true;
+  if (auto barrier = mlir::dyn_cast<BarrierOp>(operation))
+    return disjoint(barrierStorage(barrier), moving);
+  // These allocations have an unscoped Allocate effect as well as a scoped
+  // root effect. Clone only copies immutable metadata, not image contents.
+  if (mlir::isa<MakeImageOp, CloneImageOp>(operation)) {
+    for (auto result : operation->getResults()) {
+      auto id = storageId(result);
+      if (mlir::failed(id) || moving.contains(*id))
+        return false;
+    }
+    return true;
+  }
+  auto interface = mlir::dyn_cast<mlir::MemoryEffectOpInterface>(operation);
+  if (!interface)
+    return false;
+  llvm::SmallVector<mlir::MemoryEffects::EffectInstance> effects;
+  interface.getEffects(effects);
+  for (const auto &effect : effects) {
+    if (effect.getResource() != ImageStorageResource::get() ||
+        !effect.getValue())
+      return false;
+    auto id = storageId(effect.getValue());
+    if (mlir::failed(id) || moving.contains(*id))
+      return false;
+  }
+  return true;
+}
+
+mlir::Operation *mergePoint(BarrierOp earlier, BarrierOp later) {
+  auto left = barrierStorage(earlier), right = barrierStorage(later);
+  if (!disjoint(left, right))
+    return nullptr;
+  // Find the earliest place the later barrier can reach without crossing an
+  // operand definition or an effect on its storage. This can be between the
+  // original barriers, e.g. after a new allocation but before an earlier use.
+  auto *point = later.getOperation();
+  auto *operation = later->getPrevNode();
+  for (; operation != earlier; operation = operation->getPrevNode()) {
+    if (!canCross(operation, right) ||
+        llvm::any_of(later.getImages(), [&](mlir::Value image) {
+          return image.getDefiningOp() == operation;
+        }))
+      break;
+    point = operation;
+  }
+  if (operation == earlier)
+    point = earlier;
+  for (auto image : later.getImages()) {
+    auto *definition = image.getDefiningOp();
+    if (!definition || definition->getBlock() != point->getBlock() ||
+        !definition->isBeforeInBlock(point))
+      return nullptr;
+  }
+  // Moving the earlier barrier must keep every replacement result dominating
+  // its users, including metadata-only users which have no memory effects.
+  for (auto result : earlier.getResults())
+    for (auto *user : result.getUsers())
+      if (user->getBlock() != point->getBlock() || user->isBeforeInBlock(point))
+        return nullptr;
+  if (point != earlier)
+    for (auto *between = earlier->getNextNode(); between != point;
+         between = between->getNextNode())
+      if (!canCross(between, left))
+        return nullptr;
+  return point;
+}
+
+BarrierOp combineBarriers(BarrierOp earlier, BarrierOp later,
+                          mlir::Operation *point, mlir::IRRewriter &rewriter) {
+  llvm::SmallVector<mlir::Value> images(earlier.getImages());
+  llvm::append_range(images, later.getImages());
+  auto layouts = [&](bool source) {
+    llvm::SmallVector<int32_t> values(source ? earlier.getOldLayouts()
+                                             : earlier.getNewLayouts());
+    llvm::append_range(values,
+                       source ? later.getOldLayouts() : later.getNewLayouts());
+    return rewriter.getDenseI32ArrayAttr(values);
+  };
+  auto scopes = [&](bool source) {
+    llvm::SmallVector<mlir::Attribute> values(
+        source ? earlier.getSourceScopesAttr().getValue()
+               : earlier.getDestinationScopesAttr().getValue());
+    llvm::append_range(values,
+                       source ? later.getSourceScopesAttr().getValue()
+                              : later.getDestinationScopesAttr().getValue());
+    return rewriter.getArrayAttr(values);
+  };
+  rewriter.setInsertionPoint(point);
+  auto merged = rewriter.create<BarrierOp>(
+      rewriter.getFusedLoc({earlier.getLoc(), later.getLoc()}),
+      mlir::TypeRange(images), images, layouts(true), layouts(false),
+      scopes(true), scopes(false));
+  llvm::SmallVector<int64_t> ids, roots(images.size(), -1);
+  for (auto image : images)
+    ids.push_back(*storageId(image));
+  merged->setAttr("imvk.storage_ids", rewriter.getDenseI64ArrayAttr(ids));
+  merged->setAttr("imvk.storage_roots", rewriter.getDenseI64ArrayAttr(roots));
+  auto leftCount = earlier.getNumResults();
+  rewriter.replaceOp(earlier, merged.getResults().take_front(leftCount));
+  rewriter.replaceOp(later, merged.getResults().drop_front(leftCount));
+  return merged;
+}
+
 struct CombineImageBarriers
     : mlir::PassWrapper<CombineImageBarriers,
                         mlir::OperationPass<mlir::ModuleOp>> {
@@ -234,7 +355,7 @@ struct CombineImageBarriers
     return "imvk-combine-image-barriers";
   }
   llvm::StringRef getDescription() const override {
-    return "Batch adjacent planned barriers over independent image storage";
+    return "Batch planned barriers where storage effects and SSA allow motion";
   }
   void runOnOperation() override {
     for (auto entry : getOperation().getOps<mlir::func::FuncOp>()) {
@@ -242,62 +363,28 @@ struct CombineImageBarriers
         continue;
       if (mlir::failed(verifyBarrierPlan(entry)))
         return signalPassFailure();
-      BarrierOp previous;
       mlir::IRRewriter rewriter(entry.getContext());
       for (auto &operation :
            llvm::make_early_inc_range(entry.getBody().front())) {
         auto current = mlir::dyn_cast<BarrierOp>(operation);
-        if (!current) {
-          previous = {};
+        if (!current)
           continue;
-        }
         if (current.getImages().empty()) {
           rewriter.eraseOp(current);
           continue;
         }
-        bool independent = static_cast<bool>(previous);
-        if (previous)
-          for (auto a : previous.getImages())
-            for (auto b : current.getImages())
-              if (*storageId(a) == *storageId(b))
-                independent = false;
-        if (!independent) {
-          previous = current;
-          continue;
+        auto *before = current->getPrevNode();
+        while (before) {
+          if (auto previous = mlir::dyn_cast<BarrierOp>(before)) {
+            if (auto *point = mergePoint(previous, current)) {
+              current = combineBarriers(previous, current, point, rewriter);
+              before = current->getPrevNode();
+              continue;
+            }
+          } else if (!canCross(before, StorageSet{}))
+            break;
+          before = before->getPrevNode();
         }
-        llvm::SmallVector<mlir::Value> images(previous.getImages());
-        llvm::append_range(images, current.getImages());
-        auto layouts = [&](bool source) {
-          llvm::SmallVector<int32_t> values(source ? previous.getOldLayouts()
-                                                   : previous.getNewLayouts());
-          llvm::append_range(values, source ? current.getOldLayouts()
-                                            : current.getNewLayouts());
-          return rewriter.getDenseI32ArrayAttr(values);
-        };
-        auto scopes = [&](bool source) {
-          llvm::SmallVector<mlir::Attribute> values(
-              source ? previous.getSourceScopesAttr().getValue()
-                     : previous.getDestinationScopesAttr().getValue());
-          llvm::append_range(
-              values, source ? current.getSourceScopesAttr().getValue()
-                             : current.getDestinationScopesAttr().getValue());
-          return rewriter.getArrayAttr(values);
-        };
-        rewriter.setInsertionPoint(previous);
-        auto merged = rewriter.create<BarrierOp>(
-            rewriter.getFusedLoc({previous.getLoc(), current.getLoc()}),
-            mlir::TypeRange(images), images, layouts(true), layouts(false),
-            scopes(true), scopes(false));
-        llvm::SmallVector<int64_t> ids, roots(images.size(), -1);
-        for (auto image : images)
-          ids.push_back(*storageId(image));
-        merged->setAttr("imvk.storage_ids", rewriter.getDenseI64ArrayAttr(ids));
-        merged->setAttr("imvk.storage_roots",
-                        rewriter.getDenseI64ArrayAttr(roots));
-        auto leftCount = previous.getNumResults();
-        rewriter.replaceOp(previous, merged.getResults().take_front(leftCount));
-        rewriter.replaceOp(current, merged.getResults().drop_front(leftCount));
-        previous = merged;
       }
       if (mlir::failed(verifyBarrierPlan(entry)))
         return signalPassFailure();

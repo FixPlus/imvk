@@ -349,10 +349,14 @@ each former scalar layout and scope in its corresponding array. The existing
 single-image `GraphBuilder::barrier` overload remains available; the batch
 overload accepts an image range and two layout arrays.
 
-`imvk-combine-image-barriers` runs after barrier planning. It combines adjacent
-barriers only when every image has distinct planned storage, preserving layout,
-scope and result mappings. It does not move barriers across other operations or
-combine ordered transitions of aliased storage. Empty batches are removed.
+`imvk-combine-image-barriers` runs after barrier planning. It combines barriers
+when every image has distinct planned storage, preserving layout, scope and
+result mappings. It may move barriers across pure metadata/arithmetic operations
+and independent image allocations. It selects a common insertion point where
+all image operands are defined and all result uses remain dominated, including
+points between the original barriers. Storage effects on a moved image,
+observable runtime/command effects, unknown effects and regions block motion.
+Ordered transitions of aliased storage remain separate. Empty batches are removed.
 Vulkan records each resulting batch with one image memory barrier command;
 pipeline stage masks are the union of the per-image scopes. Barrier pin tooltips
 show the source or destination image state using semantic Vulkan enum names.
