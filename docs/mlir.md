@@ -253,14 +253,26 @@ Result mappings name updated operand positions, including sparse descriptor
 positions. Repeated read-only operands are allowed; writable aliases of the same
 logical value are rejected. Host calls remain ordered runtime sources.
 
-`imvk/graph/Workloads.hpp` supplies the runtime `WorkloadRegistry`. Its records
-own context-independent contract descriptions and callback objects. `setScene`
-and `setCompute` copy typed factories and plain binding contracts; command factories provide an explicit
-extension path. `snapshot(entry)` resolves and validates every referenced
-factory before invocation or resource creation. A snapshot retains immutable
-records across registry replacement and destruction of the source MLIR context.
-Shared callback captures remain owned; borrowed captures keep their usual caller
-lifetime. A command callback's span is call-local.
+`imvk/graph/Workloads.hpp` supplies `Scene`, `ComputeContext` and
+`HostContext<T>` descriptions; `imvk/graph/WorkloadRegistry.hpp` supplies the
+runtime registry. Its records own context-independent contracts and factories.
+`setScene`, `setCompute` and `setHost` copy typed factories and derive their
+contracts with `sceneContract`, `computeContract` and `hostContract`.
+Command factories provide an explicit extension path. Resolution validates a
+call's declaration against its registered contract without invoking its factory.
+Materialization creates an owned runtime object once per call, independent of
+later registry replacement or destruction. Borrowed captures keep their usual
+caller lifetime. Factory argument descriptions and spans are call-local.
+
+Host descriptions support `uint64_t` and `VkFormat` results, corresponding to
+`i64` and `!imvk.format` in the IR. Their factories receive a
+`RuntimeEnvironment` and `HostContext<T>::RuntimeInfo` (currently empty because
+host calls have no inputs), and return a `unique_ptr<MatHostContext<T>>`.
+`onHost(const Frame &)` evaluates the source once per call during each run.
+The runtime publishes changed results through frame-value nodes, which
+invalidate dependent images and pipelines. The convenience methods
+`setHostInteger` and `setHostFormat` adapt existing callbacks to this same
+materialization and execution path.
 
 Custom node subclasses and pointer-name import tables are no longer supported.
 Create registered operations with `ir::GraphBuilder` and declare named workloads.

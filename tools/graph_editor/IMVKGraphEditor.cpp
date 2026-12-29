@@ -20,6 +20,17 @@
 namespace ed = ax::NodeEditor;
 namespace imvk::utils {
 namespace {
+class SurfaceFormatContext final : public graph::MatHostContext<VkFormat> {
+public:
+  explicit SurfaceFormatContext(GraphicsEngine &engine) : m_engine(engine) {}
+  VkFormat onHost(const Frame &) override {
+    return m_engine.swapchain().get().images().front().fullInfo().format;
+  }
+
+private:
+  GraphicsEngine &m_engine;
+};
+
 graph::RuntimeError editorError(std::string message) {
   return {graph::RuntimeError::Code::invalidWorkflow, std::move(message)};
 }
@@ -136,15 +147,11 @@ struct GraphEditor::Impl {
     guiEmpty = GraphScene::get(gui, false);
     registry.setScene("scene.graph_gui", guiPreview);
     registry.setScene("scene.graph_gui_empty", guiEmpty);
-    registry.setHostFormat("surface.format", [this] {
-      return static_cast<uint32_t>(environment.engine()
-                                       .swapchain()
-                                       .get()
-                                       .images()
-                                       .front()
-                                       .fullInfo()
-                                       .format);
-    });
+    graph::HostContext<VkFormat> surfaceFormat;
+    surfaceFormat.materialize = [](const auto &env, const auto &) {
+      return std::make_unique<SurfaceFormatContext>(env.engine());
+    };
+    registry.setHost("surface.format", surfaceFormat);
     registry.setCommand("editor.validation.failure", {},
                         [](const auto &, auto) -> graph::MatNode {
                           return [](auto &, const auto &) {
@@ -152,10 +159,7 @@ struct GraphEditor::Impl {
                                 "editor validation callback failure");
                           };
                         });
-    choices.emplace(
-        "surface.format",
-        ir::WorkloadContract{
-            ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}});
+    choices.emplace("surface.format", graph::hostContract(surfaceFormat));
     for (auto &[name, scene] : scenes) {
       auto symbol = "scene." + name;
       registry.setScene(symbol, scene);

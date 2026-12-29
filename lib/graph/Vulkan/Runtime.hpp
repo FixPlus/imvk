@@ -78,8 +78,7 @@ private:
                          "missing or incorrectly typed compiled host value");
     return std::get<T>(found->second);
   }
-  void addHostOperation(mlir::Operation &operation,
-                        const WorkloadRegistry &registry);
+  void addHostOperation(mlir::Operation &operation);
   void addImage(mlir::OpResult value, const ir::PlannedStorage &plan);
   void addBarrier(ir::BarrierOp operation);
   void addTransfer(mlir::Operation &operation);

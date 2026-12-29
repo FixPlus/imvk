@@ -22,6 +22,35 @@ void Runtime::addWorkload(mlir::Operation &operation,
                     .str();
   auto record = resolveWorkload(operation, registry);
   auto &engine = m_environment.engine();
+  if (record.contract.kind == ir::WorkloadKind::host) {
+    auto materializeHost = [&]<HostResult T>(T initial) {
+      typename HostContext<T>::RuntimeInfo info;
+      auto context = std::get<decltype(HostContext<T>::materialize)>(
+          record.factory)(m_environment, info);
+      if (!context)
+        throw RuntimeError(RuntimeError::Code::missingCallback,
+                           "host factory returned null: @" + symbol);
+      MatHostValue<T> value(engine, initial);
+      m_values.try_emplace(operation.getResult(0), value);
+      addJob(operation,
+             [context = std::move(context), value = std::move(value)](
+                 vkw::BufferRecorder &, const Frame &frame) {
+               auto current = context->onHost(frame);
+               if constexpr (std::same_as<T, VkFormat>)
+                 if (!ir::isSupportedFormat(static_cast<uint32_t>(current)))
+                   throw RuntimeError(
+                       RuntimeError::Code::invalidDynamicValue,
+                       "host producer returned an unsupported image format");
+               if (value->get() != current)
+                 value.reset(frame.engine(), current);
+             });
+    };
+    if (record.contract.hostResult == ir::HostResultKind::integer)
+      materializeHost(uint64_t{0});
+    else
+      materializeHost(VK_FORMAT_UNDEFINED);
+    return;
+  }
   std::vector<MatImage> images;
   std::vector<MatImageView> views;
   boost::container::small_vector<MatDescriptor, 2> descriptors;

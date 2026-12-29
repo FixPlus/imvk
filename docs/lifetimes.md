@@ -11,7 +11,7 @@ not extend their C++ object lifetimes.
 | FramedEngine / GraphicsEngine | Outlives every frame-object handle, runtime and callback object using it. |
 | mlir::MLIRContext | Outlives its modules, drafts, compiled plans and live runtimes. |
 | RuntimeEnvironment | Outlives runtimes and recorded callbacks borrowing it; its engine also remains alive. |
-| Scene / ComputeContext | Factories are invoked once during materialization; returned callbacks own their required handles. Captured borrowed state retains its caller lifetime. |
+| Scene / ComputeContext / HostContext | Factories are invoked once per call during materialization; returned objects own their required handles. Captured borrowed state retains its caller lifetime. |
 | Callback captures and external buffers | Captures belong to the runtime; external resources outlive every recorded GPU use, including after callbacks are destroyed. |
 
 `CompiledModule` owns a validated, lowered clone. The source module remains
@@ -27,7 +27,7 @@ keys for the compiled plan.
 Recorded jobs own materialized callbacks and runtime handles rather
 than borrowed IR references. Registry resolution returns a value; replacing or
 destroying the registry does not change those copies. The runtime owns
-its jobs and materialized command/render/compute objects uniquely.
+its jobs and materialized command/render/compute/host objects uniquely.
 Destroying a runtime releases those callback objects immediately on
 the engine thread. Callbacks that own GPU resources must put them in frame nodes
 and mark their use while recording. External resources, including buffers
@@ -40,6 +40,17 @@ Callbacks store the handles they need by value; they must not borrow factory
 captures or temporary argument storage. Image resource reconstruction and
 lifetime dependencies are handled by frame object nodes. A changed allocation
 does not rematerialize a workload or invalidate its `MatImage` handles.
+
+Host workloads return a `uint64_t` integer or `VkFormat` through
+`MatHostContext<T>::onHost(const Frame &)`. Each host call owns a separate
+materialized object, even when several calls reference the same workload symbol.
+Evaluation runs in graph order on every `Runtime::run`, including calls with
+unused results. The runtime validates formats before publishing them and updates
+the corresponding frame-value node only when its value changes. These changes
+invalidate dependent resources through the existing frame-object graph.
+`setHostInteger` and `setHostFormat` wrap their callbacks in materialization
+factories; their callbacks are copied into each returned object and evaluated
+only during recording.
 
 Framebuffer extent metadata also resolves lazily, after its reference image has
 resolved for the frame. Use `FramebufferInfo::isSwapchain()` to choose a GUI

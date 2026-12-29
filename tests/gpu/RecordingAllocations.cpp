@@ -52,18 +52,37 @@ TEST_F(VulkanTest, MlirWarmedRecordingDoesNotAllocateWithOrWithoutProfiling) {
   GraphTestEnvironment environment(engine);
   mlir::MLIRContext context;
   ir::GraphBuilder source(context);
+  unsigned hostFactories = 0, hostCalls = 0;
+  graph::HostContext<uint64_t> host;
+  host.materialize = [&](const auto &, const auto &) {
+    ++hostFactories;
+    return std::make_unique<TestHostContext<uint64_t>>(
+        [&hostCalls](const Frame &) {
+          ++hostCalls;
+          return uint64_t{1};
+        });
+  };
+  auto declaration =
+      source.declareWorkload("layers", graph::hostContract(host));
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  auto layers = source.call(*declaration);
+  ASSERT_TRUE(mlir::succeeded(layers));
   // Metadata-only image use needs no Vulkan commands. This isolates imvk's
   // allocations from validation-layer bookkeeping for recorded commands.
   ir::CommandContract binding;
   binding.use.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
   ir::WorkloadContract contract{ir::WorkloadKind::command, {}, {binding}, {}};
-  commandImage(source, "inspect", contract, moduleImage(source, 8, 8));
+  auto image =
+      source.makeImage(source.extent({8, 8, 1}),
+                       source.format(VK_FORMAT_R32_UINT), layers->front());
+  commandImage(source, "inspect", contract, image);
   unsigned factories = 0, calls = 0;
   struct Failure : graph::RuntimeError {
     Failure() : RuntimeError(Code::invalidDynamicValue, "callback failure") {}
   } failure;
   bool fail = false;
   graph::WorkloadRegistry registry;
+  registry.setHost("layers", host);
   registry.setCommand(
       "inspect", contract, [&](const auto &, auto images) -> graph::MatNode {
         ++factories;
@@ -124,6 +143,8 @@ TEST_F(VulkanTest, MlirWarmedRecordingDoesNotAllocateWithOrWithoutProfiling) {
   }
   EXPECT_EQ(factories, 1u);
   EXPECT_EQ(calls, 16u);
+  EXPECT_EQ(hostFactories, 1u);
+  EXPECT_EQ(hostCalls, 16u);
 }
 } // namespace imvk::test
 

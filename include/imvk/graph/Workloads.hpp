@@ -4,6 +4,23 @@
 #include <memory>
 
 namespace imvk::graph {
+/// Describes a host value producer and the factory for its runtime object.
+template <HostResult T> struct HostContext final {
+  struct RuntimeInfo {};
+
+  std::function<std::unique_ptr<MatHostContext<T>>(const RuntimeEnvironment &,
+                                                   const RuntimeInfo &)>
+      materialize;
+};
+
+template <HostResult T>
+ir::WorkloadContract hostContract(const HostContext<T> &) {
+  constexpr auto result = std::same_as<T, VkFormat>
+                              ? ir::HostResultKind::format
+                              : ir::HostResultKind::integer;
+  return {ir::WorkloadKind::host, result, {}, {}};
+}
+
 /// Describes a named render workload and the factory for its runtime object.
 struct Scene final {
   struct RuntimeInfo {

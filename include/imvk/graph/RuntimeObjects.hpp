@@ -4,6 +4,7 @@
 #include "imvk/graphics/Engine.hpp"
 #include <boost/compat/move_only_function.hpp>
 #include <cassert>
+#include <concepts>
 #include <functional>
 #include <span>
 #include <utility>
@@ -173,6 +174,18 @@ public:
   virtual void onCompute(vkw::ComputePassRecorder &commands,
                          const Frame &frame) = 0;
   virtual ~MatComputeContext() = default;
+};
+
+/// Result types supported by host workload contracts.
+template <typename T>
+concept HostResult = std::same_as<T, uint64_t> || std::same_as<T, VkFormat>;
+
+template <HostResult T> class MatHostContext {
+public:
+  // Evaluated once per host call during each run, in graph order. The runtime
+  // validates and publishes the result through its frame-object value node.
+  virtual T onHost(const Frame &frame) = 0;
+  virtual ~MatHostContext() = default;
 };
 
 /// A materialized attachment and its image metadata. Entries have the same

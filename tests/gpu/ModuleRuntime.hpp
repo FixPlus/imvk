@@ -9,6 +9,18 @@
 #include "imvk/graph/Transforms/Storage.hpp"
 
 namespace imvk::test {
+template <graph::HostResult T>
+class TestHostContext final : public graph::MatHostContext<T> {
+public:
+  explicit TestHostContext(
+      boost::compat::move_only_function<T(const Frame &)> callback)
+      : m_callback(std::move(callback)) {}
+  T onHost(const Frame &frame) override { return m_callback(frame); }
+
+private:
+  boost::compat::move_only_function<T(const Frame &)> m_callback;
+};
+
 inline ir::FormatConstraint r32Constraint(bool anyNumeric = false) {
   ir::FormatConstraint result;
   for (auto &channel : result)
