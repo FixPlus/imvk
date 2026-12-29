@@ -1,5 +1,8 @@
 .idea
-.vscode
+/.vscode/*
+!/.vscode/settings.json
+!/.vscode/tasks.json
+!/.vscode/extensions.json
 cmake-*
 build*
 assets
@@ -8,6 +11,7 @@ __pycache__/
 Testing/
 result*
 .plan
+/.ideenv/
 /examples/data/
 
 CMakeUserPresets.json

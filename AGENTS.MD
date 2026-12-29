@@ -418,3 +418,14 @@ dependency notices intact.
 If you need to create log or a temporary file (e.g. for a plan to implement and track) create and use 
 `.plan` directory which is explicitly ignored in `.gitignore`
 Do not add any temporary files into main unignored tree.
+
+## Persistent IDE workspace
+
+`.ideenv/` is an explicitly persistent, ignored workspace reserved for IDE
+development setup. Keep IDE dependency installations in `.ideenv/deps`, native
+helper tools and offline runtimes in `.ideenv/tools`, required dependency sources
+in `.ideenv/src`, and IDE build trees/generated assets in `.ideenv/build`.
+References to other persistent system installations are allowed. IDE presets and
+their dependencies must not rely on `.plan` surviving cleanup. Do not treat
+`.ideenv` as temporary storage or remove it during routine cleanup; use `.plan`
+for task logs, scratch scripts and validation reports.
