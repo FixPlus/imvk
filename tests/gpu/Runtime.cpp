@@ -231,7 +231,7 @@ TEST_F(VulkanTest, SharedConflictingSparseAndOversizedSetLayoutsAreHandled) {
 }
 } // namespace imvk::test
 
-#include "imvk/graph/Workloads.hpp"
+#include "imvk/graph/WorkloadRegistry.hpp"
 namespace imvk::test {} // namespace imvk::test
 
 #include "ModuleRuntime.hpp"
@@ -436,7 +436,7 @@ namespace imvk::test {
 TEST_F(VulkanTest,
        LibraryDiagnosticsAreExplicitAndReflectionFailureReachesCaller) {
   GraphicsEngine engine{state->context, {}};
-  graph::MaterializationEnvironment environment{engine};
+  graph::RuntimeEnvironment environment{engine};
   mlir::MLIRContext context;
   ir::GraphBuilder source{context};
   graph::WorkloadRegistry registry;
@@ -456,9 +456,9 @@ TEST_F(VulkanTest,
   {
     Capture stdoutCapture{std::cout, output.rdbuf()},
         stderrCapture{std::cerr, errors.rdbuf()};
-    graph::MaterializationContext materialization{environment, source.module(),
-                                                  registry};
-    materialization.dumpResourcePlan(dump);
+    auto execution =
+        graph::materializeGraph(environment, source.module(), registry);
+    execution->dumpResourcePlan(dump);
     Stage::Description description;
     description.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     const std::array<unsigned, 5> invalidSpirv{};

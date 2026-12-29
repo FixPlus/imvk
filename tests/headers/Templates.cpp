@@ -1,8 +1,13 @@
 #include "imvk/base/Object.hpp"
 #include "imvk/base/Utils.hpp"
+#include "imvk/graph/Runtime.hpp"
 #include <array>
 #include <memory>
 #include <string>
+#include <type_traits>
+
+static_assert(std::is_abstract_v<imvk::graph::Runtime>);
+static_assert(std::has_virtual_destructor_v<imvk::graph::Runtime>);
 
 void imvkPublicTemplateProbe() {
   imvk::PerThreadStorage<std::string> strings;

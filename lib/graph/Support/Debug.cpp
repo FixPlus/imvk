@@ -1,4 +1,4 @@
-#include "imvk/graph/Debug.hpp"
+#include "imvk/graph/Support/Debug.hpp"
 #include "imvk/graph/IR/ImvkOps.hpp"
 #include "imvk/graph/Transforms/Metadata.hpp"
 #include "imvk/graph/Transforms/Storage.hpp"

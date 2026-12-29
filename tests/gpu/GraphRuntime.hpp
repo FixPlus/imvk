@@ -3,8 +3,8 @@
 #include "../Test.hpp"
 
 #include "imvk/base/Pipeline.hpp"
-#include "imvk/graph/ImageSupport.hpp"
 #include "imvk/graph/Workloads.hpp"
+#include "imvk/utils/ImageSupport.hpp"
 #include <algorithm>
 #include <memory>
 #include <span>
@@ -12,8 +12,8 @@
 #include <vkw/Buffer.hpp>
 
 namespace imvk::test {
-struct GraphTestEnvironment : graph::MaterializationEnvironment {
-  using MaterializationEnvironment::MaterializationEnvironment;
+struct GraphTestEnvironment : graph::RuntimeEnvironment {
+  using RuntimeEnvironment::RuntimeEnvironment;
   VkCommandBuffer commands = VK_NULL_HANDLE;
 };
 using HostWords = vkw::Buffer<uint32_t>;
@@ -94,8 +94,8 @@ struct ComputeTraits {
 };
 class ImageKernel final : public graph::MatComputeContext {
 public:
-  ImageKernel(const graph::MaterializationEnvironment &environment,
-              const graph::ComputeContext::MaterializationInfo &info,
+  ImageKernel(const graph::RuntimeEnvironment &environment,
+              const graph::ComputeContext::RuntimeInfo &info,
               std::span<const unsigned> spirv)
       : m_output(*info.descriptors.back().image()),
         m_layout(environment.engine(),
@@ -138,14 +138,14 @@ private:
 };
 inline void executeGraph(GraphicsEngine &engine,
                          GraphTestEnvironment &environment,
-                         graph::MaterializationContext &materialization) {
+                         graph::Runtime &execution) {
   vkw::PrimaryCommandBuffer buffer{engine.commandPool()};
   engine.submitFrame([&](const Frame &frame) {
     environment.commands = buffer;
     {
       vkw::BufferRecorder recorder{buffer,
                                    VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-      materialization.run(recorder, frame);
+      execution.run(recorder, frame);
     }
     vkw::SubmitInfo info;
     info.addCommands(buffer);

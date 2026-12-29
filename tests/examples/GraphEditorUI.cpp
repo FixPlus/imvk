@@ -937,7 +937,7 @@ TEST_F(GraphEditorUIFrame, PopupsFollowPanZoomFilterSelectionDismissAndReopen) {
   click(Access::trigger(*ui, workload).GetCenter());
   click({1300, 800});
   EXPECT_EQ(popup(), nullptr);
-  // Apply replaces the materialization's ImGui context while retaining the
+  // Apply replaces the runtime's ImGui context while retaining the
   // editor and semantic popup state. Reopen both kinds in the new context.
   ImGui::DestroyContext(imgui);
   initImGui();
@@ -1058,7 +1058,7 @@ TEST_F(GraphEditorUIFrame, StableDisjointHighIDsFocusApplyFailureAndOverflow) {
   EXPECT_FALSE(ui->focus(42));
   auto committed = draft->commit();
   ASSERT_TRUE(mlir::succeeded(committed));
-  // Replacing a materialization creates another ImGui context. The editor's
+  // Replacing a runtime creates another ImGui context. The editor's
   // semantic maps and node positions must survive it.
   ImGui::DestroyContext(imgui);
   initImGui();

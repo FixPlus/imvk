@@ -1,13 +1,18 @@
 #pragma once
 
-#include <string>
+#include <cstddef>
 
 #include <optional>
 #include <string_view>
 #include <vector>
 #include <vulkan/vulkan.h>
 
-namespace imvk::graph {
+namespace imvk::utils {
+VkImageType imageTypeForExtents(VkExtent3D extents);
+VkImageViewType imageViewTypeForImage(const VkImageCreateInfo &info);
+std::optional<VkImageType> imageTypeForViewType(VkImageViewType viewType);
+bool imageViewTypeAcceptsLayers(VkImageViewType viewType, size_t layers);
+
 bool supportedImageFormat(VkFormat format);
 VkImageAspectFlags imageAspectMask(VkFormat format);
 
@@ -26,4 +31,4 @@ unsupportedBlit(const VkImageCreateInfo &source,
                 const VkImageCreateInfo &destination,
                 VkFormatFeatureFlags sourceFeatures,
                 VkFormatFeatureFlags destinationFeatures);
-} // namespace imvk::graph
+} // namespace imvk::utils

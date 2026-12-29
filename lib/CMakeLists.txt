@@ -10,7 +10,19 @@ function(imvk_add_component NAME)
   imvk_apply_developer_checks(imvk_${NAME})
 endfunction()
 
-set(IMVK_COMPONENTS base graphics copy graph)
+set(IMVK_COMPONENTS utils base graphics copy graph)
+
+set(imvk_header_root "${PROJECT_SOURCE_DIR}/include/imvk")
+add_library(imvk_utils STATIC utils/ImageSupport.cpp
+  "${imvk_header_root}/utils/ImageSupport.hpp")
+add_library(imvk::utils ALIAS imvk_utils)
+set_target_properties(imvk_utils PROPERTIES EXPORT_NAME utils)
+target_compile_features(imvk_utils PUBLIC cxx_std_23)
+target_include_directories(imvk_utils PUBLIC
+  "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
+  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+target_link_libraries(imvk_utils PUBLIC Vulkan::Headers)
+imvk_apply_developer_checks(imvk_utils)
 
 imvk_add_component(base
   base/Context.cpp base/EngineBase.cpp base/DescriptorSet.cpp
@@ -19,7 +31,7 @@ imvk_add_component(graphics
   graphics/Engine.cpp graphics/Pipeline.cpp graphics/Swapchain.cpp)
 imvk_add_component(copy copy/Engine.cpp)
 imvk_add_component(graph
-  graph/ImageSupport.cpp graph/Materialization.cpp graph/Workloads.cpp
+  graph/Runtime.cpp graph/Workloads.cpp graph/WorkloadRegistry.cpp
   graph/Vulkan/Framebuffer.cpp graph/Vulkan/Runtime.cpp graph/Vulkan/Images.cpp
   graph/Vulkan/Transfers.cpp graph/Vulkan/Descriptors.cpp graph/Vulkan/Workloads.cpp)
 
@@ -27,13 +39,13 @@ imvk_add_component(graph
 # component carries its own closure so consumers can link individual targets.
 target_link_libraries(imvk_graphics PUBLIC imvk_base)
 target_link_libraries(imvk_copy PUBLIC imvk_base)
-target_link_libraries(imvk_graph PUBLIC imvk_graphics)
+target_link_libraries(imvk_graph PUBLIC imvk_graphics imvk_utils)
 
 add_library(imvk_graph_ir STATIC
   graph/IR/ImvkDialect.cpp graph/IR/ImvkTypes.cpp graph/IR/ImvkAttrs.cpp graph/IR/Formats.cpp
   graph/IR/ImvkInterfaces.cpp graph/IR/ImvkOps.cpp graph/IR/Contracts.cpp
-  graph/IR/WorkloadOps.cpp graph/IR/Builders.cpp graph/IR/ImvkEffects.cpp graph/IR/Draft.cpp
-  graph/Compilation.cpp graph/Debug.cpp
+  graph/IR/WorkloadOps.cpp graph/IR/Builders.cpp graph/IR/ImvkEffects.cpp graph/Support/Draft.cpp
+  graph/Compilation.cpp graph/Support/Debug.cpp
   graph/Transforms/Metadata.cpp graph/Transforms/Conversions.cpp
   graph/Transforms/StorageAccess.cpp graph/Transforms/StoragePlanning.cpp
   graph/Transforms/Barriers.cpp graph/Transforms/VerifyMaterializable.cpp)

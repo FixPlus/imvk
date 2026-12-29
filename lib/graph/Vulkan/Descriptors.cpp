@@ -16,9 +16,8 @@ public:
                    VkImageLayout layout)
       : Base(engine, FOUses{&view->node()}), m_layout(layout) {
     if (view->type() == fon_type::ext)
-      throw MaterializationError(
-          MaterializationError::Code::unsupportedExecution,
-          "descriptor images require regular offscreen storage");
+      throw RuntimeError(RuntimeError::Code::unsupportedExecution,
+                         "descriptor images require regular offscreen storage");
   }
   DescriptorPayload<Kind> constructNew(FramedEngine &engine) {
     if constexpr (Kind == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
@@ -54,9 +53,9 @@ public:
   }
 };
 } // namespace
-Scene::MaterializedDescriptor
-createDescriptor(GraphicsEngine &engine, MatImage image, MatImageView view,
-                 const ir::DescriptorContract &binding) {
+MatDescriptor createDescriptor(GraphicsEngine &engine, MatImage image,
+                               MatImageView view,
+                               const ir::DescriptorContract &binding) {
   auto layout = static_cast<VkImageLayout>(binding.use.layout);
   Descriptor descriptor = [&]() -> Descriptor {
     switch (binding.kind) {
@@ -71,8 +70,8 @@ createDescriptor(GraphicsEngine &engine, MatImage image, MatImageView view,
       return Descriptor(engine, ImageAdaptor<VK_DESCRIPTOR_TYPE_STORAGE_IMAGE>(
                                     engine, view, layout));
     }
-    throw MaterializationError(MaterializationError::Code::unsupportedExecution,
-                               "unsupported image descriptor kind");
+    throw RuntimeError(RuntimeError::Code::unsupportedExecution,
+                       "unsupported image descriptor kind");
   }();
   return {std::move(descriptor), std::move(image)};
 }

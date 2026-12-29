@@ -1,6 +1,6 @@
 #include "Runtime.hpp"
-#include "imvk/graph/ImageSupport.hpp"
 #include "imvk/graph/detail/ImageView.hpp"
+#include "imvk/utils/ImageSupport.hpp"
 
 namespace imvk::graph::vulkan_detail {
 namespace {
@@ -10,23 +10,23 @@ VkImageCreateInfo resolveInfo(VkImageCreateInfo info,
   auto layers = sources.layers->get(), mips = sources.mips->get();
   if (kind < 1 || kind > 3 || !layers || !mips || layers > UINT32_MAX ||
       mips > UINT32_MAX)
-    throw MaterializationError(
-        MaterializationError::Code::invalidDynamicValue,
+    throw RuntimeError(
+        RuntimeError::Code::invalidDynamicValue,
         "image kind or subresource counts are outside their supported range");
   info.imageType = static_cast<VkImageType>(kind - 1);
   info.extent = sources.extent->get();
   info.format = sources.format->get();
   info.arrayLayers = static_cast<uint32_t>(layers);
   info.mipLevels = static_cast<uint32_t>(mips);
-  if (auto reason = invalidImageParameters(info))
-    throw MaterializationError(MaterializationError::Code::invalidDynamicValue,
-                               std::string(*reason));
-  auto depth = imageAspectMask(info.format) == VK_IMAGE_ASPECT_DEPTH_BIT;
+  if (auto reason = imvk::utils::invalidImageParameters(info))
+    throw RuntimeError(RuntimeError::Code::invalidDynamicValue,
+                       std::string(*reason));
+  auto depth =
+      imvk::utils::imageAspectMask(info.format) == VK_IMAGE_ASPECT_DEPTH_BIT;
   if ((depth && (info.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) ||
       (!depth && (info.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)))
-    throw MaterializationError(
-        MaterializationError::Code::invalidDynamicValue,
-        "image format aspects disagree with attachment usage");
+    throw RuntimeError(RuntimeError::Code::invalidDynamicValue,
+                       "image format aspects disagree with attachment usage");
   return info;
 }
 void validateDevice(vkw::Device &device, const VkImageCreateInfo &info) {
@@ -36,8 +36,8 @@ void validateDevice(vkw::Device &device, const VkImageCreateInfo &info) {
           device.physicalDevice(), info.format, info.imageType, info.tiling,
           info.usage, info.flags, &properties);
   if (result == VK_ERROR_FORMAT_NOT_SUPPORTED)
-    throw MaterializationError(
-        MaterializationError::Code::unsupportedExecution,
+    throw RuntimeError(
+        RuntimeError::Code::unsupportedExecution,
         "device does not support the planned image format/type/usage");
   using vkw::postError;
   using vkw::VulkanError;
@@ -48,9 +48,8 @@ void validateDevice(vkw::Device &device, const VkImageCreateInfo &info) {
       info.arrayLayers > properties.maxArrayLayers ||
       info.mipLevels > properties.maxMipLevels ||
       !(properties.sampleCounts & VK_SAMPLE_COUNT_1_BIT))
-    throw MaterializationError(
-        MaterializationError::Code::unsupportedExecution,
-        "planned image exceeds the device's image limits");
+    throw RuntimeError(RuntimeError::Code::unsupportedExecution,
+                       "planned image exceeds the device's image limits");
 }
 void updateInfo(AllocationTelemetry &telemetry, const VkImageCreateInfo &info) {
   auto &resource = telemetry.resource;
@@ -109,7 +108,7 @@ class RegularImage final
       public MatImageBase {
 public:
   RegularImage(FramedEngine &engine, ImageSources sources,
-               VkImageCreateInfo info, MatAllocationTelemetry telemetry)
+               VkImageCreateInfo info, AllocationTelemetryRef telemetry)
       : FONode(engine, FOUses{sources.extent, sources.kind, sources.format,
                               sources.layers, sources.mips, telemetry}),
         MatImageBase(fon_type::swap), m_sources(std::move(sources)),
@@ -136,7 +135,7 @@ public:
 private:
   ImageSources m_sources;
   VkImageCreateInfo m_info;
-  MatAllocationTelemetry m_telemetry;
+  AllocationTelemetryRef m_telemetry;
   boost::container::small_vector<bool, 2> m_constructed;
 };
 void intrusive_ptr_add_ref(RegularImage *image) {
@@ -151,16 +150,15 @@ class PresentedImage final
       public MatImageBase {
 public:
   PresentedImage(GraphicsEngine &engine, ImageSources sources,
-                 VkImageCreateInfo info, MatAllocationTelemetry telemetry)
+                 VkImageCreateInfo info, AllocationTelemetryRef telemetry)
       : FONode(engine,
                FOUses{engine.swapchain(), sources.extent, sources.kind,
                       sources.format, sources.layers, sources.mips, telemetry}),
         MatImageBase(fon_type::ext), m_sources(std::move(sources)),
         m_info(info), m_telemetry(std::move(telemetry)) {
     if (!engine.swapchain())
-      throw MaterializationError(
-          MaterializationError::Code::unsupportedExecution,
-          "presentation requires a swapchain");
+      throw RuntimeError(RuntimeError::Code::unsupportedExecution,
+                         "presentation requires a swapchain");
     engine.setSwapchainUsage(info.usage);
   }
   FOReconstructible &node() override { return *this; }
@@ -188,8 +186,8 @@ public:
         expected.mipLevels != actual.mipLevels ||
         expected.samples != actual.samples ||
         (expected.usage & actual.usage) != expected.usage)
-      throw MaterializationError(
-          MaterializationError::Code::invalidDynamicValue,
+      throw RuntimeError(
+          RuntimeError::Code::invalidDynamicValue,
           "presented image metadata/usage does not match the actual swapchain");
     m_info = actual;
     updateInfo(*m_telemetry->get(), m_info);
@@ -200,7 +198,7 @@ public:
 private:
   ImageSources m_sources;
   VkImageCreateInfo m_info;
-  MatAllocationTelemetry m_telemetry;
+  AllocationTelemetryRef m_telemetry;
 };
 void intrusive_ptr_add_ref(PresentedImage *image) {
   intrusive_ptr_add_ref(static_cast<FONodeBase *>(image));
@@ -233,16 +231,14 @@ VkImageViewCreateInfo viewInfo(MatImageBase &image, FrameID index,
                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
                       VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)))
-    throw MaterializationError(
-        MaterializationError::Code::unsupportedExecution,
-        "planned image usage does not permit an image view");
+    throw RuntimeError(RuntimeError::Code::unsupportedExecution,
+                       "planned image usage does not permit an image view");
   if (type == VK_IMAGE_VIEW_TYPE_MAX_ENUM)
-    type = imageViewTypeForImage(info);
-  if (imageTypeForViewType(type) != info.imageType ||
-      !imageViewTypeAcceptsLayers(type, info.arrayLayers))
-    throw MaterializationError(
-        MaterializationError::Code::invalidDynamicValue,
-        "image kind/layers cannot satisfy the requested view");
+    type = imvk::utils::imageViewTypeForImage(info);
+  if (imvk::utils::imageTypeForViewType(type) != info.imageType ||
+      !imvk::utils::imageViewTypeAcceptsLayers(type, info.arrayLayers))
+    throw RuntimeError(RuntimeError::Code::invalidDynamicValue,
+                       "image kind/layers cannot satisfy the requested view");
   VkImageViewCreateInfo result{.sType =
                                    VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
   result.image = image.image(index);
@@ -251,7 +247,7 @@ VkImageViewCreateInfo viewInfo(MatImageBase &image, FrameID index,
   result.components = {
       VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
       VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY};
-  result.subresourceRange = {imageAspectMask(info.format), 0,
+  result.subresourceRange = {imvk::utils::imageAspectMask(info.format), 0,
                              singleMip ? 1u : info.mipLevels, 0,
                              info.arrayLayers};
   return result;
@@ -337,10 +333,10 @@ void intrusive_ptr_release(PresentedView *view) {
 } // namespace
 MatImage createImage(GraphicsEngine &engine, ImageSources sources,
                      const VkImageCreateInfo &info, bool presented,
-                     MatAllocationTelemetry telemetry) {
+                     AllocationTelemetryRef telemetry) {
   if (presented && !engine.swapchain())
-    throw MaterializationError(MaterializationError::Code::unsupportedExecution,
-                               "presentation requires a swapchain");
+    throw RuntimeError(RuntimeError::Code::unsupportedExecution,
+                       "presentation requires a swapchain");
   if (presented)
     return engine.createNode<PresentedImage>(std::move(sources), info,
                                              std::move(telemetry));

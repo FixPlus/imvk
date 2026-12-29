@@ -1,6 +1,6 @@
 #include "../Test.hpp"
 
-#include "imvk/graph/ImageSupport.hpp"
+#include "imvk/utils/ImageSupport.hpp"
 #include <array>
 #include <stdexcept>
 namespace imvk::graph {
@@ -12,7 +12,7 @@ TEST(ImageChains, CopyRegionsCoverEveryMipAndArrayLayer) {
   image.arrayLayers = 3;
   image.mipLevels = 4;
   image.samples = VK_SAMPLE_COUNT_1_BIT;
-  const auto regions = imageCopyRegions(image, image);
+  const auto regions = imvk::utils::imageCopyRegions(image, image);
   ASSERT_EQ(regions.size(), 4);
   const std::array<VkExtent3D, 4> expected{
       {{15, 9, 1}, {7, 4, 1}, {3, 2, 1}, {1, 1, 1}}};
@@ -26,6 +26,7 @@ TEST(ImageChains, CopyRegionsCoverEveryMipAndArrayLayer) {
   }
   auto incompatible = image;
   incompatible.mipLevels = 1;
-  EXPECT_THROW(imageCopyRegions(image, incompatible), std::invalid_argument);
+  EXPECT_THROW(imvk::utils::imageCopyRegions(image, incompatible),
+               std::invalid_argument);
 }
 } // namespace imvk::graph

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "imvk/graph/IR/Draft.hpp"
+#include "imvk/graph/Support/Draft.hpp"
 #include <filesystem>
 #include <stdexcept>
 

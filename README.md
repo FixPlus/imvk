@@ -17,7 +17,7 @@ requirements, image restrictions and executable examples.
 
 ## Compute support
 
-`imvk.compute_pass` is implemented through the graphics-backed materialization
+`imvk.compute_pass` is implemented through the graphics-backed runtime
 backend. The reserved `imvk::ComputeEngine` is unavailable: its constructor is
 deleted and `ComputeEngine::available` is false. There is no dedicated compute
 component target or standalone compute-queue dispatch API.
@@ -39,6 +39,12 @@ lightweight CMake build and optional instrumentation.
 Graph compilation uses pinned LLVM/MLIR 21.1.8 and matching native TableGen
 tools. See [the module API and tool setup](docs/mlir.md). Base-only consumers
 remain independent of LLVM/MLIR discovery.
+
+Generic image helpers are available from `imvk/utils/ImageSupport.hpp` through
+the independent `imvk::utils` component. Graph execution uses the `Runtime`
+interface returned by `materializeGraph` with unique ownership; see
+`imvk/graph/Runtime.hpp`, `RuntimeObjects.hpp`, and `WorkloadRegistry.hpp`.
+Draft editing, debug inspection and statistics headers live in `imvk/graph/Support`.
 
 Use Nix 2.27+ with `nix-command` and `flakes` enabled on Linux or WSL:
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "GraphRuntime.hpp"
-#include "imvk/graph/Workloads.hpp"
+#include "imvk/graph/WorkloadRegistry.hpp"
 
 #include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
 
@@ -40,8 +40,8 @@ inline auto rawR32Regions(const VkImageCreateInfo &info) {
   if (info.format != VK_FORMAT_R32_UINT && info.format != VK_FORMAT_R32_SINT &&
       info.format != VK_FORMAT_R32_SFLOAT &&
       info.format != VK_FORMAT_D32_SFLOAT)
-    throw graph::MaterializationError(
-        graph::MaterializationError::Code::invalidDynamicValue,
+    throw graph::RuntimeError(
+        graph::RuntimeError::Code::invalidDynamicValue,
         "test transfer requires a single 32-bit component");
   std::vector<VkBufferImageCopy> regions;
   VkDeviceSize offset = 0;
@@ -49,7 +49,7 @@ inline auto rawR32Regions(const VkImageCreateInfo &info) {
   for (uint32_t mip = 0; mip != info.mipLevels; ++mip) {
     VkBufferImageCopy region{};
     region.bufferOffset = offset;
-    region.imageSubresource = {graph::imageAspectMask(info.format), mip, 0,
+    region.imageSubresource = {utils::imageAspectMask(info.format), mip, 0,
                                info.arrayLayers};
     region.imageExtent = extent;
     regions.push_back(region);
@@ -67,7 +67,7 @@ inline void registerUpload(graph::WorkloadRegistry &registry,
   registry.setCommand(
       name, uploadContract(anyNumeric),
       [buffer =
-           &buffer](const graph::MaterializationEnvironment &environment,
+           &buffer](const graph::RuntimeEnvironment &environment,
                     std::span<const graph::MatImage> images) -> graph::MatNode {
         auto image = images.front();
         auto *env = &static_cast<const GraphTestEnvironment &>(environment);
@@ -89,7 +89,7 @@ inline void registerReadback(graph::WorkloadRegistry &registry,
   registry.setCommand(
       name, contract,
       [buffer =
-           &buffer](const graph::MaterializationEnvironment &environment,
+           &buffer](const graph::RuntimeEnvironment &environment,
                     std::span<const graph::MatImage> images) -> graph::MatNode {
         auto image = images.front();
         auto *env = &static_cast<const GraphTestEnvironment &>(environment);

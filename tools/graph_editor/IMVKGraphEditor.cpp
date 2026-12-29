@@ -3,12 +3,12 @@
 #include "IMVKGraphEditorUI.hpp"
 #include "IMVKGraphFileDialog.hpp"
 #include "IMVKGraphSource.hpp"
-#include "imvk/graph/Workloads.hpp"
+#include "imvk/graph/WorkloadRegistry.hpp"
 
 #include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
 
 #include "imvk/graph/IR/Builders.hpp"
-#include "imvk/graph/IR/Draft.hpp"
+#include "imvk/graph/Support/Draft.hpp"
 #include "imvk/graph/Transforms/Storage.hpp"
 #include <imgui_node_editor.h>
 #include <mlir/Dialect/Arith/IR/Arith.h>
@@ -20,9 +20,8 @@
 namespace ed = ax::NodeEditor;
 namespace imvk::utils {
 namespace {
-graph::MaterializationError editorError(std::string message) {
-  return {graph::MaterializationError::Code::invalidWorkflow,
-          std::move(message)};
+graph::RuntimeError editorError(std::string message) {
+  return {graph::RuntimeError::Code::invalidWorkflow, std::move(message)};
 }
 using ir::editor::DraftPin;
 using ir::editor::EditorID;
@@ -92,14 +91,14 @@ mlir::Operation *call(mlir::OpBuilder &builder, mlir::Location location,
 } // namespace
 
 struct GraphEditor::Impl {
-  const MaterializationEnvironment &environment;
+  const RuntimeEnvironment &environment;
   ir::editor::GraphDraft draft;
   graph::WorkloadRegistry registry;
   std::map<std::string, ir::WorkloadContract> choices;
   graph::Scene guiPreview, guiEmpty;
   Editor editor = makeEditor();
-  std::unique_ptr<graph::MaterializationContext> active, candidate;
-  std::unique_ptr<graph::MaterializationContext> recovery;
+  std::unique_ptr<graph::Runtime> active, candidate;
+  std::unique_ptr<graph::Runtime> recovery;
   std::string diagnostics, sourceText, finalText, pendingSource, pendingFinal;
   std::unique_ptr<GraphEditorUI> ui =
       std::make_unique<GraphEditorUI>(draft, choices);
@@ -128,7 +127,7 @@ struct GraphEditor::Impl {
     ++revision;
   }
 
-  Impl(const MaterializationEnvironment &env, mlir::ModuleOp source,
+  Impl(const RuntimeEnvironment &env, mlir::ModuleOp source,
        const SceneTable &scenes, const ComputeContextTable &computes)
       : environment(env), draft(source),
         activeUsage(env.engine().swapchainUsage()), savedUsage(activeUsage) {
@@ -245,8 +244,7 @@ struct GraphEditor::Impl {
     auto usage = environment.engine().swapchainUsage();
     ir::GraphBuilder empty(*draft.context(), draft.entryName());
     injectGui(empty.module(), false);
-    recovery = std::make_unique<graph::MaterializationContext>(
-        environment, empty.module(), registry);
+    recovery = graph::materializeGraph(environment, empty.module(), registry);
     recoveryUsage = usage | environment.engine().swapchainUsage();
     environment.engine().setSwapchainUsage(recoveryUsage);
   }
@@ -298,8 +296,8 @@ struct GraphEditor::Impl {
           graph::debug::inspect(compiled->module(), draft.entryName()));
       phase = "Materialization";
       start = std::chrono::steady_clock::now();
-      auto next = std::make_unique<graph::MaterializationContext>(
-          environment, std::move(*compiled), registry);
+      auto next =
+          graph::materializeGraph(environment, std::move(*compiled), registry);
       debugUI.materializationMilliseconds =
           std::chrono::duration<double, std::milli>(
               std::chrono::steady_clock::now() - start)
@@ -312,7 +310,7 @@ struct GraphEditor::Impl {
       injectFailure = false;
       debugUI.status =
           "Compiled and materialized; awaiting first successful recording.";
-    } catch (const graph::MaterializationError &error) {
+    } catch (const graph::RuntimeError &error) {
       diagnostics += error.what();
       GraphDiagnostic diagnostic{phase, error.what(), ""};
       diagnostic.source = error.sourceNode();
@@ -335,7 +333,7 @@ struct GraphEditor::Impl {
       try {
         candidate->setProfilingEnabled(debugUI.profiling);
         candidate->run(commands, frame);
-      } catch (const graph::MaterializationError &error) {
+      } catch (const graph::RuntimeError &error) {
         debugUI.recordRuntime(candidate->statistics());
         GraphDiagnostic diagnostic{"First recording", error.what(), ""};
         diagnostic.source = error.sourceNode();
@@ -373,7 +371,7 @@ struct GraphEditor::Impl {
       try {
         active->run(commands, frame);
         debugUI.recordRuntime(active->statistics());
-      } catch (const graph::MaterializationError &error) {
+      } catch (const graph::RuntimeError &error) {
         debugUI.recordRuntime(active->statistics());
         GraphDiagnostic diagnostic{"Recording", error.what(), ""};
         diagnostic.source = error.sourceNode();
@@ -586,7 +584,7 @@ struct GraphEditor::Impl {
   }
 };
 
-GraphEditor::GraphEditor(const MaterializationEnvironment &env,
+GraphEditor::GraphEditor(const RuntimeEnvironment &env,
                          mlir::OwningOpRef<mlir::ModuleOp> initial,
                          SceneTable scenes, ComputeContextTable computes)
     : m_impl(std::make_unique<Impl>(env, *initial, scenes, computes)) {}

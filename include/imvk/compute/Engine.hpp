@@ -6,7 +6,7 @@ struct ComputeEngineCreateInfo {};
 
 /// Reserved, unavailable standalone engine API. There is no dedicated compute
 /// component or dispatch implementation. Use graph::ComputePass through the
-/// graphics-backed materialization environment for supported compute workflows.
+/// graphics-backed runtime environment for supported compute workflows.
 class ComputeEngine {
 public:
   static constexpr bool available = false;

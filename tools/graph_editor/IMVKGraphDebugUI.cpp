@@ -514,7 +514,7 @@ void GraphDebugUI::drawRuntime() {
   ImGui::SameLine();
   bytes(runtime.peakBytes);
   ImGui::TextWrapped("Allocator bytes include all frames-in-flight copies and "
-                     "deferred image destruction for this materialization. "
+                     "deferred image destruction for this runtime. "
                      "External swapchain, callbacks' private resources, views "
                      "and allocator reserved block space are excluded.");
   if (!history.empty()) {

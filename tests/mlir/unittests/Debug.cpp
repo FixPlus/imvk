@@ -1,4 +1,4 @@
-#include "imvk/graph/Debug.hpp"
+#include "imvk/graph/Support/Debug.hpp"
 #include "imvk/graph/Compilation.hpp"
 #include "imvk/graph/IR/Builders.hpp"
 #include <gtest/gtest.h>

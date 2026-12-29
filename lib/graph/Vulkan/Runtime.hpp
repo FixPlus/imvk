@@ -1,7 +1,7 @@
 #pragma once
 
-#include "imvk/graph/Materialization.hpp"
-#include "imvk/graph/Workloads.hpp"
+#include "imvk/graph/Runtime.hpp"
+#include "imvk/graph/WorkloadRegistry.hpp"
 
 #include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
 
@@ -15,8 +15,6 @@
 #include <unordered_map>
 
 namespace imvk::graph::vulkan_detail {
-using MatCount = MatHostValue<uint64_t>;
-using MatKind = MatHostValue<uint32_t>;
 using HostValue =
     std::variant<std::monostate, MatCount, MatKind, MatFormat, MatExtents>;
 struct ImageSources {
@@ -43,31 +41,32 @@ public:
   AllocationTelemetryNode(FramedEngine &engine)
       : FONode(engine, std::make_unique<AllocationTelemetry>()) {}
 };
-using MatAllocationTelemetry = FONodeView<AllocationTelemetryNode>;
+using AllocationTelemetryRef = FONodeView<AllocationTelemetryNode>;
 MatImage createImage(GraphicsEngine &engine, ImageSources sources,
                      const VkImageCreateInfo &info, bool presented,
-                     MatAllocationTelemetry telemetry);
+                     AllocationTelemetryRef telemetry);
 MatImageView createImageView(GraphicsEngine &engine, MatImage image,
                              VkImageViewType type, bool singleMip);
-Scene::MaterializedDescriptor
-createDescriptor(GraphicsEngine &engine, MatImage image, MatImageView view,
-                 const ir::DescriptorContract &binding);
+MatDescriptor createDescriptor(GraphicsEngine &engine, MatImage image,
+                               MatImageView view,
+                               const ir::DescriptorContract &binding);
 
-class Runtime {
+class Runtime final : public graph::Runtime {
 public:
-  Runtime(const MaterializationEnvironment &environment,
-          CompiledModule compiled, const WorkloadRegistry &registry);
-  const CompiledModule &compiled() const { return m_compiled; }
-  const MatImage &image(llvm::StringRef name) const;
-  const MatImage &image(mlir::Value value) const;
-  MatImageView view(llvm::StringRef name);
+  Runtime(const RuntimeEnvironment &environment, CompiledModule compiled,
+          const WorkloadRegistry &registry);
+  const CompiledModule &compiledModule() const override { return m_compiled; }
+  const MatImage &image(llvm::StringRef name) const override;
+  const MatImage &image(mlir::Value value) const override;
+  MatImageView imageView(llvm::StringRef name) override;
+  const RuntimeEnvironment &env() const override { return m_environment; }
   MatImageView view(mlir::Value value,
                     VkImageViewType type = VK_IMAGE_VIEW_TYPE_MAX_ENUM,
                     bool singleMip = false);
-  void run(vkw::BufferRecorder &recorder, const Frame &frame);
-  void dump(std::ostream &stream) const;
-  void setProfilingEnabled(bool enabled) { m_profiling = enabled; }
-  const RuntimeStatistics &statistics() const {
+  void run(vkw::BufferRecorder &recorder, const Frame &frame) override;
+  void dumpResourcePlan(std::ostream &stream) const override;
+  void setProfilingEnabled(bool enabled) override { m_profiling = enabled; }
+  const RuntimeStatistics &statistics() const override {
     return m_statistics[m_statisticsIndex];
   }
 
@@ -75,9 +74,8 @@ private:
   template <typename T> const T &host(mlir::Value value) const {
     auto found = m_values.find(value);
     if (found == m_values.end() || !std::holds_alternative<T>(found->second))
-      throw MaterializationError(
-          MaterializationError::Code::invalidWorkflow,
-          "missing or incorrectly typed compiled host value");
+      throw RuntimeError(RuntimeError::Code::invalidWorkflow,
+                         "missing or incorrectly typed compiled host value");
     return std::get<T>(found->second);
   }
   void addHostOperation(mlir::Operation &operation,
@@ -94,10 +92,10 @@ private:
   struct ImageStorage {
     MatImage image;
     std::unordered_map<uint64_t, MatImageView> views;
-    MatAllocationTelemetry telemetry;
+    AllocationTelemetryRef telemetry;
   };
   CompiledModule m_compiled;
-  const MaterializationEnvironment &m_environment;
+  const RuntimeEnvironment &m_environment;
   llvm::DenseMap<mlir::Value, HostValue> m_values;
   std::vector<ImageStorage> m_storage;
   std::unordered_map<std::string, mlir::Value> m_outputs;

@@ -7,7 +7,7 @@
 #include "IMVKgui.hpp"
 
 #include "imvk/copy/Engine.hpp"
-#include "imvk/graph/Materialization.hpp"
+#include "imvk/graph/Runtime.hpp"
 #include "imvk/graph/Workloads.hpp"
 #include "imvk/graphics/Engine.hpp"
 
@@ -23,9 +23,8 @@ namespace imvk::utils {
 
 class GraphScene : public imvk::graph::MatScene {
 public:
-  GraphScene(const MaterializationEnvironment &me,
-             const imvk::graph::Scene::MaterializationInfo &sceneInfo,
-             auto &&onGui)
+  GraphScene(const RuntimeEnvironment &me,
+             const imvk::graph::Scene::RuntimeInfo &sceneInfo, auto &&onGui)
       : m_gui(me.window(), me.engine(), me.copyEngine(), me.shaderLoader()),
         m_pp(me.pipelinePool()), m_onGui(std::forward<decltype(onGui)>(onGui)) {
     assert(sceneInfo.descriptors.size() <= 1);
@@ -42,17 +41,13 @@ public:
         imvk::ir::colorAttachment(imvk::ir::LoadOp::clear));
     if (preview)
       ret.descriptors.emplace_back(imvk::ir::sampledImage());
-    ret.materialization =
-        [onGui = std::move(onGui)](
-            const imvk::graph::MaterializationEnvironment &envBase,
-            const imvk::graph::Scene::MaterializationInfo &sceneInfo) {
-          assert(dynamic_cast<const imvk::utils::MaterializationEnvironment *>(
-              &envBase));
-          auto &env =
-              static_cast<const imvk::utils::MaterializationEnvironment &>(
-                  envBase);
-          return std::make_unique<GraphScene>(env, sceneInfo, onGui);
-        };
+    ret.materialize = [onGui = std::move(onGui)](
+                          const imvk::graph::RuntimeEnvironment &envBase,
+                          const imvk::graph::Scene::RuntimeInfo &sceneInfo) {
+      assert(dynamic_cast<const imvk::utils::RuntimeEnvironment *>(&envBase));
+      auto &env = static_cast<const imvk::utils::RuntimeEnvironment &>(envBase);
+      return std::make_unique<GraphScene>(env, sceneInfo, onGui);
+    };
     return ret;
   }
   void onDraw(vkw::RenderPassRecorder &commands, const Frame &frame) override {
@@ -78,7 +73,7 @@ public:
       std::map<std::string,
                std::reference_wrapper<const imvk::graph::ComputeContext>>;
 
-  GraphEditor(const MaterializationEnvironment &me,
+  GraphEditor(const RuntimeEnvironment &me,
               mlir::OwningOpRef<mlir::ModuleOp> initialModule,
               SceneTable availableScenes = {},
               ComputeContextTable availableComputeContexts = {});

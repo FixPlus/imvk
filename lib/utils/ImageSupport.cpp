@@ -1,4 +1,4 @@
-#include "imvk/graph/ImageSupport.hpp"
+#include "imvk/utils/ImageSupport.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -6,7 +6,59 @@
 #include <string_view>
 #include <vulkan/vulkan_format_traits.hpp>
 
-namespace imvk::graph {
+namespace imvk::utils {
+VkImageType imageTypeForExtents(VkExtent3D extents) {
+  if (extents.depth > 1)
+    return VK_IMAGE_TYPE_3D;
+  if (extents.height > 1)
+    return VK_IMAGE_TYPE_2D;
+  return VK_IMAGE_TYPE_1D;
+}
+
+VkImageViewType imageViewTypeForImage(const VkImageCreateInfo &info) {
+  switch (info.imageType) {
+  case VK_IMAGE_TYPE_1D:
+    return info.arrayLayers > 1 ? VK_IMAGE_VIEW_TYPE_1D_ARRAY
+                                : VK_IMAGE_VIEW_TYPE_1D;
+  case VK_IMAGE_TYPE_2D:
+    return info.arrayLayers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+                                : VK_IMAGE_VIEW_TYPE_2D;
+  case VK_IMAGE_TYPE_3D:
+    return VK_IMAGE_VIEW_TYPE_3D;
+  default:
+    return VK_IMAGE_VIEW_TYPE_MAX_ENUM;
+  }
+}
+
+std::optional<VkImageType> imageTypeForViewType(VkImageViewType viewType) {
+  switch (viewType) {
+  case VK_IMAGE_VIEW_TYPE_1D:
+  case VK_IMAGE_VIEW_TYPE_1D_ARRAY:
+    return VK_IMAGE_TYPE_1D;
+  case VK_IMAGE_VIEW_TYPE_2D:
+  case VK_IMAGE_VIEW_TYPE_2D_ARRAY:
+    return VK_IMAGE_TYPE_2D;
+  case VK_IMAGE_VIEW_TYPE_3D:
+    return VK_IMAGE_TYPE_3D;
+  default:
+    return std::nullopt;
+  }
+}
+
+bool imageViewTypeAcceptsLayers(VkImageViewType viewType, size_t layers) {
+  switch (viewType) {
+  case VK_IMAGE_VIEW_TYPE_1D:
+  case VK_IMAGE_VIEW_TYPE_2D:
+  case VK_IMAGE_VIEW_TYPE_3D:
+    return layers == 1;
+  case VK_IMAGE_VIEW_TYPE_1D_ARRAY:
+  case VK_IMAGE_VIEW_TYPE_2D_ARRAY:
+    return layers > 1;
+  default:
+    return false;
+  }
+}
+
 namespace {
 bool ordinaryFormat(VkFormat format) {
   auto f = static_cast<vk::Format>(format);
@@ -139,4 +191,4 @@ unsupportedBlit(const VkImageCreateInfo &source,
     return "blits require matching layer and mip counts in this backend";
   return std::nullopt;
 }
-} // namespace imvk::graph
+} // namespace imvk::utils
