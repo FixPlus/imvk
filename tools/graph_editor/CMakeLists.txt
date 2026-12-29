@@ -8,7 +8,8 @@ find_path(IMVK_VULKAN_ENUM_HELPER_INCLUDE_DIR vulkan/vk_enum_string_helper.h
   DOC "Vulkan-Utility-Libraries headers used by the graph editor" REQUIRED)
 
 add_library(imvk_graph_editor_ui STATIC IMVKGraphEditorUI.cpp IMVKGraphDebugUI.cpp
-  IMVKGraphFileDialog.cpp IMVKGraphSource.cpp)
+  IMVKGraphFileDialog.cpp IMVKGraphSource.cpp
+  IMVKGraphEditorUI.hpp IMVKGraphDebugUI.hpp IMVKGraphFileDialog.hpp IMVKGraphSource.hpp)
 target_link_libraries(imvk_graph_editor_ui PUBLIC imvk_graph_ir imvk_imgui_ne
   PRIVATE Vulkan::Headers)
 target_include_directories(imvk_graph_editor_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -25,7 +26,7 @@ if(BUILD_TESTING)
   endforeach()
 endif()
 
-add_executable(graph_editor main.cpp IMVKGraphEditor.cpp)
+add_executable(graph_editor main.cpp IMVKGraphEditor.cpp IMVKGraphEditor.hpp)
 target_link_libraries(graph_editor PRIVATE imvk_app_utils imvk_graph_editor_ui)
 install(TARGETS graph_editor RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 

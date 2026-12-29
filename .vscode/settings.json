@@ -3,7 +3,9 @@
   "cmake.useCMakePresets": "always",
   "cmake.useVsDeveloperEnvironment": "always",
   "cmake.configureOnOpen": true,
+  "cmake.configureArgs": [],
   "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+  "C_Cpp.default.cppStandard": "c++23",
   // The number of spaces a tab is equal to. This setting is overridden
   // based on the file contents when `editor.detectIndentation` is true.
   "editor.tabSize": 2,
