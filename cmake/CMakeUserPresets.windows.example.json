@@ -1,0 +1,76 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "local-windows-dependencies",
+      "hidden": true,
+      "cacheVariables": {
+        "Boost_NO_BOOST_CMAKE": "ON",
+        "Boost_INCLUDE_DIR": "${sourceDir}/.ideenv/deps/boost_1_91_0",
+        "glm_DIR": "${sourceDir}/.ideenv/deps/glm/share/glm",
+        "IMVK_GOOGLETEST_SOURCE_DIR": "${sourceDir}/.ideenv/src/googletest",
+        "LLVM_TABLEGEN_EXE": "${sourceDir}/.ideenv/tools/llvm/bin/llvm-tblgen.exe",
+        "MLIR_TABLEGEN_EXE": "${sourceDir}/.ideenv/tools/llvm/bin/mlir-tblgen.exe",
+        "IMVK_FILECHECK_EXECUTABLE": "${sourceDir}/.ideenv/tools/llvm/bin/FileCheck.exe",
+        "IMVK_LIT_SOURCE_DIR": "${sourceDir}/.ideenv/tools/llvm/lit",
+        "IMVK_VULKAN_ENUM_HELPER_INCLUDE_DIR": "$env{VULKAN_SDK}/Include",
+        "IMVK_GLSLANG_VALIDATOR": "${sourceDir}/.ideenv/tools/glslang/bin/glslangValidator.exe"
+      },
+      "environment": {
+        "PATH": "$env{IMVK_VKW_ROOT}/bin;$penv{PATH}"
+      }
+    },
+    {
+      "name": "local-msvc-debug",
+      "displayName": "Local VS 2022 x64 Debug (all dependencies)",
+      "inherits": ["windows-msvc-debug", "local-windows-dependencies"],
+      "cacheVariables": {
+        "vkw_DIR": "$env{IMVK_VKW_ROOT}/lib/cmake/vkw",
+        "LLVM_DIR": "${sourceDir}/.ideenv/deps/llvm-mlir-debug/lib/cmake/llvm",
+        "MLIR_DIR": "${sourceDir}/.ideenv/deps/llvm-mlir-debug/lib/cmake/mlir",
+        "glfw3_DIR": "${sourceDir}/.ideenv/deps/glfw-debug/lib/cmake/glfw3"
+      },
+      "environment": {
+        "IMVK_VKW_ROOT": "${sourceDir}/.ideenv/deps/vkw-debug"
+      }
+    },
+    {
+      "name": "local-msvc-release",
+      "displayName": "Local VS 2022 x64 Release (all dependencies)",
+      "inherits": ["windows-msvc-release", "local-windows-dependencies"],
+      "cacheVariables": {
+        "vkw_DIR": "$env{IMVK_VKW_ROOT}/lib/cmake/vkw",
+        "LLVM_DIR": "${sourceDir}/.ideenv/deps/llvm-mlir-release/lib/cmake/llvm",
+        "MLIR_DIR": "${sourceDir}/.ideenv/deps/llvm-mlir-release/lib/cmake/mlir",
+        "glfw3_DIR": "${sourceDir}/.ideenv/deps/glfw-release/lib/cmake/glfw3"
+      },
+      "environment": {
+        "IMVK_VKW_ROOT": "${sourceDir}/.ideenv/deps/vkw-release"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "local-msvc-debug",
+      "inherits": "windows-msvc-debug",
+      "configurePreset": "local-msvc-debug"
+    },
+    {
+      "name": "local-msvc-release",
+      "inherits": "windows-msvc-release",
+      "configurePreset": "local-msvc-release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "local-msvc-debug",
+      "inherits": "windows-msvc-debug",
+      "configurePreset": "local-msvc-debug"
+    },
+    {
+      "name": "local-msvc-release",
+      "inherits": "windows-msvc-release",
+      "configurePreset": "local-msvc-release"
+    }
+  ]
+}

@@ -123,15 +123,90 @@ ctest --preset sdk-debug
 `sdk-release` uses Release. `headers` compiles isolated headers, `gpu` enables
 Vulkan result/validation tests, `asan` and `tsan` select Linux instrumentation,
 and `msvc-asan` uses MSVC RelWithDebInfo with the Release runtime. Configure,
-build and test presets share their name. Each writes only under ignored
-`.plan/build`; put local dependency paths in an ignored CMakeUserPresets.json
+build and test presets share their name. These SDK/check presets write under
+ignored `.plan/build`; the Windows IDE presets below use persistent `.ideenv/build`.
+Put local dependency paths in an ignored CMakeUserPresets.json
 or pass cache options on the configure command. No preset downloads dependencies.
 
 For an offline GTest checkout pass `-DIMVK_GOOGLETEST_SOURCE_DIR=/path/to/source`.
 The GPU preset requires a Vulkan 1.3 device and validation layers; the Linux Nix
 GPU check supplies a pinned test-only Mesa ICD. Examples and tests default off
 when imvk is added as a subdirectory, unless the parent explicitly chooses them.
-The presets deliberately enable tests and disable tools/shaders.
+The SDK/check presets enable tests and disable tools/shaders; `tools-*` and
+`windows-msvc-*` also build the graph editor and its shaders.
+
+## VS Code on Windows (Visual Studio 2022 x64)
+
+Open the checkout in native Windows VS Code with the recommended CMake Tools
+and C/C++ extensions. The workspace enables presets, obtains the Visual Studio
+developer environment, and uses CMake Tools as the IntelliSense configuration
+provider. The `windows-msvc-debug` and `windows-msvc-release` presets use Ninja
+with the VS 2022 v143 compiler, x64 host tools and an x64 target. CMake Tools
+uses the `vsInstanceVersion: 17` vendor setting to select VS 2022; use a current
+extension supporting that setting. See the
+[CMake Tools preset documentation](https://github.com/microsoft/vscode-cmake-tools/blob/main/docs/cmake-presets.md).
+
+Keep machine-specific paths in the ignored `CMakeUserPresets.json`. For a new
+checkout, copy the [Windows dependency template](../cmake/CMakeUserPresets.windows.example.json)
+to that file. Its defaults use the ignored **persistent IDE workspace**
+`.ideenv/`; install or copy dependencies there, or adjust the paths to other
+persistent installations. Existing local presets can instead inherit
+`windows-msvc-debug` or `windows-msvc-release`. Supply:
+
+- Separate Debug `/MDd` and Release `/MD` vkw, LLVM/MLIR and GLFW installations.
+  LLVM/MLIR must be 21.1.8 with RTTI ON and LLVM EH OFF. The presets select the
+  corresponding CRT without replacing CMake's default exception-handling flags.
+- Boost 1.91 headers, GLM, Vulkan SDK headers including
+  `vulkan/vk_enum_string_helper.h`, and Python 3 on `PATH`.
+- An offline GoogleTest source checkout (built with each configuration's CRT),
+  or matching installed GTest packages if `IMVK_GOOGLETEST_SOURCE_DIR` is removed.
+- Windows executables for LLVM/MLIR 21.1.8 TableGen and FileCheck, an offline
+  `llvm/utils/lit` tree, and the pinned linkage-enabled FixPlus glslang compiler.
+  Release host tools can generate code for either target configuration.
+
+The dependency template puts the selected vkw `bin` directory on the preset's
+`PATH`, so CTest and CMake Tools' Run/Debug find the matching `vkwrt.dll`.
+Reserve `.ideenv/` for IDE development state. Use `deps/` for installed Debug
+and Release libraries/headers, `tools/` for native helper executables and the
+offline lit runtime, and `src/` for any dependency sources needed by the IDE
+build (such as GoogleTest). System-wide installations may remain outside this
+directory. This workspace is persistent: routine `.plan` cleanup must not remove
+it, and an IDE setup must not reference dependencies or tools inside `.plan`.
+Keep task logs, scratch scripts and validation reports in temporary `.plan/`.
+
+IDE build trees, compilation databases and generated shader/demo assets are separate
+under `.ideenv/build/<preset>`. Each preset sets the development asset root to
+its own generated data, so the editor can run from VS Code without installing.
+Reconfigure after migrating an existing `.plan` setup; CMake/Ninja build trees
+contain absolute paths and should be regenerated in the new location. Installed
+dependency exports must also refer to persistent paths.
+
+Choose **CMake: Select Configure Preset** and select `local-msvc-debug` or
+`local-msvc-release`, then select the same-named build and test presets. Run
+**CMake: Configure**, then **CMake: Build** (also the default Ctrl+Shift+B task).
+Choose `graph_editor` with **CMake: Set Launch/Debug Target**, then use
+**CMake: Debug** or **CMake: Run Without Debugging**. Tests are available through
+CMake Tools' Test Explorer and the **CMake: test selected preset** task.
+
+From an **x64 Native Tools Command Prompt for VS 2022**, the same workflow is:
+
+```bat
+chcp 65001
+cmake --preset local-msvc-debug
+cmake --build --preset local-msvc-debug --parallel
+ctest --preset local-msvc-debug
+```
+
+Use `local-msvc-release` for Release. CMake CLI does not initialize the developer
+environment for Ninja; VS Code's CMake Tools extension does. The presets set
+`VSLANG=1033` for reliable MSVC include-dependency detection on localized Windows.
+
+Nix remains the pinned Linux/WSL and Windows cross-package workflow. Its
+Windows packages provide Release `/MD` target libraries and Linux host tools;
+a native Windows Debug build needs its own `/MDd` libraries and runnable Windows
+generators. Presets only locate installed dependencies and do not download them
+or invoke Nix. See [MLIR setup](mlir.md) and [the build guide](../AGENTS.MD) for
+the pinned revisions and native dependency requirements.
 
 ## Native Linux graph editor launcher
 
