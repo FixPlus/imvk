@@ -1,6 +1,7 @@
 #include "../Test.hpp"
 #include "Fixture.hpp"
 #include "ModuleRuntime.hpp"
+#include "imvk/graph/WorkloadRegistry.hpp"
 
 #include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
 
@@ -75,8 +76,7 @@ TEST_F(VulkanRenderTest, MlirColorClearAndLoadPreserveAllPixels) {
         ir::WorkloadKind::render, {}, {clear}, {0}};
     ir::WorkloadContract loadContract{
         ir::WorkloadKind::render, {}, {load}, {0}};
-    auto factory = [&](const auto &,
-                       const graph::Scene::MaterializationInfo &info) {
+    auto factory = [&](const auto &, const graph::Scene::RuntimeInfo &info) {
       ++factories;
       EXPECT_EQ(info.attachments.size(), 1u);
       EXPECT_TRUE(info.descriptors.empty());
@@ -99,10 +99,10 @@ TEST_F(VulkanRenderTest, MlirColorClearAndLoadPreserveAllPixels) {
     commandImage(source, "readback", downloadContract(), loaded->front());
     ASSERT_TRUE(
         mlir::succeeded(source.setOutputs({{"color", loaded->front()}})));
-    graph::MaterializationContext materialization(environment, source.module(),
-                                                  registry);
+    auto execution =
+        graph::materializeGraph(environment, source.module(), registry);
     for (unsigned frame = 0; frame != 3; ++frame) {
-      executeGraph(engine, environment, materialization);
+      executeGraph(engine, environment, *execution);
       expectWords(*output, width, height, 1, 23);
     }
     EXPECT_EQ(draws, 6u);
@@ -134,15 +134,15 @@ TEST_F(VulkanRenderTest, MlirColorAndDepthAttachmentsRespectReorderedResults) {
                     ir::NumericFormat::sfloat};
   graph::WorkloadRegistry registry;
   unsigned draws = 0;
-  registry.setRender(
-      "render", render,
-      [&](const auto &, const graph::Scene::MaterializationInfo &info) {
-        EXPECT_EQ(info.attachments.size(), 2u);
-        EXPECT_EQ(info.attachments[0].image->info().format, VK_FORMAT_R32_UINT);
-        EXPECT_EQ(info.attachments[1].image->info().format,
-                  VK_FORMAT_D32_SFLOAT);
-        return std::make_unique<EmptyScene>(draws);
-      });
+  registry.setRender("render", render,
+                     [&](const auto &, const graph::Scene::RuntimeInfo &info) {
+                       EXPECT_EQ(info.attachments.size(), 2u);
+                       EXPECT_EQ(info.attachments[0].image->info().format,
+                                 VK_FORMAT_R32_UINT);
+                       EXPECT_EQ(info.attachments[1].image->info().format,
+                                 VK_FORMAT_D32_SFLOAT);
+                       return std::make_unique<EmptyScene>(draws);
+                     });
   registerDownload(registry, "read.color", *colorOutput);
   registerReadback(registry, "read.depth", *depthOutput, depthRead);
   ir::GraphBuilder source(context);
@@ -155,9 +155,9 @@ TEST_F(VulkanRenderTest, MlirColorAndDepthAttachmentsRespectReorderedResults) {
   ASSERT_TRUE(mlir::succeeded(results));
   commandImage(source, "read.color", downloadContract(), (*results)[1]);
   commandImage(source, "read.depth", depthRead, (*results)[0]);
-  graph::MaterializationContext materialization(environment, source.module(),
-                                                registry);
-  executeGraph(engine, environment, materialization);
+  auto execution =
+      graph::materializeGraph(environment, source.module(), registry);
+  executeGraph(engine, environment, *execution);
   expectWords(*colorOutput, width, height, 1, 47);
   expectWords(*depthOutput, width, height, 1, std::bit_cast<uint32_t>(0.25F));
   EXPECT_EQ(draws, 1u);
@@ -200,21 +200,22 @@ TEST_F(VulkanRenderTest,
   ASSERT_TRUE(mlir::succeeded(draw));
   ASSERT_TRUE(mlir::succeeded(
       source.call(*draw, source.assumeCompatibleFormat(image))));
-  graph::MaterializationContext runtime(environment, source.module(), registry);
+  auto runtime =
+      graph::materializeGraph(environment, source.module(), registry);
   EXPECT_EQ(factories, 1u);
   EXPECT_EQ(pipelines, 0u);
-  ASSERT_NO_THROW(executeGraph(engine, environment, runtime));
+  ASSERT_NO_THROW(executeGraph(engine, environment, *runtime));
   EXPECT_EQ(pipelines, 1u);
-  ASSERT_NO_THROW(executeGraph(engine, environment, runtime));
+  ASSERT_NO_THROW(executeGraph(engine, environment, *runtime));
   EXPECT_EQ(pipelines, 1u);
   layers = 2;
-  ASSERT_NO_THROW(executeGraph(engine, environment, runtime));
+  ASSERT_NO_THROW(executeGraph(engine, environment, *runtime));
   EXPECT_EQ(pipelines, 1u);
-  EXPECT_GT(runtime.statistics().resources.front().reallocations, 0u);
+  EXPECT_GT(runtime->statistics().resources.front().reallocations, 0u);
   format = VK_FORMAT_R32_SFLOAT;
-  ASSERT_NO_THROW(executeGraph(engine, environment, runtime));
+  ASSERT_NO_THROW(executeGraph(engine, environment, *runtime));
   EXPECT_EQ(pipelines, 2u);
-  ASSERT_NO_THROW(executeGraph(engine, environment, runtime));
+  ASSERT_NO_THROW(executeGraph(engine, environment, *runtime));
   EXPECT_EQ(pipelines, 2u);
   EXPECT_EQ(factories, 1u);
 }

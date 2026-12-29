@@ -1,4 +1,5 @@
 #include "../Test.hpp"
+#include "imvk/graph/WorkloadRegistry.hpp"
 
 #include "../../lib/graph/Vulkan/Runtime.hpp"
 #include "Fixture.hpp"
@@ -9,10 +10,10 @@
 #include <thread>
 
 namespace imvk::test {
-// Callback state is owned by the materialization. GPU resources use frame
+// Callback state is owned by the execution. GPU resources use frame
 // nodes; external buffers are borrowed and stay alive through the flush.
 TEST_F(VulkanTest,
-       MlirFrameResourcesSurviveSourceContextAndMaterializationDestruction) {
+       MlirFrameResourcesSurviveSourceContextAndRuntimeDestruction) {
   GraphicsEngine engine(state->context, {});
   GraphTestEnvironment environment(engine);
   auto input = hostWords(*state->allocator, 40);
@@ -57,10 +58,10 @@ TEST_F(VulkanTest,
         auto keep = source.declareWorkload("keep", {});
         if (mlir::failed(keep) || mlir::failed(source.call(*keep)))
           throw std::runtime_error("test command declaration failed");
-        graph::MaterializationContext materialization(
-            environment, source.module(), registry);
+        auto execution =
+            graph::materializeGraph(environment, source.module(), registry);
         registry = {};
-        materialization.run(recorder, frame);
+        execution->run(recorder, frame);
         EXPECT_GT(callbacks, 0u);
       }
       EXPECT_EQ(callbacks, 0u);
@@ -74,8 +75,7 @@ TEST_F(VulkanTest,
   expectWords(*output, 8, 5, 1, 23);
 }
 
-TEST_F(VulkanTest,
-       MlirRegistryReplacementDoesNotChangeAnExistingMaterialization) {
+TEST_F(VulkanTest, MlirRegistryReplacementDoesNotChangeAnExistingRuntime) {
   GraphicsEngine engine(state->context, {});
   GraphTestEnvironment environment(engine);
   mlir::MLIRContext context;
@@ -90,16 +90,16 @@ TEST_F(VulkanTest,
   ASSERT_TRUE(mlir::succeeded(declaration));
   ASSERT_TRUE(mlir::succeeded(source.call(*declaration)));
   {
-    graph::MaterializationContext materialization(environment, source.module(),
-                                                  registry);
+    auto execution =
+        graph::materializeGraph(environment, source.module(), registry);
     registry.setCommand(
         "command", {}, [](const auto &, auto) -> graph::MatNode {
           return [](auto &, const auto &) {
             FAIL() << "replacement factory affected the old plan";
           };
         });
-    executeGraph(engine, environment, materialization);
-    executeGraph(engine, environment, materialization);
+    executeGraph(engine, environment, *execution);
+    executeGraph(engine, environment, *execution);
     EXPECT_EQ(calls, 2u);
   }
   engine.flush();
@@ -133,32 +133,33 @@ TEST_F(VulkanTest, MlirWorkloadsMaterializeOnceAndRetainImageHandles) {
                           ++calls;
                         };
                       });
-  graph::MaterializationContext runtime(environment, source.module(), registry);
+  auto runtime =
+      graph::materializeGraph(environment, source.module(), registry);
   EXPECT_EQ(factories, 1u);
   registry = {};
-  executeGraph(engine, environment, runtime);
+  executeGraph(engine, environment, *runtime);
   layers = 2;
-  executeGraph(engine, environment, runtime);
-  executeGraph(engine, environment, runtime);
+  executeGraph(engine, environment, *runtime);
+  executeGraph(engine, environment, *runtime);
   EXPECT_EQ(factories, 1u);
   EXPECT_EQ(calls, 3u);
-  EXPECT_GT(runtime.statistics().resources.front().reallocations, 0u);
+  EXPECT_GT(runtime->statistics().resources.front().reallocations, 0u);
 }
 
 TEST_F(VulkanTest, MlirImageTelemetryRetiresAfterItsDependentAllocations) {
   GraphicsEngine engine(state->context, {});
   GraphTestEnvironment environment(engine);
   graph::MatImage exported;
-  graph::vulkan_detail::MatAllocationTelemetry telemetry;
+  graph::vulkan_detail::AllocationTelemetryRef telemetry;
   {
     mlir::MLIRContext context;
     ir::GraphBuilder source(context);
     ASSERT_TRUE(mlir::succeeded(
         source.setOutputs({{"image", moduleImage(source, 8, 5)}})));
     graph::WorkloadRegistry registry;
-    graph::MaterializationContext runtime(environment, source.module(),
-                                          registry);
-    exported = runtime.image("image");
+    auto runtime =
+        graph::materializeGraph(environment, source.module(), registry);
+    exported = runtime->image("image");
     for (auto &dependency : exported->node().uses())
       if (auto *node =
               dynamic_cast<graph::vulkan_detail::AllocationTelemetryNode *>(
@@ -215,12 +216,11 @@ TEST_F(VulkanTest, MlirMissingAndMismatchedFactoriesFailBeforeAnyInvocation) {
                           });
     }
     try {
-      graph::MaterializationContext materialization(environment,
-                                                    source.module(), registry);
+      auto execution =
+          graph::materializeGraph(environment, source.module(), registry);
       FAIL() << "bad registry accepted";
-    } catch (const graph::MaterializationError &error) {
-      EXPECT_EQ(error.code(),
-                graph::MaterializationError::Code::missingCallback);
+    } catch (const graph::RuntimeError &error) {
+      EXPECT_EQ(error.code(), graph::RuntimeError::Code::missingCallback);
     }
     EXPECT_EQ(invocations, 0u);
   }
@@ -239,19 +239,19 @@ TEST_F(VulkanTest, MlirNullFactoriesRejectMaterializationAndAllowRecovery) {
   registry.setCommand("command", {},
                       [](const auto &, auto) -> graph::MatNode { return {}; });
   try {
-    graph::MaterializationContext materialization(environment, source.module(),
-                                                  registry);
+    auto execution =
+        graph::materializeGraph(environment, source.module(), registry);
     FAIL() << "empty command factory result accepted";
-  } catch (const graph::MaterializationError &error) {
-    EXPECT_EQ(error.code(), graph::MaterializationError::Code::missingCallback);
+  } catch (const graph::RuntimeError &error) {
+    EXPECT_EQ(error.code(), graph::RuntimeError::Code::missingCallback);
   }
   unsigned executed = 0;
   registry.setCommand("command", {}, [&](const auto &, auto) -> graph::MatNode {
     return [&](auto &, const auto &) { ++executed; };
   });
-  graph::MaterializationContext recovered(environment, source.module(),
-                                          registry);
-  executeGraph(engine, environment, recovered);
+  auto recovered =
+      graph::materializeGraph(environment, source.module(), registry);
+  executeGraph(engine, environment, *recovered);
   EXPECT_EQ(executed, 1u);
 }
 TEST_F(VulkanTest,
@@ -281,12 +281,11 @@ TEST_F(VulkanTest,
     ASSERT_TRUE(
         mlir::succeeded(source.call(*declaration, moduleImage(source, 8, 5))));
     try {
-      graph::MaterializationContext runtime(environment, source.module(),
-                                            registry);
+      auto runtime =
+          graph::materializeGraph(environment, source.module(), registry);
       FAIL() << "null workload object accepted";
-    } catch (const graph::MaterializationError &error) {
-      EXPECT_EQ(error.code(),
-                graph::MaterializationError::Code::missingCallback);
+    } catch (const graph::RuntimeError &error) {
+      EXPECT_EQ(error.code(), graph::RuntimeError::Code::missingCallback);
     }
     engine.flush();
   }
@@ -299,37 +298,36 @@ TEST_F(VulkanTest, MlirExportViewsRequireCompatiblePlannedUsage) {
   ASSERT_TRUE(mlir::succeeded(
       source.setOutputs({{"color", moduleImage(source, 8, 5)}})));
   graph::WorkloadRegistry registry;
-  graph::MaterializationContext runtime(environment, source.module(), registry);
-  auto view = runtime.imageView("color");
+  auto runtime =
+      graph::materializeGraph(environment, source.module(), registry);
+  auto view = runtime->imageView("color");
   vkw::PrimaryCommandBuffer buffer(engine.commandPool());
   try {
     engine.submitFrame([&](const Frame &frame) {
       vkw::BufferRecorder recorder(buffer,
                                    VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
-      runtime.run(recorder, frame);
+      runtime->run(recorder, frame);
       view->useView(frame);
       return vkw::SubmitInfo{};
     });
     FAIL() << "transfer-only image view accepted";
-  } catch (const graph::MaterializationError &error) {
-    EXPECT_EQ(error.code(),
-              graph::MaterializationError::Code::unsupportedExecution);
+  } catch (const graph::RuntimeError &error) {
+    EXPECT_EQ(error.code(), graph::RuntimeError::Code::unsupportedExecution);
   }
   engine.flush();
 }
 
-TEST_F(VulkanTest,
-       MlirFramebufferExtentResolvesForFreshMaterializationsAndResize) {
+TEST_F(VulkanTest, MlirFramebufferExtentResolvesForFreshRuntimesAndResize) {
   GraphicsEngine engine(state->context, {});
   graph::MatExtents extent(engine, VkExtent3D{8, 5, 1});
   // Recompilation creates a fresh image whose dynamic metadata is unresolved,
   // even when the display extent itself has not changed.
   for (unsigned generation = 0; generation != 2; ++generation) {
     graph::vulkan_detail::ImageSources sources{
-        extent, graph::vulkan_detail::MatKind(engine, uint32_t{2}),
+        extent, graph::MatKind(engine, uint32_t{2}),
         graph::MatFormat(engine, VK_FORMAT_R32_UINT),
-        graph::vulkan_detail::MatCount(engine, uint64_t{1}),
-        graph::vulkan_detail::MatCount(engine, uint64_t{1})};
+        graph::MatCount(engine, uint64_t{1}),
+        graph::MatCount(engine, uint64_t{1})};
     VkImageCreateInfo info{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                            .imageType = VK_IMAGE_TYPE_2D,
                            .format = VK_FORMAT_R32_UINT,
@@ -342,7 +340,7 @@ TEST_F(VulkanTest,
                            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
     auto image = graph::vulkan_detail::createImage(
         engine, std::move(sources), info, false,
-        graph::vulkan_detail::MatAllocationTelemetry(engine));
+        graph::vulkan_detail::AllocationTelemetryRef(engine));
     graph::FramebufferInfo framebuffer(engine, image);
     EXPECT_FALSE(framebuffer.isSwapchain());
     EXPECT_EQ(image->info().extent.width, 0u);

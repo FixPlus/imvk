@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "imvk/graph/IR/Builders.hpp"
-#include "imvk/graph/Workloads.hpp"
+#include "imvk/graph/WorkloadRegistry.hpp"
 #include <mlir/IR/Diagnostics.h>
 #include <mlir/IR/Verifier.h>
 

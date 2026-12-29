@@ -1,7 +1,7 @@
 #pragma once
 #include "IMVKGraphEditorUI.hpp"
-#include "imvk/graph/Debug.hpp"
-#include "imvk/graph/RuntimeStatistics.hpp"
+#include "imvk/graph/Support/Debug.hpp"
+#include "imvk/graph/Support/Statistics.hpp"
 #include <deque>
 #include <functional>
 #include <mlir/IR/Diagnostics.h>

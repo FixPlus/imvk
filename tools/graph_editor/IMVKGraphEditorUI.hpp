@@ -1,8 +1,8 @@
 #pragma once
 
 // Example-private presentation. Neither ImGui nor node-editor is an SDK API.
-#include "imvk/graph/Debug.hpp"
-#include "imvk/graph/IR/Draft.hpp"
+#include "imvk/graph/Support/Debug.hpp"
+#include "imvk/graph/Support/Draft.hpp"
 #include <array>
 #include <cstdint>
 #include <map>

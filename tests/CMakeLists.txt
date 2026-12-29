@@ -82,7 +82,7 @@ if(IMVK_BUILD_GPU_TESTS)
     ENVIRONMENT "VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT")
   if(IMVK_BUILD_TOOLS)
     add_executable(imvk_presentation_tests examples/Presentation.cpp)
-    target_link_libraries(imvk_presentation_tests PRIVATE imvk_utils GTest::gtest_main)
+    target_link_libraries(imvk_presentation_tests PRIVATE imvk_app_utils GTest::gtest_main)
     imvk_apply_developer_checks(imvk_presentation_tests)
     gtest_add_tests(TARGET imvk_presentation_tests SOURCES examples/Presentation.cpp
       TEST_PREFIX "imvk.presentation." TEST_LIST presentation_cases)

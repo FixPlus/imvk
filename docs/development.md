@@ -21,9 +21,9 @@ exceptions from callbacks, allocation and dependencies propagate with their
 original type and payload. Catch only a specific exception owned by the
 operation that the current scope can handle. Do not translate arbitrary
 `std::exception` failures into graph errors. Context may be added to the
-library's own `MaterializationError`; failed stage statistics retain provenance
+library's own `RuntimeError`; failed stage statistics retain provenance
 even when a foreign exception passes through unchanged.
-Catch `MaterializationError` by mutable reference, attach missing context with
+Catch `RuntimeError` by mutable reference, attach missing context with
 its public `attachContext` method, and rethrow with `throw;`. Preserve the dynamic
 type, message and existing provenance without copying the exception. Callers
 sharing an exception object must serialize context attachment.

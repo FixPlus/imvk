@@ -8,31 +8,32 @@ not extend their C++ object lifetimes.
 | Object | Required lifetime |
 | --- | --- |
 | Context | Outlives its engines and outstanding submission resources. |
-| FramedEngine / GraphicsEngine | Outlives every frame-object handle, materialization and callback object using it. |
-| mlir::MLIRContext | Outlives its modules, drafts, compiled plans and live materializations. |
-| MaterializationEnvironment | Outlives materializations and recorded callbacks borrowing it; its engine also remains alive. |
+| FramedEngine / GraphicsEngine | Outlives every frame-object handle, runtime and callback object using it. |
+| mlir::MLIRContext | Outlives its modules, drafts, compiled plans and live runtimes. |
+| RuntimeEnvironment | Outlives runtimes and recorded callbacks borrowing it; its engine also remains alive. |
 | Scene / ComputeContext | Factories are invoked once during materialization; returned callbacks own their required handles. Captured borrowed state retains its caller lifetime. |
-| Callback captures and external buffers | Captures belong to the materialization; external resources outlive every recorded GPU use, including after callbacks are destroyed. |
+| Callback captures and external buffers | Captures belong to the runtime; external resources outlive every recorded GPU use, including after callbacks are destroyed. |
 
 `CompiledModule` owns a validated, lowered clone. The source module remains
 editable and may be destroyed after compilation; its MLIR context is still
 borrowed. A new compile observes edits, while existing plans keep their own
 operations and attributes. Do not mutate frozen compiled operations.
-`MaterializationContext` owns its compiled module and
-runtime handles. Registry replacement cannot alter an existing materialization.
+`Runtime` is the executable interface returned with unique ownership by
+`materializeGraph`. Its Vulkan implementation owns the compiled module and
+runtime handles. Registry replacement cannot alter an existing runtime.
 Named outputs are stable lookup keys; source-module values are invalid lookup
 keys for the compiled plan.
 
 Recorded jobs own materialized callbacks and runtime handles rather
 than borrowed IR references. Registry resolution returns a value; replacing or
-destroying the registry does not change those copies. The materialization owns
+destroying the registry does not change those copies. The runtime owns
 its jobs and materialized command/render/compute objects uniquely.
-Destroying a materialization releases those callback objects immediately on
+Destroying a runtime releases those callback objects immediately on
 the engine thread. Callbacks that own GPU resources must put them in frame nodes
 and mark their use while recording. External resources, including buffers
 borrowed by callbacks, stay alive until their last submitted use completes.
 Flush before releasing borrowed GPU resources, and release handles before engines.
-Every materialization artifact (`MatNode`, `MatImage`, views, descriptors and
+Every runtime artifact (`MatNode`, `MatImage`, views, descriptors and
 other values) is initialized exactly once per compilation. Workload factories
 run during materialization and their argument spans/descriptions are temporary.
 Callbacks store the handles they need by value; they must not borrow factory
@@ -65,8 +66,8 @@ payloads retire before the telemetry. Only the live allocation/byte counters
 are atomic because retirement updates them on the collector thread. Public
 statistics are ordinary copyable snapshots, inspected on the engine thread.
 Snapshot references are valid only until the next `run()`; copy values to retain
-them. Recording the same materialization recursively is rejected before touching
-its scratch state. Callbacks must not destroy their active materialization.
+them. Recording the same runtime recursively is rejected before touching
+its scratch state. Callbacks must not destroy their active runtime.
 
 ## Threads
 
@@ -138,7 +139,7 @@ thread. A wait failure that cannot establish safe cleanup is fatal when the
 completion owner is destroyed; it never frees possibly pending resources.
 
 A practical shutdown order is: stop recording, consume or drop submission
-futures, flush frames, release materializations and frame-object handles, then
+futures, flush frames, release runtimes and frame-object handles, then
 destroy engines, Context, allocator and device. An engine's final flush collects
 resources enqueued by released handles. Do not destroy an engine while a surviving
 handle can enqueue retirement work into it.

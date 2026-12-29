@@ -1,6 +1,7 @@
 #include "../Test.hpp"
 #include "Fixture.hpp"
 #include "ModuleRuntime.hpp"
+#include "imvk/graph/WorkloadRegistry.hpp"
 
 #include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
 
@@ -58,9 +59,8 @@ TEST_F(VulkanTest, MlirWarmedRecordingDoesNotAllocateWithOrWithoutProfiling) {
   ir::WorkloadContract contract{ir::WorkloadKind::command, {}, {binding}, {}};
   commandImage(source, "inspect", contract, moduleImage(source, 8, 8));
   unsigned factories = 0, calls = 0;
-  struct Failure : graph::MaterializationError {
-    Failure()
-        : MaterializationError(Code::invalidDynamicValue, "callback failure") {}
+  struct Failure : graph::RuntimeError {
+    Failure() : RuntimeError(Code::invalidDynamicValue, "callback failure") {}
   } failure;
   bool fail = false;
   graph::WorkloadRegistry registry;
@@ -74,8 +74,10 @@ TEST_F(VulkanTest, MlirWarmedRecordingDoesNotAllocateWithOrWithoutProfiling) {
             throw failure;
         };
       });
-  graph::MaterializationContext runtime(environment, source.module(), registry);
-  EXPECT_TRUE(runtime.compiledModule().entry().getOps<ir::BarrierOp>().empty());
+  auto runtime =
+      graph::materializeGraph(environment, source.module(), registry);
+  EXPECT_TRUE(
+      runtime->compiledModule().entry().getOps<ir::BarrierOp>().empty());
   vkw::PrimaryCommandBuffer buffer(engine.commandPool());
   std::size_t allocations = 0;
   auto record = [&](bool measure) {
@@ -86,9 +88,9 @@ TEST_F(VulkanTest, MlirWarmedRecordingDoesNotAllocateWithOrWithoutProfiling) {
             buffer, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
         if (measure) {
           CountAllocations probe(allocations);
-          runtime.run(recorder, frame);
+          runtime->run(recorder, frame);
         } else
-          runtime.run(recorder, frame);
+          runtime->run(recorder, frame);
       }
       vkw::SubmitInfo info;
       info.addCommands(buffer);
@@ -98,27 +100,27 @@ TEST_F(VulkanTest, MlirWarmedRecordingDoesNotAllocateWithOrWithoutProfiling) {
     return allocations;
   };
   for (bool profiling : {false, true}) {
-    runtime.setProfilingEnabled(profiling);
+    runtime->setProfilingEnabled(profiling);
     // Warm both snapshot buffers and all in-flight image slots.
     record(false);
     record(false);
     for (unsigned i = 0; i != 4; ++i)
       EXPECT_EQ(record(true), 0u);
-    EXPECT_EQ(runtime.statistics().stages.empty(), !profiling);
-    EXPECT_TRUE(runtime.statistics().succeeded);
-    ASSERT_EQ(runtime.statistics().resources.size(), 1u);
-    EXPECT_GT(runtime.statistics().liveBytes, 0u);
-    auto retained = runtime.statistics();
+    EXPECT_EQ(runtime->statistics().stages.empty(), !profiling);
+    EXPECT_TRUE(runtime->statistics().succeeded);
+    ASSERT_EQ(runtime->statistics().resources.size(), 1u);
+    EXPECT_GT(runtime->statistics().liveBytes, 0u);
+    auto retained = runtime->statistics();
     fail = true;
     EXPECT_THROW(record(true), Failure);
     EXPECT_EQ(allocations, 0u);
-    EXPECT_FALSE(runtime.statistics().succeeded);
-    EXPECT_EQ(runtime.statistics().frame, retained.frame + 1);
+    EXPECT_FALSE(runtime->statistics().succeeded);
+    EXPECT_EQ(runtime->statistics().frame, retained.frame + 1);
     EXPECT_TRUE(retained.succeeded);
     fail = false;
     record(false);
-    EXPECT_TRUE(runtime.statistics().succeeded);
-    EXPECT_EQ(runtime.statistics().frame, retained.frame + 2);
+    EXPECT_TRUE(runtime->statistics().succeeded);
+    EXPECT_EQ(runtime->statistics().frame, retained.frame + 2);
   }
   EXPECT_EQ(factories, 1u);
   EXPECT_EQ(calls, 16u);

@@ -1,8 +1,9 @@
 #include "Runtime.hpp"
+#include "imvk/graph/WorkloadRegistry.hpp"
 
 #include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
 
-#include "imvk/graph/Debug.hpp"
+#include "imvk/graph/Support/Debug.hpp"
 #include "imvk/graph/Transforms/Metadata.hpp"
 #include "imvk/graph/Transforms/Passes.hpp"
 #include <mlir/Dialect/Arith/IR/Arith.h>
@@ -10,8 +11,8 @@
 #include <mlir/Pass/PassManager.h>
 
 namespace imvk::graph::vulkan_detail {
-Runtime::Runtime(const MaterializationEnvironment &environment,
-                 CompiledModule compiled, const WorkloadRegistry &registry)
+Runtime::Runtime(const RuntimeEnvironment &environment, CompiledModule compiled,
+                 const WorkloadRegistry &registry)
     : m_compiled(std::move(compiled)), m_environment(environment) {
   std::string diagnostics;
   uint64_t diagnosticSource = 0;
@@ -28,13 +29,13 @@ Runtime::Runtime(const MaterializationEnvironment &environment,
   mlir::PassManager verifier(m_compiled.module().getContext());
   verifier.addPass(ir::createVerifyMaterializablePass());
   if (mlir::failed(verifier.run(m_compiled.module())))
-    throw MaterializationError(MaterializationError::Code::invalidWorkflow,
-                               diagnostics, diagnosticSource);
+    throw RuntimeError(RuntimeError::Code::invalidWorkflow, diagnostics,
+                       diagnosticSource);
   auto entry = m_compiled.entry();
   auto resources = ir::readResourcePlan(entry);
   if (mlir::failed(resources))
-    throw MaterializationError(MaterializationError::Code::invalidWorkflow,
-                               diagnostics, diagnosticSource);
+    throw RuntimeError(RuntimeError::Code::invalidWorkflow, diagnostics,
+                       diagnosticSource);
   m_storage.resize(resources->size());
   for (auto &operation : entry.getBody().front()) {
     try {
@@ -58,7 +59,7 @@ Runtime::Runtime(const MaterializationEnvironment &environment,
               value);
       } else
         addHostOperation(operation, registry);
-    } catch (MaterializationError &error) {
+    } catch (RuntimeError &error) {
       error.attachContext(debug::sourceNode(operation.getLoc()), m_operation);
       throw;
     }
@@ -70,29 +71,29 @@ Runtime::Runtime(const MaterializationEnvironment &environment,
 const MatImage &Runtime::image(llvm::StringRef name) const {
   auto found = m_outputs.find(name.str());
   if (found == m_outputs.end())
-    throw MaterializationError(MaterializationError::Code::invalidWorkflow,
-                               "unknown image export: " + name.str());
+    throw RuntimeError(RuntimeError::Code::invalidWorkflow,
+                       "unknown image export: " + name.str());
   return image(found->second);
 }
 const MatImage &Runtime::image(mlir::Value value) const {
   auto *operation = value ? value.getDefiningOp() : nullptr;
   if (!operation ||
       operation->getParentOfType<mlir::ModuleOp>() != m_compiled.module())
-    throw MaterializationError(
-        MaterializationError::Code::invalidWorkflow,
+    throw RuntimeError(
+        RuntimeError::Code::invalidWorkflow,
         "image lookup requires a value owned by this compiled module");
   auto id = ir::storageId(value);
   if (mlir::failed(id) || static_cast<size_t>(*id) >= m_storage.size() ||
       !m_storage[*id].image)
-    throw MaterializationError(MaterializationError::Code::invalidWorkflow,
-                               "compiled image has no materialized storage");
+    throw RuntimeError(RuntimeError::Code::invalidWorkflow,
+                       "compiled image has no materialized storage");
   return m_storage[*id].image;
 }
-MatImageView Runtime::view(llvm::StringRef name) {
+MatImageView Runtime::imageView(llvm::StringRef name) {
   auto found = m_outputs.find(name.str());
   if (found == m_outputs.end())
-    throw MaterializationError(MaterializationError::Code::invalidWorkflow,
-                               "unknown image export: " + name.str());
+    throw RuntimeError(RuntimeError::Code::invalidWorkflow,
+                       "unknown image export: " + name.str());
   return view(found->second);
 }
 MatImageView Runtime::view(mlir::Value value, VkImageViewType type,
@@ -109,11 +110,11 @@ MatImageView Runtime::view(mlir::Value value, VkImageViewType type,
 }
 void Runtime::run(vkw::BufferRecorder &recorder, const Frame &frame) {
   if (&frame.engine() != &m_environment.engine())
-    throw MaterializationError(MaterializationError::Code::invalidWorkflow,
-                               "graph frame belongs to a different engine");
+    throw RuntimeError(RuntimeError::Code::invalidWorkflow,
+                       "graph frame belongs to a different engine");
   if (m_running)
-    throw MaterializationError(MaterializationError::Code::invalidWorkflow,
-                               "graph runtime is already recording");
+    throw RuntimeError(RuntimeError::Code::invalidWorkflow,
+                       "graph runtime is already recording");
   m_running = true;
   auto resetRunning =
       boost::scope::scope_exit([&]() noexcept { m_running = false; });
@@ -168,7 +169,7 @@ void Runtime::run(vkw::BufferRecorder &recorder, const Frame &frame) {
     });
     try {
       std::invoke(job.callback, recorder, frame);
-    } catch (MaterializationError &error) {
+    } catch (RuntimeError &error) {
       error.attachContext(job.stage.source, job.stage.operation);
       throw;
     }
@@ -197,7 +198,7 @@ void Runtime::addJob(mlir::Operation &operation, MatNode job) {
       StageStatistics{m_operation, debug::sourceNode(operation.getLoc()),
                       operation.getName().getStringRef().str(), 0});
 }
-void Runtime::dump(std::ostream &stream) const {
+void Runtime::dumpResourcePlan(std::ostream &stream) const {
   std::string text;
   llvm::raw_string_ostream output(text);
   m_compiled.module().print(output);
@@ -226,7 +227,7 @@ void Runtime::addImage(mlir::OpResult value, const ir::PlannedStorage &plan) {
   info.usage = plan.usage;
   info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-  MatAllocationTelemetry telemetry(m_environment.engine());
+  AllocationTelemetryRef telemetry(m_environment.engine());
   telemetry->get()->resource.storage = plan.id;
   telemetry->get()->resource.source = debug::sourceNode(value.getLoc());
   telemetry->get()->resource.external = plan.presented;
@@ -248,8 +249,8 @@ Runtime::resolveWorkload(mlir::Operation &operation,
       });
   auto record = registry.resolve(operation);
   if (mlir::failed(record))
-    throw MaterializationError(MaterializationError::Code::missingCallback,
-                               std::move(diagnostics));
+    throw RuntimeError(RuntimeError::Code::missingCallback,
+                       std::move(diagnostics));
   return std::move(*record);
 }
 void Runtime::addHostOperation(mlir::Operation &operation,
@@ -281,9 +282,8 @@ void Runtime::addHostOperation(mlir::Operation &operation,
   if (mlir::isa<ir::ScreenExtentOp>(operation)) {
     auto swapchain = engine.swapchain();
     if (!swapchain)
-      throw MaterializationError(
-          MaterializationError::Code::unsupportedExecution,
-          "screen extents require a swapchain");
+      throw RuntimeError(RuntimeError::Code::unsupportedExecution,
+                         "screen extents require a swapchain");
     m_values.try_emplace(
         result, MatExtents(
                     engine,
@@ -317,8 +317,8 @@ void Runtime::addHostOperation(mlir::Operation &operation,
                             vkw::BufferRecorder &, const Frame &frame) {
         auto current = std::get<WorkloadRegistry::HostFormat>(record.factory)();
         if (!ir::isSupportedFormat(current))
-          throw MaterializationError(
-              MaterializationError::Code::invalidDynamicValue,
+          throw RuntimeError(
+              RuntimeError::Code::invalidDynamicValue,
               "host producer returned an unsupported image format");
         auto format = static_cast<VkFormat>(current);
         if (value->get() != format)
@@ -350,8 +350,8 @@ void Runtime::addHostOperation(mlir::Operation &operation,
             [a, b, divide](FramedEngine &, MatHostValueImpl<VkExtent3D> &) {
               auto left = a->get(), right = b->get();
               if (divide && (!right.width || !right.height || !right.depth))
-                throw MaterializationError(
-                    MaterializationError::Code::invalidDynamicValue,
+                throw RuntimeError(
+                    RuntimeError::Code::invalidDynamicValue,
                     "unsigned extent division requires nonzero components");
               if (divide)
                 return VkExtent3D{left.width / right.width,
@@ -377,8 +377,8 @@ void Runtime::addHostOperation(mlir::Operation &operation,
     expression = ir::imageMetadata(query.getImage()).mips;
   auto found = m_values.find(expression);
   if (!expression || found == m_values.end())
-    throw MaterializationError(MaterializationError::Code::unsupportedExecution,
-                               "unsupported compiled host operation");
+    throw RuntimeError(RuntimeError::Code::unsupportedExecution,
+                       "unsupported compiled host operation");
   m_values.try_emplace(result, found->second);
 }
 } // namespace imvk::graph::vulkan_detail

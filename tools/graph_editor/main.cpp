@@ -12,7 +12,7 @@
 #include "imvk/base/Context.hpp"
 #include "imvk/base/Frame.hpp"
 #include "imvk/copy/Engine.hpp"
-#include "imvk/graph/Materialization.hpp"
+#include "imvk/graph/Runtime.hpp"
 #include "imvk/graph/Workloads.hpp"
 #include "imvk/graphics/Engine.hpp"
 
@@ -229,8 +229,8 @@ class ChannelShuffleComputeContext final
     : public imvk::graph::MatComputeContext {
 public:
   ChannelShuffleComputeContext(
-      const imvk::utils::MaterializationEnvironment &env,
-      const imvk::graph::ComputeContext::MaterializationInfo &computeInfo)
+      const imvk::utils::RuntimeEnvironment &env,
+      const imvk::graph::ComputeContext::RuntimeInfo &computeInfo)
       : m_image([&]() {
           assert(computeInfo.descriptors.size() == 1);
           const auto *image = computeInfo.descriptors.front().image();
@@ -250,15 +250,13 @@ public:
   static imvk::graph::ComputeContext get() {
     imvk::graph::ComputeContext ret{};
     ret.descriptors.emplace_back(imvk::ir::storageImage(true));
-    ret.materialization =
-        [](const imvk::graph::MaterializationEnvironment &envBase,
-           const imvk::graph::ComputeContext::MaterializationInfo
-               &computeInfo) {
-          assert(dynamic_cast<const imvk::utils::MaterializationEnvironment *>(
-              &envBase));
+    ret.materialize =
+        [](const imvk::graph::RuntimeEnvironment &envBase,
+           const imvk::graph::ComputeContext::RuntimeInfo &computeInfo) {
+          assert(
+              dynamic_cast<const imvk::utils::RuntimeEnvironment *>(&envBase));
           const auto &env =
-              static_cast<const imvk::utils::MaterializationEnvironment &>(
-                  envBase);
+              static_cast<const imvk::utils::RuntimeEnvironment &>(envBase);
           return std::make_unique<ChannelShuffleComputeContext>(env,
                                                                 computeInfo);
         };
@@ -321,7 +319,7 @@ public:
   OffscreenScene(imvk::GraphicsEngine &ge, imvk::CopyEngine &ce,
                  imvk::utils::ShaderLoader &sl, imvk::utils::PipelinePool &pp,
                  imvk::utils::Window &window,
-                 const imvk::graph::Scene::MaterializationInfo &sceneInfo)
+                 const imvk::graph::Scene::RuntimeInfo &sceneInfo)
       : m_ge(ge), m_sl(sl), m_pp(pp),
         m_geometry(someCoolGeometry(ge, window, sl)),
         m_projection(imvk::StageSetBuilder{
@@ -356,18 +354,14 @@ public:
 
     ret.attachments.push_back(
         imvk::ir::colorAttachment(imvk::ir::LoadOp::clear));
-    ret.materialization =
-        [](const imvk::graph::MaterializationEnvironment &envBase,
-           const imvk::graph::Scene::MaterializationInfo &sceneInfo) {
-          assert(dynamic_cast<const imvk::utils::MaterializationEnvironment *>(
-              &envBase));
-          auto &env =
-              static_cast<const imvk::utils::MaterializationEnvironment &>(
-                  envBase);
-          return std::make_unique<OffscreenScene>(
-              env.engine(), env.copyEngine(), env.shaderLoader(),
-              env.pipelinePool(), env.window(), sceneInfo);
-        };
+    ret.materialize = [](const imvk::graph::RuntimeEnvironment &envBase,
+                         const imvk::graph::Scene::RuntimeInfo &sceneInfo) {
+      assert(dynamic_cast<const imvk::utils::RuntimeEnvironment *>(&envBase));
+      auto &env = static_cast<const imvk::utils::RuntimeEnvironment &>(envBase);
+      return std::make_unique<OffscreenScene>(
+          env.engine(), env.copyEngine(), env.shaderLoader(),
+          env.pipelinePool(), env.window(), sceneInfo);
+    };
     return ret;
   }
   void onDraw(vkw::RenderPassRecorder &commands,
@@ -587,11 +581,11 @@ private:
 
 static_assert(sizeof(DirectionalPBRLighting::Uniform) == sizeof(float) * 12);
 
-class ExampleEnvironment : public imvk::utils::MaterializationEnvironment {
+class ExampleEnvironment : public imvk::utils::RuntimeEnvironment {
 public:
   ExampleEnvironment(imvk::GraphicsEngine &engine, imvk::utils::Window &window,
                      std::string_view scene)
-      : imvk::utils::MaterializationEnvironment(engine, window), m_model(scene),
+      : imvk::utils::RuntimeEnvironment(engine, window), m_model(scene),
         m_mat_model(m_model.materialize(engine, copyEngine(), shaderLoader())),
         m_camera(engine, window, shaderLoader()) {}
 
@@ -607,7 +601,7 @@ private:
 class MainScene : public imvk::graph::MatScene {
 public:
   MainScene(ExampleEnvironment &env,
-            const imvk::graph::Scene::MaterializationInfo &sceneInfo)
+            const imvk::graph::Scene::RuntimeInfo &sceneInfo)
       : m_env(env),
         m_gui(env.window(), env.engine(), env.copyEngine(), env.shaderLoader()),
         m_offscreenWidget(env.engine(), m_gui),
@@ -625,17 +619,15 @@ public:
     ret.attachments.push_back(
         imvk::ir::depthAttachment(imvk::ir::LoadOp::clear));
     ret.descriptors.emplace_back(imvk::ir::sampledImage());
-    ret.materialization =
-        [](const imvk::graph::MaterializationEnvironment &envBase,
-           const imvk::graph::Scene::MaterializationInfo &sceneInfo) {
-          assert(dynamic_cast<const imvk::utils::MaterializationEnvironment *>(
-              &envBase));
-          auto *env = dynamic_cast<const ExampleEnvironment *>(&envBase);
-          if (!env)
-            throw std::runtime_error("Incorrect materialization environment");
-          auto &mutEnv = const_cast<ExampleEnvironment &>(*env);
-          return std::make_unique<MainScene>(mutEnv, sceneInfo);
-        };
+    ret.materialize = [](const imvk::graph::RuntimeEnvironment &envBase,
+                         const imvk::graph::Scene::RuntimeInfo &sceneInfo) {
+      assert(dynamic_cast<const imvk::utils::RuntimeEnvironment *>(&envBase));
+      auto *env = dynamic_cast<const ExampleEnvironment *>(&envBase);
+      if (!env)
+        throw std::runtime_error("Incorrect runtime environment");
+      auto &mutEnv = const_cast<ExampleEnvironment &>(*env);
+      return std::make_unique<MainScene>(mutEnv, sceneInfo);
+    };
     return ret;
   }
   void onDraw(vkw::RenderPassRecorder &commands,

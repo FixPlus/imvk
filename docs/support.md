@@ -1,7 +1,7 @@
 # Using the supported backend
 
 imvk requires C++23, vkw 0.0.4+, Boost 1.91 and pinned LLVM/MLIR 21.1.8.
-The SDK has five static components: `base` owns frame/submission resources,
+The SDK has six static components: `utils` provides image helpers, `base` owns frame/submission resources,
 `graphics` adds pipelines and optional presentation, `copy` submits transfers,
 `graph_ir` compiles MLIR modules, and `graph` materializes them through Vulkan.
 The aggregate target is `imvk::imvk`. Base-only consumers do not discover MLIR;
@@ -18,7 +18,7 @@ stages, descriptors and pipelines. [ComputeShaders.hpp](../tests/gpu/ComputeShad
 contains the GLSL and embedded SPIR-V, so this SDK test needs no specialized
 shader compiler.
 
-With an existing `MaterializationEnvironment environment{graphicsEngine}`, the
+With an existing `RuntimeEnvironment environment{graphicsEngine}`, the
 construction and ownership pattern is:
 
 ```cpp
@@ -28,7 +28,7 @@ mlir::MLIRContext context;
 ir::GraphBuilder source{context};
 g::ComputeContext writer;
 writer.descriptors.emplace_back(ir::storageImage(true));
-writer.materialization = [](const auto &env, const auto &info) {
+writer.materialize = [](const auto &env, const auto &info) {
   return std::make_unique<imvk::test::ImageKernel>(
       env, info, imvk::test::writeComputeSpirv);
 };
@@ -42,18 +42,18 @@ g::WorkloadRegistry registry;
 registry.setCompute("compute.writer", writer);
 auto compiled = g::compile(source.module());
 if (mlir::failed(compiled)) throw std::runtime_error("compilation failed");
-g::MaterializationContext execution{environment, std::move(*compiled), registry};
+auto execution = g::materializeGraph(environment, std::move(*compiled), registry);
 ```
 
 This snippet names the test helpers above. The executable test supplies a second
-sampled-image pass, records `execution.run(recorder, frame)`, waits with `flush`
+sampled-image pass, records `execution->run(recorder, frame)`, waits with `flush`
 and asserts the value 18 in every output word. For compute sampled descriptors,
 pass `VK_SHADER_STAGE_COMPUTE_BIT` to `ir::sampledImage`; the plain contract's
 stage mask is explicit. Scene/compute descriptions and factories are copied into
 the registry. Keep the MLIR context alive through execution and keep borrowed
 callback/environment state alive through submitted work. The editable source
 module can be destroyed after compilation. Named output lookup uses
-`execution.image("result")`.
+`execution->image("result")`.
 
 ## Submission and resource ownership
 
@@ -89,8 +89,8 @@ promise that every allowed format supports every operation on every device.
 
 Dynamic image attributes must produce valid values before lazy resource use.
 Invalid module structure, missing callbacks, unsupported execution and invalid
-dynamic values report structured `MaterializationError` codes. Compilation owns
-a lowered clone and the materializer owns a factory snapshot. Callback captures
+dynamic values report structured `RuntimeError` codes. Compilation owns
+a lowered clone and the runtime owns a factory snapshot. Callback captures
 retain their explicit owned/borrowed lifetime contract. Frame handles and individual engines are confined to
 one owner thread; sharing a Context does not add inter-queue device dependencies.
 

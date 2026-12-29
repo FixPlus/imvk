@@ -1,7 +1,7 @@
 #pragma once
 #include "IMVKAssets.hpp"
 #include "imvk/copy/Engine.hpp"
-#include "imvk/graph/Materialization.hpp"
+#include "imvk/graph/Runtime.hpp"
 #include "imvk/graph/Workloads.hpp"
 
 #include "IMVKPipeline.hpp"
@@ -10,11 +10,11 @@
 
 namespace imvk::utils {
 
-class MaterializationEnvironment
-    : public imvk::graph::MaterializationEnvironment {
+class RuntimeEnvironment
+    : public imvk::graph::RuntimeEnvironment {
 public:
-  MaterializationEnvironment(GraphicsEngine &engine, Window &window)
-      : imvk::graph::MaterializationEnvironment(engine), m_window(window),
+  RuntimeEnvironment(GraphicsEngine &engine, Window &window)
+      : imvk::graph::RuntimeEnvironment(engine), m_window(window),
         m_ce(engine.context(), {}), m_pp(engine, /*cache size*/ 100),
         m_sl(engine, ShaderLoaderCreateInfo{.shaderDirectory =
                                                 assetsDir() / "shaders"}) {}

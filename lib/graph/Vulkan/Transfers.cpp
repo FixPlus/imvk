@@ -1,10 +1,11 @@
 #include "Runtime.hpp"
-#include "imvk/graph/ImageSupport.hpp"
+#include "imvk/utils/ImageSupport.hpp"
 
 namespace imvk::graph::vulkan_detail {
 namespace {
 VkImageSubresourceRange wholeImage(const VkImageCreateInfo &info) {
-  return {imageAspectMask(info.format), 0, info.mipLevels, 0, info.arrayLayers};
+  return {imvk::utils::imageAspectMask(info.format), 0, info.mipLevels, 0,
+          info.arrayLayers};
 }
 VkExtent3D mipExtent(VkExtent3D extent, uint32_t level) {
   while (level--)
@@ -70,10 +71,10 @@ void Runtime::addTransfer(mlir::Operation &operation) {
     if (!blit) {
       std::vector<VkImageCopy> regions;
       try {
-        regions = imageCopyRegions(sourceInfo, destinationInfo);
+        regions = imvk::utils::imageCopyRegions(sourceInfo, destinationInfo);
       } catch (const std::invalid_argument &error) {
-        throw MaterializationError(
-            MaterializationError::Code::invalidDynamicValue, error.what());
+        throw RuntimeError(RuntimeError::Code::invalidDynamicValue,
+                           error.what());
       }
       auto transfer = recorder.beginTransferPass();
       transfer.copyImageToImage(
@@ -82,21 +83,21 @@ void Runtime::addTransfer(mlir::Operation &operation) {
       return;
     }
     auto &device = frame.engine().context().device();
-    if (auto reason = unsupportedBlit(sourceInfo, destinationInfo,
-                                      formatFeatures(device, sourceInfo),
-                                      formatFeatures(device, destinationInfo)))
-      throw MaterializationError(
-          MaterializationError::Code::unsupportedExecution,
-          std::string(*reason));
+    if (auto reason = imvk::utils::unsupportedBlit(
+            sourceInfo, destinationInfo, formatFeatures(device, sourceInfo),
+            formatFeatures(device, destinationInfo)))
+      throw RuntimeError(RuntimeError::Code::unsupportedExecution,
+                         std::string(*reason));
     std::vector<VkImageBlit> regions;
     for (uint32_t level = 0; level != sourceInfo.mipLevels; ++level) {
       auto a = mipExtent(sourceInfo.extent, level),
            b = mipExtent(destinationInfo.extent, level);
       VkImageBlit region{};
-      region.srcSubresource = {imageAspectMask(sourceInfo.format), level, 0,
-                               sourceInfo.arrayLayers};
-      region.dstSubresource = {imageAspectMask(destinationInfo.format), level,
-                               0, destinationInfo.arrayLayers};
+      region.srcSubresource = {imvk::utils::imageAspectMask(sourceInfo.format),
+                               level, 0, sourceInfo.arrayLayers};
+      region.dstSubresource = {
+          imvk::utils::imageAspectMask(destinationInfo.format), level, 0,
+          destinationInfo.arrayLayers};
       region.srcOffsets[1] = {static_cast<int32_t>(a.width),
                               static_cast<int32_t>(a.height),
                               static_cast<int32_t>(a.depth)};

@@ -22,9 +22,10 @@ struct StageStatistics {
   std::string name;
   double cpuMilliseconds = 0;
 };
-// CPU recording timings (including callbacks/lazy materialization), not GPU
-// timestamps. Allocation bytes come from vkw's allocator and include all owned
-// frames-in-flight copies and retired images until their deferred destruction.
+// CPU recording timings (including callbacks/lazy resource reconstruction), not
+// GPU timestamps. Allocation bytes come from vkw's allocator and include all
+// owned frames-in-flight copies and retired images until their deferred
+// destruction.
 struct RuntimeStatistics {
   uint64_t frame = 0;
   bool succeeded = false, stagesMeasured = false;

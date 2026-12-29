@@ -1,3 +1,4 @@
+#include "imvk/graph/WorkloadRegistry.hpp"
 #include <imvk/copy/Engine.hpp>
 #include <imvk/graph/IR/Builders.hpp>
 #include <imvk/graph/Workloads.hpp>
@@ -8,7 +9,7 @@
 void graphLifetimeExample(imvk::Context &context) {
   imvk::GraphicsEngine engine{context, {}}; // offscreen; two in-flight slots
   mlir::MLIRContext ir;
-  imvk::graph::MaterializationEnvironment environment{engine};
+  imvk::graph::RuntimeEnvironment environment{engine};
   {
     imvk::ir::GraphBuilder source{ir};
     auto image = source.makeImage(source.extent({4, 4, 1}),
@@ -19,14 +20,14 @@ void graphLifetimeExample(imvk::Context &context) {
     if (mlir::failed(plan))
       throw std::runtime_error("graph compilation failed");
     imvk::graph::WorkloadRegistry registry;
-    imvk::graph::MaterializationContext execution{environment, std::move(*plan),
-                                                  registry};
+    auto execution = imvk::graph::materializeGraph(environment, std::move(*plan),
+                                                  registry);
     vkw::PrimaryCommandBuffer commands{engine.commandPool()};
     engine.submitFrame([&](const imvk::Frame &frame) {
       {
         vkw::BufferRecorder recorder{
             commands, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-        execution.run(recorder, frame);
+        execution->run(recorder, frame);
       }
       vkw::SubmitInfo submit;
       submit.addCommands(commands);

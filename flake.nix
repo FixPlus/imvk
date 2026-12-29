@@ -145,6 +145,10 @@
             package = d.sdk.override { checkHeaders = true; };
             baseOnly = true;
           };
+          installed-utils-consumer = d.pkgs.callPackage ./nix/consumer.nix {
+            package = d.sdk.override { checkHeaders = true; };
+            utilsOnly = true;
+          };
           installed-compiler-consumer = d.pkgs.callPackage ./nix/consumer.nix {
             package = d.sdk.override { checkHeaders = true; };
             graphIROnly = true;

@@ -1,4 +1,5 @@
 #include "Runtime.hpp"
+#include "imvk/graph/WorkloadRegistry.hpp"
 
 namespace imvk::graph::vulkan_detail {
 namespace {
@@ -23,7 +24,7 @@ void Runtime::addWorkload(mlir::Operation &operation,
   auto &engine = m_environment.engine();
   std::vector<MatImage> images;
   std::vector<MatImageView> views;
-  boost::container::small_vector<Scene::MaterializedDescriptor, 2> descriptors;
+  boost::container::small_vector<MatDescriptor, 2> descriptors;
   for (auto [i, binding] : llvm::enumerate(record.contract.bindings)) {
     auto value = operation.getOperand(i);
     auto handle = image(value);
@@ -50,20 +51,19 @@ void Runtime::addWorkload(mlir::Operation &operation,
     auto action = std::get<WorkloadRegistry::CommandFactory>(record.factory)(
         m_environment, std::span<const MatImage>(images));
     if (!action)
-      throw MaterializationError(MaterializationError::Code::missingCallback,
-                                 "command factory returned no recorder: @" +
-                                     symbol);
+      throw RuntimeError(RuntimeError::Code::missingCallback,
+                         "command factory returned no recorder: @" + symbol);
     addJob(operation, std::move(action));
     return;
   }
   if (record.contract.kind == ir::WorkloadKind::compute) {
-    ComputeContext::MaterializationInfo info;
+    ComputeContext::RuntimeInfo info;
     info.descriptors = std::move(descriptors);
     auto context = std::get<WorkloadRegistry::ComputeFactory>(record.factory)(
         m_environment, info);
     if (!context)
-      throw MaterializationError(MaterializationError::Code::missingCallback,
-                                 "compute factory returned null: @" + symbol);
+      throw RuntimeError(RuntimeError::Code::missingCallback,
+                         "compute factory returned null: @" + symbol);
     addJob(operation,
            [context = std::move(context)](auto &recorder, const Frame &frame) {
              auto pass = recorder.beginComputePass();
@@ -77,32 +77,32 @@ void Runtime::addWorkload(mlir::Operation &operation,
              record.contract.bindings[attachmentCount]))
     ++attachmentCount;
   if (!attachmentCount)
-    throw MaterializationError(MaterializationError::Code::invalidWorkflow,
-                               "render workload requires an attachment");
+    throw RuntimeError(RuntimeError::Code::invalidWorkflow,
+                       "render workload requires an attachment");
   auto reference = images.front();
   for (size_t i = 0; i != attachmentCount; ++i)
     if (images[i]->type() == fon_type::ext)
       reference = images[i];
-  Scene::MaterializationInfo materialization;
+  Scene::RuntimeInfo runtimeInfo;
   boost::container::small_vector<ir::AttachmentContract, 2> attachmentBindings;
   boost::container::small_vector<MatFormat, 2> formats;
   for (size_t i = 0; i != attachmentCount; ++i) {
-    materialization.attachments.push_back({images[i]});
+    runtimeInfo.attachments.push_back({images[i]});
     formats.push_back(
         host<MatFormat>(ir::imageMetadata(operation.getOperand(i)).format));
     attachmentBindings.push_back(
         std::get<ir::AttachmentContract>(record.contract.bindings[i]));
   }
-  materialization.renderingInfo = RenderingInfo(
+  runtimeInfo.renderingInfo = RenderingInfo(
       engine, std::span<const MatFormat>(formats),
       std::span<const ir::AttachmentContract>(attachmentBindings));
-  materialization.framebufferInfo = FramebufferInfo(engine, reference);
-  materialization.descriptors = std::move(descriptors);
+  runtimeInfo.framebufferInfo = FramebufferInfo(engine, reference);
+  runtimeInfo.descriptors = std::move(descriptors);
   auto scene = std::get<WorkloadRegistry::RenderFactory>(record.factory)(
-      m_environment, materialization);
+      m_environment, runtimeInfo);
   if (!scene)
-    throw MaterializationError(MaterializationError::Code::missingCallback,
-                               "render factory returned null: @" + symbol);
+    throw RuntimeError(RuntimeError::Code::missingCallback,
+                       "render factory returned null: @" + symbol);
   images.resize(attachmentCount);
   views.resize(attachmentCount);
   auto bindings = std::move(record.contract.bindings);
@@ -116,9 +116,8 @@ void Runtime::addWorkload(mlir::Operation &operation,
     for (const auto &image : images) {
       auto other = image->info().extent;
       if (other.width < extent.width || other.height < extent.height)
-        throw MaterializationError(
-            MaterializationError::Code::invalidDynamicValue,
-            "render area exceeds an attachment extent");
+        throw RuntimeError(RuntimeError::Code::invalidDynamicValue,
+                           "render area exceeds an attachment extent");
     }
     vkw::RenderingInfo info;
     for (size_t i = 0; i != attachmentCount; ++i) {

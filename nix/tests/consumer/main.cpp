@@ -11,7 +11,7 @@
 #endif
 #if defined(IMVK_CONSUMER_IMVK) || defined(IMVK_CONSUMER_GRAPH)
 #include <imvk/graph/IR/Builders.hpp>
-#include <imvk/graph/ImageSupport.hpp>
+#include <imvk/utils/ImageSupport.hpp>
 #endif
 
 #include <array>
@@ -44,7 +44,7 @@ int main() {
   auto image = graph.makeImage(graph.extent({4, 4, 1}), graph.format(37));
   if (mlir::failed(graph.setOutputs({{"image", image}})))
     return 5;
-  auto volatile imageCopyRegions = &imvk::graph::imageCopyRegions;
+  auto volatile imageCopyRegions = &imvk::utils::imageCopyRegions;
   if (!imageCopyRegions)
     return 6;
 #endif

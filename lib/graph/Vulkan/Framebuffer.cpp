@@ -1,4 +1,4 @@
-#include "imvk/graph/Workloads.hpp"
+#include "imvk/graph/RuntimeObjects.hpp"
 namespace imvk::graph {
 RenderingInfoImpl::RenderingInfoImpl(
     FramedEngine &engine, std::span<const MatFormat> formats,

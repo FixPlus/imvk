@@ -3,7 +3,7 @@ find_package(glfw3 3.3 REQUIRED)
 find_package(glm CONFIG REQUIRED)
 add_subdirectory(external)
 
-add_library(imvk_utils STATIC
+add_library(imvk_app_utils STATIC
   IMVKAssets.cpp
   IMVKBuffers.cpp
   IMVKWindow.cpp
@@ -13,8 +13,8 @@ add_library(imvk_utils STATIC
   IMVKPipeline.cpp
   IMVKTexture.cpp
   IMVKgui.cpp)
-target_link_libraries(imvk_utils PUBLIC imvk_tinygltf imvk_imgui glm::glm-header-only glfw imvk)
-target_include_directories(imvk_utils PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
+target_link_libraries(imvk_app_utils PUBLIC imvk_tinygltf imvk_imgui glm::glm-header-only glfw imvk)
+target_include_directories(imvk_app_utils PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
   PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 set(IMVK_DEVELOPMENT_ASSET_ROOT "" CACHE PATH
@@ -28,5 +28,5 @@ if(IMVK_BUILD_SHADERS)
   compileShaders("${CMAKE_CURRENT_SOURCE_DIR}/shaders"
     "${CMAKE_BINARY_DIR}/share/imvk/shaders" imvk_utils_shaders
     "${CMAKE_INSTALL_DATADIR}/imvk/shaders")
-  add_dependencies(imvk_utils imvk_utils_shaders)
+  add_dependencies(imvk_app_utils imvk_utils_shaders)
 endif()

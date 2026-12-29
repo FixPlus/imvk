@@ -13,7 +13,7 @@ struct CompileOptions {
 };
 
 // Owns a frozen clone and its selected entry. The MLIR context is borrowed and
-// must outlive this object and every materialization constructed from it.
+// must outlive this object and every runtime materialized from it.
 class CompiledModule {
 public:
   CompiledModule(CompiledModule &&) noexcept = default;
