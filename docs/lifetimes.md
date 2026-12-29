@@ -11,27 +11,34 @@ not extend their C++ object lifetimes.
 | FramedEngine / GraphicsEngine | Outlives every frame-object handle, materialization and callback object using it. |
 | mlir::MLIRContext | Outlives its modules, drafts, compiled plans and live materializations. |
 | MaterializationEnvironment | Outlives materializations and recorded callbacks borrowing it; its engine also remains alive. |
-| Scene / ComputeContext | Their descriptions and factory objects are copied into owned registry records and resolved jobs. Captured borrowed state retains its caller lifetime. |
+| Scene / ComputeContext | Factories are invoked once during materialization; returned callbacks own their required handles. Captured borrowed state retains its caller lifetime. |
 | Callback captures and external buffers | Captures belong to the materialization; external resources outlive every recorded GPU use, including after callbacks are destroyed. |
 
 `CompiledModule` owns a validated, lowered clone. The source module remains
 editable and may be destroyed after compilation; its MLIR context is still
 borrowed. A new compile observes edits, while existing plans keep their own
 operations and attributes. Do not mutate frozen compiled operations.
-`MaterializationContext` owns its compiled module, resolved factory snapshot and
+`MaterializationContext` owns its compiled module and
 runtime handles. Registry replacement cannot alter an existing materialization.
 Named outputs are stable lookup keys; source-module values are invalid lookup
 keys for the compiled plan.
 
-Recorded jobs own copied descriptions, factories and runtime handles rather
+Recorded jobs own materialized callbacks and runtime handles rather
 than borrowed IR references. Registry resolution returns a value; replacing or
 destroying the registry does not change those copies. The materialization owns
-its jobs and cached command/render/compute objects uniquely. Rebuilding a workload
-or destroying a materialization releases those callback objects immediately on
+its jobs and materialized command/render/compute objects uniquely.
+Destroying a materialization releases those callback objects immediately on
 the engine thread. Callbacks that own GPU resources must put them in frame nodes
 and mark their use while recording. External resources, including buffers
 borrowed by callbacks, stay alive until their last submitted use completes.
 Flush before releasing borrowed GPU resources, and release handles before engines.
+Every materialization artifact (`MatNode`, `MatImage`, views, descriptors and
+other values) is initialized exactly once per compilation. Workload factories
+run during materialization and their argument spans/descriptions are temporary.
+Callbacks store the handles they need by value; they must not borrow factory
+captures or temporary argument storage. Image resource reconstruction and
+lifetime dependencies are handled by frame object nodes. A changed allocation
+does not rematerialize a workload or invalidate its `MatImage` handles.
 
 Prefer values, `unique_ptr` and explicit borrowing. Use `shared_ptr` only when
 independent owners truly share a lifetime; do not use it to delay destruction
@@ -44,6 +51,9 @@ depending on it. Allocation destructors borrow its stable address; their
 payloads retire before the telemetry. Only the live allocation/byte counters
 are atomic because retirement updates them on the collector thread. Public
 statistics are ordinary copyable snapshots, inspected on the engine thread.
+Snapshot references are valid only until the next `run()`; copy values to retain
+them. Recording the same materialization recursively is rejected before touching
+its scratch state. Callbacks must not destroy their active materialization.
 
 ## Threads
 

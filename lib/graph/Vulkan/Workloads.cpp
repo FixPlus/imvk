@@ -2,34 +2,6 @@
 
 namespace imvk::graph::vulkan_detail {
 namespace {
-struct ImageSignature {
-  VkFormat format;
-  VkImageType kind;
-  std::array<uint32_t, 3> extent;
-  uint32_t layers, mips;
-  VkImageUsageFlags usage;
-  bool operator==(const ImageSignature &) const = default;
-};
-std::vector<ImageSignature>
-prepareImages(const std::vector<MatImage> &images,
-              const std::vector<MatImageView> &views, const Frame &frame) {
-  std::vector<ImageSignature> signature;
-  for (const auto &image : images) {
-    image->useImage(frame);
-    const auto &info = image->info();
-    signature.push_back(
-        {info.format,
-         info.imageType,
-         {info.extent.width, info.extent.height, info.extent.depth},
-         info.arrayLayers,
-         info.mipLevels,
-         info.usage});
-  }
-  for (const auto &view : views)
-    if (view)
-      view->useView(frame);
-  return signature;
-}
 VkAttachmentLoadOp loadOp(ir::LoadOp load) {
   switch (load) {
   case ir::LoadOp::load:
@@ -74,108 +46,81 @@ void Runtime::addWorkload(mlir::Operation &operation,
     } else
       views.emplace_back();
   }
-  auto *environment = &m_environment;
   if (record.contract.kind == ir::WorkloadKind::command) {
-    addJob(operation,
-           [record = std::move(record), images = std::move(images),
-            views = std::move(views), environment,
-            signature = std::vector<ImageSignature>{}, action = MatNode{},
-            symbol](vkw::BufferRecorder &recorder, const Frame &frame) mutable {
-             auto current = prepareImages(images, views, frame);
-             if (!action || current != signature) {
-               auto candidate =
-                   std::get<WorkloadRegistry::CommandFactory>(record.factory)(
-                       *environment, std::span<const MatImage>(images));
-               if (!candidate)
-                 throw MaterializationError(
-                     MaterializationError::Code::missingCallback,
-                     "command factory returned no recorder: @" + symbol);
-               action = std::move(candidate);
-               signature = std::move(current);
-             }
-             std::invoke(action, recorder, frame);
-           });
+    auto action = std::get<WorkloadRegistry::CommandFactory>(record.factory)(
+        m_environment, std::span<const MatImage>(images));
+    if (!action)
+      throw MaterializationError(MaterializationError::Code::missingCallback,
+                                 "command factory returned no recorder: @" +
+                                     symbol);
+    addJob(operation, std::move(action));
     return;
   }
   if (record.contract.kind == ir::WorkloadKind::compute) {
+    ComputeContext::MaterializationInfo info;
+    info.descriptors = std::move(descriptors);
+    auto context = std::get<WorkloadRegistry::ComputeFactory>(record.factory)(
+        m_environment, info);
+    if (!context)
+      throw MaterializationError(MaterializationError::Code::missingCallback,
+                                 "compute factory returned null: @" + symbol);
     addJob(operation,
-           [record = std::move(record), images = std::move(images),
-            views = std::move(views), descriptors = std::move(descriptors),
-            environment, signature = std::vector<ImageSignature>{},
-            context = std::unique_ptr<MatComputeContext>{},
-            symbol](vkw::BufferRecorder &recorder, const Frame &frame) mutable {
-             auto current = prepareImages(images, views, frame);
-             if (!context || current != signature) {
-               ComputeContext::MaterializationInfo info;
-               info.descriptors = descriptors;
-               auto candidate = std::get<WorkloadRegistry::ComputeFactory>(
-                   record.factory)(*environment, info);
-               if (!candidate)
-                 throw MaterializationError(
-                     MaterializationError::Code::missingCallback,
-                     "compute factory returned null: @" + symbol);
-               context = std::move(candidate);
-               signature = std::move(current);
-             }
+           [context = std::move(context)](auto &recorder, const Frame &frame) {
              auto pass = recorder.beginComputePass();
              context->onCompute(pass, frame);
            });
     return;
   }
-  addJob(operation, [record = std::move(record), images = std::move(images),
-                     views = std::move(views),
-                     descriptors = std::move(descriptors), environment,
-                     signature = std::vector<ImageSignature>{},
-                     scene = std::unique_ptr<MatScene>{},
-                     symbol](vkw::BufferRecorder &recorder,
-                             const Frame &frame) mutable {
-    auto current = prepareImages(images, views, frame);
-    size_t attachmentCount = 0;
-    while (attachmentCount != record.contract.bindings.size() &&
-           std::holds_alternative<ir::AttachmentContract>(
-               record.contract.bindings[attachmentCount]))
-      ++attachmentCount;
-    if (!attachmentCount)
-      throw MaterializationError(MaterializationError::Code::invalidWorkflow,
-                                 "render workload requires an attachment");
-    auto reference = images.front();
-    for (size_t i = 0; i != attachmentCount; ++i)
-      if (images[i]->type() == fon_type::ext)
-        reference = images[i];
+  size_t attachmentCount = 0;
+  while (attachmentCount != record.contract.bindings.size() &&
+         std::holds_alternative<ir::AttachmentContract>(
+             record.contract.bindings[attachmentCount]))
+    ++attachmentCount;
+  if (!attachmentCount)
+    throw MaterializationError(MaterializationError::Code::invalidWorkflow,
+                               "render workload requires an attachment");
+  auto reference = images.front();
+  for (size_t i = 0; i != attachmentCount; ++i)
+    if (images[i]->type() == fon_type::ext)
+      reference = images[i];
+  Scene::MaterializationInfo materialization;
+  for (size_t i = 0; i != attachmentCount; ++i) {
+    auto binding =
+        std::get<ir::AttachmentContract>(record.contract.bindings[i]);
+    materialization.attachments.push_back({images[i]});
+    auto format = images[i]->info().format;
+    if (binding.role == ir::AttachmentRole::color)
+      materialization.renderingInfo.addColorAttachment(format, false);
+    else if (binding.role == ir::AttachmentRole::depth)
+      materialization.renderingInfo.addDepthAttachment(format);
+  }
+  materialization.framebufferInfo = FramebufferInfo(engine, reference);
+  materialization.descriptors = std::move(descriptors);
+  auto scene = std::get<WorkloadRegistry::RenderFactory>(record.factory)(
+      m_environment, materialization);
+  if (!scene)
+    throw MaterializationError(MaterializationError::Code::missingCallback,
+                               "render factory returned null: @" + symbol);
+  images.resize(attachmentCount);
+  views.resize(attachmentCount);
+  auto bindings = std::move(record.contract.bindings);
+  addJob(operation, [scene = std::move(scene), images = std::move(images),
+                     views = std::move(views), bindings = std::move(bindings),
+                     reference = std::move(reference), attachmentCount](
+                        vkw::BufferRecorder &recorder, const Frame &frame) {
+    for (const auto &image : images)
+      image->useImage(frame);
     auto extent = reference->info().extent;
-    for (size_t i = 0; i != attachmentCount; ++i) {
-      auto other = images[i]->info().extent;
+    for (const auto &image : images) {
+      auto other = image->info().extent;
       if (other.width < extent.width || other.height < extent.height)
         throw MaterializationError(
             MaterializationError::Code::invalidDynamicValue,
             "render area exceeds an attachment extent");
     }
-    if (!scene || current != signature) {
-      Scene::MaterializationInfo info;
-      for (size_t i = 0; i != attachmentCount; ++i) {
-        auto binding =
-            std::get<ir::AttachmentContract>(record.contract.bindings[i]);
-        info.attachments.push_back({images[i]});
-        auto format = images[i]->info().format;
-        if (binding.role == ir::AttachmentRole::color)
-          info.renderingInfo.addColorAttachment(format, false);
-        else if (binding.role == ir::AttachmentRole::depth)
-          info.renderingInfo.addDepthAttachment(format);
-      }
-      info.framebufferInfo = FramebufferInfo(environment->engine(), reference);
-      info.descriptors = descriptors;
-      auto candidate = std::get<WorkloadRegistry::RenderFactory>(
-          record.factory)(*environment, info);
-      if (!candidate)
-        throw MaterializationError(MaterializationError::Code::missingCallback,
-                                   "render factory returned null: @" + symbol);
-      scene = std::move(candidate);
-      signature = std::move(current);
-    }
     vkw::RenderingInfo info;
     for (size_t i = 0; i != attachmentCount; ++i) {
-      auto binding =
-          std::get<ir::AttachmentContract>(record.contract.bindings[i]);
+      auto binding = std::get<ir::AttachmentContract>(bindings[i]);
       VkRenderingAttachmentInfo attachment{
           .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
       attachment.imageView = views[i]->useView(frame);

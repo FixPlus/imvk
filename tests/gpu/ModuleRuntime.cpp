@@ -120,14 +120,23 @@ TEST_F(VulkanTest, MlirForeignCallbackExceptionsPropagateAndAllowRecovery) {
   struct CallbackFailure {
     const void *identity;
   };
+  struct DerivedFailure : graph::MaterializationError {
+    explicit DerivedFailure(const void *identity)
+        : MaterializationError(Code::invalidDynamicValue,
+                               "derived callback failure", 987, 42),
+          identity(identity) {}
+    const void *identity;
+  };
   for (unsigned phase = 0; phase != 3; ++phase) {
-    for (unsigned kind = 0; kind != 2; ++kind) {
+    for (unsigned kind = 0; kind != 3; ++kind) {
       bool fail = true;
       auto maybeFail = [&] {
         if (!fail)
           return;
         if (kind == 0)
           throw CallbackFailure{&fail};
+        if (kind == 2)
+          throw DerivedFailure{&fail};
         throw std::bad_alloc();
       };
       graph::WorkloadRegistry registry;
@@ -156,27 +165,160 @@ TEST_F(VulkanTest, MlirForeignCallbackExceptionsPropagateAndAllowRecovery) {
           source.makeImage(source.extent({8, 8, 1}),
                            source.format(VK_FORMAT_R32_UINT), value->front());
       commandImage(source, "inspect", downloadContract(), image);
-      graph::MaterializationContext runtime(environment, source.module(),
-                                            registry);
-      runtime.setProfilingEnabled(true);
+      std::unique_ptr<graph::MaterializationContext> runtime;
+      auto attempt = [&] {
+        if (!runtime) {
+          runtime = std::make_unique<graph::MaterializationContext>(
+              environment, source.module(), registry);
+          runtime->setProfilingEnabled(true);
+        }
+        executeGraph(engine, environment, *runtime);
+      };
       if (kind == 0) {
         try {
-          executeGraph(engine, environment, runtime);
+          attempt();
           FAIL() << "callback exception swallowed";
         } catch (const CallbackFailure &error) {
           EXPECT_EQ(error.identity, &fail);
         }
+      } else if (kind == 1) {
+        EXPECT_THROW(attempt(), std::bad_alloc);
       } else {
-        EXPECT_THROW(executeGraph(engine, environment, runtime),
-                     std::bad_alloc);
+        try {
+          attempt();
+          FAIL() << "derived callback exception swallowed";
+        } catch (const DerivedFailure &error) {
+          EXPECT_EQ(error.identity, &fail);
+          EXPECT_EQ(error.sourceNode(), 987u);
+          EXPECT_EQ(error.operation(), 42u);
+          EXPECT_EQ(std::string_view(error.what()), "derived callback failure");
+        }
       }
-      EXPECT_FALSE(runtime.statistics().succeeded);
-      EXPECT_FALSE(runtime.statistics().stages.empty());
+      if (runtime) {
+        EXPECT_FALSE(runtime->statistics().succeeded);
+        EXPECT_FALSE(runtime->statistics().stages.empty());
+      }
       fail = false;
-      executeGraph(engine, environment, runtime);
-      EXPECT_TRUE(runtime.statistics().succeeded);
+      attempt();
+      EXPECT_TRUE(runtime->statistics().succeeded);
     }
   }
+}
+TEST_F(VulkanTest, MlirFactoryCopyExceptionsPreserveDerivedTypeAndPayload) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  struct CopyFailure : graph::MaterializationError {
+    CopyFailure()
+        : MaterializationError(Code::missingCallback, "factory copy", 987, 42) {
+    }
+  };
+  struct Factory {
+    explicit Factory(bool &fail) : fail(fail) {}
+    Factory(const Factory &other) : fail(other.fail) {
+      if (fail)
+        throw CopyFailure{};
+    }
+    graph::MatNode operator()(const graph::MaterializationEnvironment &,
+                              std::span<const graph::MatImage>) const {
+      return [](auto &, const auto &) {};
+    }
+    bool &fail;
+  };
+  ir::GraphBuilder source(context);
+  auto declaration = source.declareWorkload("command", {});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(source.call(*declaration)));
+  bool fail = false;
+  graph::WorkloadRegistry registry;
+  registry.setCommand("command", {}, Factory(fail));
+  fail = true;
+  try {
+    graph::MaterializationContext runtime(environment, source.module(),
+                                          registry);
+    FAIL() << "factory copy exception swallowed";
+  } catch (const CopyFailure &error) {
+    EXPECT_EQ(error.sourceNode(), 987u);
+    EXPECT_EQ(error.operation(), 42u);
+    EXPECT_EQ(std::string_view(error.what()), "factory copy");
+  }
+  fail = false;
+  EXPECT_NO_THROW(
+      (graph::MaterializationContext(environment, source.module(), registry)));
+}
+TEST_F(VulkanTest, MlirRecursiveRecordingFailsCleanlyAndAllowsRecovery) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  auto declaration = source.declareWorkload("command", {});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(source.call(*declaration)));
+  graph::MaterializationContext *runtime = nullptr;
+  bool recurse = true;
+  graph::WorkloadRegistry registry;
+  registry.setCommand("command", {}, [&](const auto &, auto) -> graph::MatNode {
+    return [&](vkw::BufferRecorder &recorder, const Frame &frame) {
+      if (recurse) {
+        recurse = false;
+        runtime->run(recorder, frame);
+      }
+    };
+  });
+  graph::MaterializationContext materialization(environment, source.module(),
+                                                registry);
+  runtime = &materialization;
+  runtime->setProfilingEnabled(true);
+  EXPECT_THROW(executeGraph(engine, environment, materialization),
+               graph::MaterializationError);
+  EXPECT_FALSE(runtime->statistics().succeeded);
+  EXPECT_EQ(runtime->statistics().frame, 1u);
+  EXPECT_EQ(runtime->statistics().stages.size(), 1u);
+  recurse = false;
+  executeGraph(engine, environment, materialization);
+  EXPECT_TRUE(runtime->statistics().succeeded);
+  EXPECT_EQ(runtime->statistics().frame, 2u);
+  EXPECT_EQ(runtime->statistics().stages.size(), 1u);
+}
+TEST_F(VulkanTest, MlirErrorContextAnnotatesAndRethrowsTheOriginalException) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  auto declaration = source.declareWorkload("command", {});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(source.call(*declaration)));
+  struct DerivedFailure : graph::MaterializationError {
+    DerivedFailure()
+        : MaterializationError(Code::invalidDynamicValue, "reused failure") {}
+  };
+  auto saved = std::make_exception_ptr(DerivedFailure{});
+  const graph::MaterializationError *identity = nullptr;
+  graph::WorkloadRegistry registry;
+  registry.setCommand("command", {},
+                      [saved, &identity](const auto &, auto) -> graph::MatNode {
+                        return [saved, &identity](auto &, const auto &) {
+                          try {
+                            std::rethrow_exception(saved);
+                          } catch (const DerivedFailure &error) {
+                            identity = &error;
+                            throw;
+                          }
+                        };
+                      });
+  graph::MaterializationContext runtime(environment, source.module(), registry);
+  for (unsigned i = 0; i != 2; ++i) {
+    try {
+      executeGraph(engine, environment, runtime);
+      FAIL() << "callback exception swallowed";
+    } catch (const graph::MaterializationError &error) {
+      EXPECT_EQ(&error, identity);
+      EXPECT_NE(dynamic_cast<const DerivedFailure *>(&error), nullptr);
+      EXPECT_TRUE(error.operation().has_value());
+      EXPECT_EQ(std::string_view(error.what()), "reused failure");
+    }
+  }
+  engine.flush();
 }
 TEST_F(VulkanTest, MlirMultiMipCopiesAndOldExportsPreserveGpuContents) {
   GraphicsEngine engine(state->context, {});
@@ -479,7 +621,7 @@ TEST_F(VulkanTest, MlirDynamicCopyMismatchCancelsAndRecovers) {
   executeGraph(engine, environment, runtime);
   expectWords(*output, 8, 5, 1, 23);
 }
-TEST_F(VulkanTest, MlirDynamicImageLimitsFailBeforeTheCommandFactory) {
+TEST_F(VulkanTest, MlirDynamicImageLimitsFailWithoutRematerializingWorkloads) {
   GraphicsEngine engine(state->context, {});
   GraphTestEnvironment environment(engine);
   mlir::MLIRContext context;
@@ -517,7 +659,7 @@ TEST_F(VulkanTest, MlirDynamicImageLimitsFailBeforeTheCommandFactory) {
     EXPECT_EQ(error.code(),
               graph::MaterializationError::Code::unsupportedExecution);
   }
-  EXPECT_EQ(factories, 0u);
+  EXPECT_EQ(factories, 1u);
   layers = 1;
   executeGraph(engine, environment, runtime);
   EXPECT_EQ(factories, 1u);

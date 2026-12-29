@@ -58,14 +58,14 @@ Runtime::Runtime(const MaterializationEnvironment &environment,
               value);
       } else
         addHostOperation(operation, registry);
-    } catch (const MaterializationError &error) {
-      throw MaterializationError(
-          error.code(),
-          operation.getName().getStringRef().str() + ": " + error.what(),
-          debug::sourceNode(operation.getLoc()), m_operation);
+    } catch (MaterializationError &error) {
+      error.attachContext(debug::sourceNode(operation.getLoc()), m_operation);
+      throw;
     }
     ++m_operation;
   }
+  m_resourceCount = std::ranges::count_if(
+      m_storage, [](const auto &storage) { return bool(storage.telemetry); });
 }
 const MatImage &Runtime::image(llvm::StringRef name) const {
   auto found = m_outputs.find(name.str());
@@ -111,17 +111,28 @@ void Runtime::run(vkw::BufferRecorder &recorder, const Frame &frame) {
   if (&frame.engine() != &m_environment.engine())
     throw MaterializationError(MaterializationError::Code::invalidWorkflow,
                                "graph frame belongs to a different engine");
+  if (m_running)
+    throw MaterializationError(MaterializationError::Code::invalidWorkflow,
+                               "graph runtime is already recording");
+  m_running = true;
+  auto resetRunning =
+      boost::scope::scope_exit([&]() noexcept { m_running = false; });
   using Clock = std::chrono::steady_clock;
   auto start = Clock::now();
   const bool profiling = m_profiling;
-  RuntimeStatistics current;
+  auto &current = m_statistics[m_statisticsIndex ^ 1];
   // Finalization also runs during unwinding. Allocate all snapshot storage
   // before invoking user callbacks so it cannot replace their exceptions.
-  current.resources.reserve(m_storage.size());
+  current.resources.resize(m_resourceCount);
+  current.stages.resize(profiling ? m_jobs.size() : 0);
   if (profiling)
-    current.stages.reserve(m_jobs.size());
-  current.frame = m_statistics.frame + 1;
+    for (size_t i = 0; i != m_jobs.size(); ++i)
+      current.stages[i] = m_jobs[i].stage;
+  current.frame = statistics().frame + 1;
+  current.succeeded = false;
   current.stagesMeasured = profiling;
+  current.frameIntervalMilliseconds = 0;
+  current.allocations = current.reallocations = current.liveBytes = 0;
   if (m_previousStart != Clock::time_point{})
     current.frameIntervalMilliseconds =
         std::chrono::duration<double, std::milli>(start - m_previousStart)
@@ -134,31 +145,32 @@ void Runtime::run(vkw::BufferRecorder &recorder, const Frame &frame) {
       reallocations += storage.telemetry->get()->resource.reallocations;
     }
 
+  size_t measuredStages = 0;
   auto finish = boost::scope::scope_exit([&]() noexcept {
     current.cpuMilliseconds =
         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     finishStatistics(current, allocations, reallocations);
-    m_statistics = std::move(current);
+    // Shrinking never allocates; omit stages whose callbacks were not reached.
+    current.stages.resize(measuredStages);
+    // Publish without moving containers (MSVC Debug moves allocate iterator
+    // proxies). The other buffer retains its storage for the following run.
+    m_statisticsIndex ^= 1;
   });
   for (auto &job : m_jobs) {
-    StageStatistics stage;
-    if (profiling)
-      stage = job.stage;
     auto stageStart = profiling ? Clock::now() : Clock::time_point{};
     auto finishStage = boost::scope::scope_exit([&]() noexcept {
       if (profiling) {
-        stage.cpuMilliseconds =
+        current.stages[measuredStages].cpuMilliseconds =
             std::chrono::duration<double, std::milli>(Clock::now() - stageStart)
                 .count();
-        current.stages.emplace_back(std::move(stage));
+        ++measuredStages;
       }
     });
     try {
       std::invoke(job.callback, recorder, frame);
-    } catch (const MaterializationError &error) {
-      throw MaterializationError(error.code(),
-                                 job.location + ": " + error.what(),
-                                 job.stage.source, job.stage.operation);
+    } catch (MaterializationError &error) {
+      error.attachContext(job.stage.source, job.stage.operation);
+      throw;
     }
   }
   current.succeeded = true;
@@ -166,27 +178,24 @@ void Runtime::run(vkw::BufferRecorder &recorder, const Frame &frame) {
 
 void Runtime::finishStatistics(RuntimeStatistics &frame, uint64_t allocations,
                                uint64_t reallocations) noexcept {
+  size_t index = 0;
   for (const auto &storage : m_storage)
     if (storage.telemetry) {
       auto resource = storage.telemetry->get()->snapshot();
-      frame.resources.emplace_back(resource);
+      frame.resources[index++] = resource;
       frame.allocations += resource.allocations;
       frame.reallocations += resource.reallocations;
       frame.liveBytes += resource.liveBytes;
     }
   frame.allocations -= allocations;
   frame.reallocations -= reallocations;
-  frame.peakBytes = (std::max)(m_statistics.peakBytes, frame.liveBytes);
+  frame.peakBytes = (std::max)(statistics().peakBytes, frame.liveBytes);
 }
 void Runtime::addJob(mlir::Operation &operation, MatNode job) {
-  std::string location;
-  llvm::raw_string_ostream stream(location);
-  operation.getLoc().print(stream);
   m_jobs.emplace_back(
       std::move(job),
       StageStatistics{m_operation, debug::sourceNode(operation.getLoc()),
-                      operation.getName().getStringRef().str(), 0},
-      std::move(location));
+                      operation.getName().getStringRef().str(), 0});
 }
 void Runtime::dump(std::ostream &stream) const {
   std::string text;

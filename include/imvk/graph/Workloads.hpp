@@ -45,9 +45,10 @@ public:
 
 class MatScene {
 public:
-  // Objects can be rebuilt/released before submitted GPU work completes.
-  // Own GPU resources via frame nodes and mark their use while recording;
-  // keep external resources alive through completion.
+  // Objects are materialized once per compilation and can be released before
+  // submitted GPU work completes. Own GPU resources via frame nodes and mark
+  // their use while recording; keep external resources alive through
+  // completion.
   virtual void onDraw(vkw::RenderPassRecorder &commands,
                       const Frame &frame) = 0;
   virtual ~MatScene() = default;
@@ -116,6 +117,9 @@ struct ComputeContext final {
 ir::WorkloadContract sceneContract(const Scene &scene);
 ir::WorkloadContract computeContract(const ComputeContext &context);
 
+// Factories run once during materialization. Copy required handles into the
+// returned workload; argument spans/descriptions and factory captures are not
+// retained by the runtime. FONodes handle subsequent resource reconstruction.
 class WorkloadRegistry {
 public:
   using HostInteger = std::function<uint64_t()>;
@@ -129,6 +133,13 @@ public:
   struct Record {
     ir::WorkloadContract contract;
     Factory factory;
+    Record() = default;
+    Record(ir::WorkloadContract contract, Factory factory)
+        : contract(std::move(contract)), factory(std::move(factory)) {}
+    Record(const Record &other);
+    Record &operator=(const Record &other);
+    Record(Record &&) noexcept = default;
+    Record &operator=(Record &&) noexcept = default;
   };
   void set(llvm::StringRef name, ir::WorkloadContract contract,
            Factory factory);

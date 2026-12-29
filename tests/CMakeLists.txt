@@ -71,6 +71,15 @@ if(IMVK_BUILD_GPU_TESTS)
                   TEST_PREFIX "imvk.gpu." TEST_LIST cases)
   set_tests_properties(${cases} PROPERTIES LABELS "gpu;validation" TIMEOUT 60
     ENVIRONMENT "VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT")
+  # Keep allocation replacement local to this executable. The ordinary Vulkan
+  # integration suite must continue using the platform's allocation functions.
+  add_executable(imvk_gpu_recording_allocations_tests gpu/RecordingAllocations.cpp)
+  target_link_libraries(imvk_gpu_recording_allocations_tests PRIVATE imvk GTest::gtest_main)
+  imvk_apply_developer_checks(imvk_gpu_recording_allocations_tests)
+  gtest_add_tests(TARGET imvk_gpu_recording_allocations_tests SOURCES gpu/RecordingAllocations.cpp
+    TEST_PREFIX "imvk.gpu." TEST_LIST allocation_cases)
+  set_tests_properties(${allocation_cases} PROPERTIES LABELS "gpu;validation" TIMEOUT 60
+    ENVIRONMENT "VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT")
   if(IMVK_BUILD_TOOLS)
     add_executable(imvk_presentation_tests examples/Presentation.cpp)
     target_link_libraries(imvk_presentation_tests PRIVATE imvk_utils GTest::gtest_main)

@@ -5,6 +5,30 @@
 #include <mlir/IR/Verifier.h>
 #include <stdexcept>
 namespace imvk::graph {
+namespace {
+WorkloadRegistry::Factory
+cloneFactory(const WorkloadRegistry::Factory &factory) {
+  return std::visit(
+      [](const auto &callback) -> WorkloadRegistry::Factory {
+        // Copy user code before entering variant construction. The pinned GCC
+        // 16 toolchain crashes unwinding a throwing variant copy.
+        auto owned = callback;
+        return WorkloadRegistry::Factory{std::in_place_type<decltype(owned)>,
+                                         std::move(owned)};
+      },
+      factory);
+}
+} // namespace
+WorkloadRegistry::Record::Record(const Record &other)
+    : Record(other.contract, cloneFactory(other.factory)) {}
+WorkloadRegistry::Record &
+WorkloadRegistry::Record::operator=(const Record &other) {
+  if (this != &other) {
+    Record candidate(other);
+    *this = std::move(candidate);
+  }
+  return *this;
+}
 ir::WorkloadContract sceneContract(const Scene &scene) {
   ir::WorkloadContract result{ir::WorkloadKind::render, {}, {}, {}};
   for (const auto &binding : scene.attachments) {
