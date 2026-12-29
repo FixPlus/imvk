@@ -31,7 +31,7 @@ void GraphFileDialog::navigate(const std::filesystem::path &path) {
                   label(directory).c_str());
     overwrite = false;
     error.clear();
-  } catch (const std::exception &exception) {
+  } catch (const std::filesystem::filesystem_error &exception) {
     error = exception.what();
   }
 }
@@ -51,9 +51,14 @@ void GraphFileDialog::open(Mode mode,
   navigate(start);
 }
 std::optional<std::filesystem::path> GraphFileDialog::accept() {
+  auto reject =
+      [&](const char *message) -> std::optional<std::filesystem::path> {
+    error = message;
+    return std::nullopt;
+  };
   try {
     if (!filename[0])
-      throw std::runtime_error("Choose a file name.");
+      return reject("Choose a file name.");
     auto path = (directory / std::filesystem::u8path(filename.data()))
                     .lexically_normal();
     if (std::filesystem::is_directory(path)) {
@@ -64,9 +69,9 @@ std::optional<std::filesystem::path> GraphFileDialog::accept() {
     if (action == Mode::exportIR && !path.has_extension())
       path += ".mlir";
     if (path.extension() != ".mlir")
-      throw std::runtime_error("Choose an .mlir file.");
+      return reject("Choose an .mlir file.");
     if (action == Mode::importIR && !std::filesystem::is_regular_file(path))
-      throw std::runtime_error("The selected file does not exist.");
+      return reject("The selected file does not exist.");
     if (action == Mode::exportIR && std::filesystem::exists(path) &&
         !overwrite) {
       overwrite = true;
@@ -76,7 +81,7 @@ std::optional<std::filesystem::path> GraphFileDialog::accept() {
     visible = false;
     ImGui::CloseCurrentPopup();
     return path;
-  } catch (const std::exception &exception) {
+  } catch (const std::filesystem::filesystem_error &exception) {
     error = exception.what();
     return std::nullopt;
   }

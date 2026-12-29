@@ -1,5 +1,42 @@
 # Developer checks
 
+## Runtime ownership and exception safety
+
+Engine recording, submission, resource reconstruction and retirement are
+performance critical. Avoid extra heap allocations, callback copies, reference
+counting, locks and repeated analysis on these paths. IR compilation and tools
+have different latency requirements. Use the existing [benchmarks](performance.md)
+to justify performance claims, and keep added bookkeeping out of recording when
+possible. Profiling-disabled recording must not copy stage-name strings.
+
+Prefer values or unique ownership with scoped borrowing, including in tests.
+Only use `shared_ptr` for genuinely independent shared owners and document the
+reason. Frame-bounded state belongs in the existing `FONode` / `Ref` / `FOUses`
+graph and engine garbage collector; do not implement another frame-retention
+mechanism. The [lifetime contract](lifetimes.md) specifies engine-thread handles,
+collector-thread payload destruction, external borrowing and shutdown order.
+
+Preserve exception safety and neutrality: RAII cleans up failed operations, and
+exceptions from callbacks, allocation and dependencies propagate with their
+original type and payload. Catch only a specific exception owned by the
+operation that the current scope can handle. Do not translate arbitrary
+`std::exception` failures into graph errors. Context may be added to the
+library's own `MaterializationError`; failed stage statistics retain provenance
+even when a foreign exception passes through unchanged.
+
+Use `boost::scope::scope_exit` for unconditional finalization and
+`boost::scope::scope_fail` for rollback instead of cleanup catch/rethrow blocks.
+Guard callbacks must not throw or allocate during unwinding. Prepare storage
+before starting work; in particular, reserve statistics capacity before calling
+user code. Exercise cancellation, retry and exact exception propagation in
+tests, including nonstandard exceptions and `std::bad_alloc`.
+
+Swapchain acquisition recovery deliberately preserves an `exception_ptr`,
+consumes the acquired semaphore/image with a recovery submission, and rethrows
+the original exception. Keep that exception-neutral recovery intact. Terminal
+application reporting can handle otherwise fatal failures; reusable library
+and resource helpers must not swallow them.
+
 Normal SDK builds do not enable developer instrumentation. Tests require an
 installed GTest package, or an offline source tree passed as
 `IMVK_GOOGLETEST_SOURCE_DIR`. No configure/build step downloads GoogleTest.

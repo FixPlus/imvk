@@ -48,7 +48,7 @@ TEST_F(VulkanRenderTest, MlirColorClearAndLoadPreserveAllPixels) {
     };
     registry.setRender("clear", clearContract, factory);
     registry.setRender("load", loadContract, factory);
-    registerDownload(registry, "readback", output);
+    registerDownload(registry, "readback", *output);
     ir::GraphBuilder source(context);
     auto clearDeclaration = source.declareWorkload("clear", clearContract);
     auto loadDeclaration = source.declareWorkload("load", loadContract);
@@ -106,8 +106,8 @@ TEST_F(VulkanRenderTest, MlirColorAndDepthAttachmentsRespectReorderedResults) {
                   VK_FORMAT_D32_SFLOAT);
         return std::make_unique<EmptyScene>(draws);
       });
-  registerDownload(registry, "read.color", colorOutput);
-  registerReadback(registry, "read.depth", depthOutput, depthRead);
+  registerDownload(registry, "read.color", *colorOutput);
+  registerReadback(registry, "read.depth", *depthOutput, depthRead);
   ir::GraphBuilder source(context);
   auto depthImage = source.makeImage(source.extent({width, height, 1}),
                                      source.format(VK_FORMAT_D32_SFLOAT));

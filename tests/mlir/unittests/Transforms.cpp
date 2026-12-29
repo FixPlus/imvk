@@ -77,20 +77,18 @@ TEST(Metadata, IndependentStaticAndSymbolicFields) {
 }
 
 struct CountMetadataAnalysis : mlir::PassInstrumentation {
-  explicit CountMetadataAnalysis(std::shared_ptr<unsigned> count)
-      : count(std::move(count)) {}
+  explicit CountMetadataAnalysis(unsigned &count) : count(count) {}
   void runBeforeAnalysis(llvm::StringRef, mlir::TypeID id,
                          mlir::Operation *) override {
     if (id == mlir::TypeID::get<ImageMetadataAnalysis>())
-      ++*count;
+      ++count;
   }
-  std::shared_ptr<unsigned> count;
+  unsigned &count;
 };
 struct ObserveMetadata
     : mlir::PassWrapper<ObserveMetadata, mlir::OperationPass<mlir::ModuleOp>> {
   MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ObserveMetadata)
-  explicit ObserveMetadata(std::shared_ptr<std::vector<uint32_t>> formats)
-      : formats(std::move(formats)) {}
+  explicit ObserveMetadata(std::vector<uint32_t> &formats) : formats(formats) {}
   void runOnOperation() override {
     MakeImageOp image;
     getOperation()->walk([&](MakeImageOp op) { image = op; });
@@ -99,10 +97,10 @@ struct ObserveMetadata
                       .get(image.getResult())
                       .format.formatConstant();
     ASSERT_TRUE(format);
-    formats->push_back(*format);
+    formats.push_back(*format);
     markAnalysesPreserved<ImageMetadataAnalysis>();
   }
-  std::shared_ptr<std::vector<uint32_t>> formats;
+  std::vector<uint32_t> &formats;
 };
 struct ReplaceMetadataSource
     : mlir::PassWrapper<ReplaceMetadataSource,
@@ -132,8 +130,8 @@ TEST(Metadata, ConversionPassesCacheAnalysisAndRecomputeAfterErasedValues) {
   GraphBuilder graph(context);
   auto image = graph.makeImage(graph.extent({4, 4, 1}), graph.format(97));
   ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"image", image}})));
-  auto count = std::make_shared<unsigned>(0);
-  auto formats = std::make_shared<std::vector<uint32_t>>();
+  unsigned count = 0;
+  std::vector<uint32_t> formats;
   mlir::PassManager manager(&context);
   manager.addInstrumentation(std::make_unique<CountMetadataAnalysis>(count));
   manager.addPass(createInsertFormatConversionsPass());
@@ -142,8 +140,8 @@ TEST(Metadata, ConversionPassesCacheAnalysisAndRecomputeAfterErasedValues) {
   manager.addPass(std::make_unique<ReplaceMetadataSource>());
   manager.addPass(std::make_unique<ObserveMetadata>(formats));
   ASSERT_TRUE(mlir::succeeded(manager.run(graph.module())));
-  EXPECT_EQ(*count, 2u);
-  EXPECT_EQ(*formats, (std::vector<uint32_t>{97, 37}));
+  EXPECT_EQ(count, 2u);
+  EXPECT_EQ(formats, (std::vector<uint32_t>{97, 37}));
 }
 
 TEST(Conversions, SharedFormatConversionsAreDeterministicAndIdempotent) {

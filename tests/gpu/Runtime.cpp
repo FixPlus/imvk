@@ -240,24 +240,23 @@ namespace imvk::test {} // namespace imvk::test
 namespace imvk::test {
 class BufferCopyWorkload final : public CopyEngine::Workload {
 public:
-  BufferCopyWorkload(std::shared_ptr<HostWords> source,
-                     std::shared_ptr<HostWords> destination, int &destroyed,
+  BufferCopyWorkload(HostWords &source, HostWords &destination, int &destroyed,
                      bool failRecording = false)
-      : source(std::move(source)), destination(std::move(destination)),
-        destroyed(destroyed), failRecording(failRecording) {}
+      : source(source), destination(destination), destroyed(destroyed),
+        failRecording(failRecording) {}
   ~BufferCopyWorkload() override { ++destroyed; }
   void record(vkw::TransferPassRecorder &commands) const override {
     if (failRecording)
       throw std::runtime_error("recording failure");
-    VkBufferCopy region{0, 0, source->size() * sizeof(uint32_t)};
-    commands.copyBufferToBuffer(*source, *destination, std::array{region});
+    VkBufferCopy region{0, 0, source.size() * sizeof(uint32_t)};
+    commands.copyBufferToBuffer(source, destination, std::array{region});
     VkBufferMemoryBarrier barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
     barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
     barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex =
         VK_QUEUE_FAMILY_IGNORED;
-    barrier.buffer = *destination;
+    barrier.buffer = destination;
     barrier.size = VK_WHOLE_SIZE;
     commands.bufferMemoryBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
                                  VK_PIPELINE_STAGE_HOST_BIT,
@@ -265,7 +264,7 @@ public:
   }
 
 private:
-  std::shared_ptr<HostWords> source, destination;
+  HostWords &source, &destination;
   int &destroyed;
   bool failRecording;
 };
@@ -276,9 +275,9 @@ TEST_F(VulkanTest,
        second = hostWords(*state->allocator, 1024);
   fillWords(*source, 1024, 1, 1, 73);
   int destroyed = 0;
-  auto workload = [&](auto destination, bool fail = false) {
-    return std::make_unique<BufferCopyWorkload>(source, destination, destroyed,
-                                                fail);
+  auto workload = [&](const auto &destination, bool fail = false) {
+    return std::make_unique<BufferCopyWorkload>(*source, *destination,
+                                                destroyed, fail);
   };
   {
     CopyEngine engine{state->context, {}};
@@ -395,14 +394,15 @@ TEST_F(VulkanTest, GraphicsQueueUploadHandoffIsSafeWithSeparateTransferFamily) {
   fillWords(*backgroundSource, 64, 1, 1, 91);
   int destroyed = 0;
   auto backgroundDone = background.copy(std::make_unique<BufferCopyWorkload>(
-      backgroundSource, backgroundResult, destroyed));
+      *backgroundSource, *backgroundResult, destroyed));
   auto workload =
-      std::make_shared<BufferCopyWorkload>(source, uploaded, destroyed);
+      std::make_unique<BufferCopyWorkload>(*source, *uploaded, destroyed);
+  auto *upload = workload.get();
   graphics.flush();
   auto uploadedDone = graphics.oneTimeSubmit(
       [&](auto &recorder) {
         auto transfer = recorder.beginTransferPass();
-        workload->record(transfer);
+        upload->record(transfer);
         VkMemoryBarrier barrier{};
         barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -411,17 +411,18 @@ TEST_F(VulkanTest, GraphicsQueueUploadHandoffIsSafeWithSeparateTransferFamily) {
                                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                                std::array{barrier});
       },
-      workload);
+      std::move(workload));
   uploadedDone.get();
   auto consume =
-      std::make_shared<BufferCopyWorkload>(uploaded, readback, destroyed);
+      std::make_unique<BufferCopyWorkload>(*uploaded, *readback, destroyed);
+  auto *download = consume.get();
   graphics
       .oneTimeSubmit(
           [&](auto &recorder) {
             auto transfer = recorder.beginTransferPass();
-            consume->record(transfer);
+            download->record(transfer);
           },
-          consume)
+          std::move(consume))
       .get();
   backgroundDone.get();
   expectWords(*readback, 64, 1, 1, 37);
@@ -440,7 +441,7 @@ TEST_F(VulkanTest,
   ir::GraphBuilder source{context};
   graph::WorkloadRegistry registry;
   auto readback = hostWords(*state->allocator, 16);
-  registerDownload(registry, "readback", readback);
+  registerDownload(registry, "readback", *readback);
   commandImage(source, "readback", downloadContract(),
                moduleImage(source, 4, 4));
   std::ostringstream output, errors, dump;

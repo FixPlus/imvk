@@ -2,8 +2,13 @@
 
 #include "imvk/graph/IR/Draft.hpp"
 #include <filesystem>
+#include <stdexcept>
 
 namespace imvk::utils {
+class GraphSourceError : public std::runtime_error {
+public:
+  using std::runtime_error::runtime_error;
+};
 ir::editor::GraphDraft importGraphSource(const std::filesystem::path &path,
                                          mlir::MLIRContext &context,
                                          llvm::StringRef entry = "frame");

@@ -11,8 +11,8 @@ not extend their C++ object lifetimes.
 | FramedEngine / GraphicsEngine | Outlives every frame-object handle, materialization and callback object using it. |
 | mlir::MLIRContext | Outlives its modules, drafts, compiled plans and live materializations. |
 | MaterializationEnvironment | Outlives materializations and recorded callbacks borrowing it; its engine also remains alive. |
-| Scene / ComputeContext | Their descriptions and factory objects are copied into immutable registry records. Captured borrowed state retains its caller lifetime. |
-| Callback captures and external buffers | Owned captures remain retained through frame use; borrowed state outlives every invocation and retained workload. |
+| Scene / ComputeContext | Their descriptions and factory objects are copied into owned registry records and resolved jobs. Captured borrowed state retains its caller lifetime. |
+| Callback captures and external buffers | Captures belong to the materialization; external resources outlive every recorded GPU use, including after callbacks are destroyed. |
 
 `CompiledModule` owns a validated, lowered clone. The source module remains
 editable and may be destroyed after compilation; its MLIR context is still
@@ -23,12 +23,27 @@ runtime handles. Registry replacement cannot alter an existing materialization.
 Named outputs are stable lookup keys; source-module values are invalid lookup
 keys for the compiled plan.
 
-Recorded jobs contain copied descriptions and runtime handles rather than IR
-references. They may outlive materialization and its MLIR context after recording.
-The engine retains callback/job objects through submitted-frame completion and
-releases those references on its owner thread during acquisition, waiting or
-flushing. Borrowed environment and callback state still outlive that recorded
-work. Flush before releasing borrowed state, and release handles before engines.
+Recorded jobs own copied descriptions, factories and runtime handles rather
+than borrowed IR references. Registry resolution returns a value; replacing or
+destroying the registry does not change those copies. The materialization owns
+its jobs and cached command/render/compute objects uniquely. Rebuilding a workload
+or destroying a materialization releases those callback objects immediately on
+the engine thread. Callbacks that own GPU resources must put them in frame nodes
+and mark their use while recording. External resources, including buffers
+borrowed by callbacks, stay alive until their last submitted use completes.
+Flush before releasing borrowed GPU resources, and release handles before engines.
+
+Prefer values, `unique_ptr` and explicit borrowing. Use `shared_ptr` only when
+independent owners truly share a lifetime; do not use it to delay destruction
+until a frame completes. Reuse `FONode`, `Ref`, `FOUses` and the existing garbage
+collector for all frame-bounded resources. Express dependencies as `FOUses`
+parent/child edges instead of adding retention lists or new lifetime machinery.
+The engine queues retired payloads in dependency order after their last use.
+Image allocation telemetry is a mutable frame-node payload, with each image
+depending on it. Allocation destructors borrow its stable address; their
+payloads retire before the telemetry. Only the live allocation/byte counters
+are atomic because retirement updates them on the collector thread. Public
+statistics are ordinary copyable snapshots, inspected on the engine thread.
 
 ## Threads
 
@@ -66,6 +81,14 @@ exception discards failed command buffers, consumes the acquire semaphore with
 a recovery submission and presents before rethrowing. Its ordinary fence
 retirement keeps submitted resources owned. Waiting on an actively
 recording or future ordinal is an error.
+
+A swapchain factory outlives its engine. Its recreation callback receives a
+borrowed `void *` context; the engine registers itself after successful
+initialization and clears the callback before destruction. Invoke it on the
+engine owner thread when the framebuffer changes. The callback only requests
+recreation at the next acquisition; it does not allocate or query Vulkan on
+every frame. Window swapchains use the surface's current extent, or a clamped
+framebuffer extent when the surface leaves the size unspecified.
 
 `replace()` invalidates dependent resources and retires old storage after its
 last frame use. It does not synchronously wait. `exchange()` replaces immediately

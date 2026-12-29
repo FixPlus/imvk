@@ -28,8 +28,11 @@ struct Submission {
 };
 using Completion = imvk::detail::Completion<Submission>;
 std::future<void> submit(bool &finished, int &destroyed, int &waits) {
-  auto owner = std::make_shared<Completion>(finished, destroyed, waits);
-  auto future = std::async(std::launch::deferred, [owner] { owner->wait(); });
+  auto completion = std::make_unique<Completion>(finished, destroyed, waits);
+  auto *owner = completion.get();
+  auto future =
+      std::async(std::launch::deferred,
+                 [completion = std::move(completion)] { completion->wait(); });
   owner->arm();
   return future;
 }

@@ -8,6 +8,7 @@
 #include "imvk/graph/Compilation.hpp"
 #include "imvk/graph/IR/ImvkOps.hpp"
 #include "imvk/graph/Transforms/Storage.hpp"
+#include <atomic>
 #include <chrono>
 #include <llvm/ADT/DenseMap.h>
 #include <unordered_map>
@@ -25,10 +26,26 @@ struct ImageSources {
 };
 struct AllocationTelemetry {
   ResourceStatistics resource;
+  // Only retirement updates these from the garbage collector thread.
+  std::atomic<uint64_t> liveAllocations = 0, liveBytes = 0;
+  ResourceStatistics snapshot() const noexcept {
+    auto result = resource;
+    result.liveAllocations = liveAllocations.load(std::memory_order_relaxed);
+    result.liveBytes = liveBytes.load(std::memory_order_relaxed);
+    return result;
+  }
 };
+class AllocationTelemetryNode final
+    : public FONode<std::unique_ptr<AllocationTelemetry>, fon_type::mut,
+                    AllocationTelemetryNode> {
+public:
+  AllocationTelemetryNode(FramedEngine &engine)
+      : FONode(engine, std::make_unique<AllocationTelemetry>()) {}
+};
+using MatAllocationTelemetry = FONodeView<AllocationTelemetryNode>;
 MatImage createImage(GraphicsEngine &engine, ImageSources sources,
                      const VkImageCreateInfo &info, bool presented,
-                     std::shared_ptr<AllocationTelemetry> telemetry);
+                     MatAllocationTelemetry telemetry);
 MatImageView createImageView(GraphicsEngine &engine, MatImage image,
                              VkImageViewType type, bool singleMip);
 Scene::MaterializedDescriptor
@@ -60,25 +77,29 @@ private:
           "missing or incorrectly typed compiled host value");
     return std::get<T>(found->second);
   }
-  void addHostOperation(mlir::Operation &operation);
+  void addHostOperation(mlir::Operation &operation,
+                        const WorkloadRegistry &registry);
   void addImage(mlir::OpResult value, const ir::PlannedStorage &plan);
   void addBarrier(ir::BarrierOp operation);
   void addTransfer(mlir::Operation &operation);
-  void addWorkload(mlir::Operation &operation);
+  void addWorkload(mlir::Operation &operation,
+                   const WorkloadRegistry &registry);
+  WorkloadRegistry::Record
+  resolveWorkload(mlir::Operation &operation,
+                  const WorkloadRegistry &registry) const;
   void addJob(mlir::Operation &operation, MatNode job);
   struct ImageStorage {
     MatImage image;
     std::unordered_map<uint64_t, MatImageView> views;
-    std::shared_ptr<AllocationTelemetry> telemetry;
+    MatAllocationTelemetry telemetry;
   };
   CompiledModule m_compiled;
   const MaterializationEnvironment &m_environment;
-  WorkloadRegistry::Snapshot m_workloads;
   llvm::DenseMap<mlir::Value, HostValue> m_values;
   std::vector<ImageStorage> m_storage;
   std::unordered_map<std::string, mlir::Value> m_outputs;
   struct Job {
-    std::shared_ptr<MatNode> callback;
+    MatNode callback;
     StageStatistics stage;
     std::string location;
   };
@@ -88,7 +109,7 @@ private:
   RuntimeStatistics m_statistics;
   std::chrono::steady_clock::time_point m_previousStart{};
   void finishStatistics(RuntimeStatistics &frame, uint64_t allocations,
-                        uint64_t reallocations);
+                        uint64_t reallocations) noexcept;
 };
 } // namespace imvk::graph::vulkan_detail
 

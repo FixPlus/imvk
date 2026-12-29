@@ -1,6 +1,7 @@
 #include "IMVKWindow.hpp"
 
 #include <algorithm>
+#include <cstdint>
 
 namespace imvk::utils {
 
@@ -160,6 +161,8 @@ void Window::m_framebuffer_size_callback(GLFWwindow *handle, int width,
                                          int height) {
   auto *window = fromRawWindow(handle);
 
+  if (window->m_recreateCallback)
+    window->m_recreateCallback(window->m_recreateContext);
   auto &callbacks = window->m_windowResizeCallbacks;
   for (auto &callback : callbacks)
     std::invoke(callback, width, height);
@@ -201,7 +204,15 @@ const VkSwapchainCreateInfoKHR &Window::getCreateInfo(vkw::Device &device) {
   CI.queueFamilyIndexCount = 0;
   CI.pQueueFamilyIndices = nullptr;
   auto caps = m_surface.getSurfaceCapabilities(device.physicalDevice());
-  CI.imageExtent = caps.maxImageExtent;
+  CI.imageExtent = caps.currentExtent;
+  if (CI.imageExtent.width == UINT32_MAX) {
+    const auto [width, height] = getSize();
+    CI.imageExtent = {
+        std::clamp(static_cast<uint32_t>((std::max)(0, width)),
+                   caps.minImageExtent.width, caps.maxImageExtent.width),
+        std::clamp(static_cast<uint32_t>((std::max)(0, height)),
+                   caps.minImageExtent.height, caps.maxImageExtent.height)};
+  }
   CI.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
   CI.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
   CI.imageArrayLayers = 1;

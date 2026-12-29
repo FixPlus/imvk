@@ -106,6 +106,8 @@ public:
 
 private:
   static const std::shared_ptr<int> &threadLifetime() {
+    // This non-frame token is shared with weak registry entries solely to
+    // detect thread exit; frame ownership/retirement does not apply here.
     thread_local const auto token = std::make_shared<int>(0);
     return token;
   }

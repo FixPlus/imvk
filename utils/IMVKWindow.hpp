@@ -152,8 +152,10 @@ public:
 
   vkw::Surface &getSurface() noexcept override { return m_surface; }
 
-  void setRecreateCallback(RecreateCallbackType callback) noexcept override {
+  void setRecreateCallback(RecreateCallbackType callback,
+                           void *context = nullptr) noexcept override {
     m_recreateCallback = callback;
+    m_recreateContext = context;
   }
 
   GLFWwindow *rawHandle() const { return m_handle.get(); }
@@ -190,6 +192,7 @@ private:
   std::unique_ptr<GLFWwindow, Disposer> m_handle;
   vkw::Surface m_surface;
   RecreateCallbackType m_recreateCallback = nullptr;
+  void *m_recreateContext = nullptr;
   VkSwapchainCreateInfoKHR m_swapchainCreateInfo{};
   std::vector<KeyEventCallback> m_keyDownCallbacks{};
   std::vector<CharEventCallback> m_charEventCallbacks{};

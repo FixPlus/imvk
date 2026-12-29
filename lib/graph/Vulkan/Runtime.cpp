@@ -31,11 +31,6 @@ Runtime::Runtime(const MaterializationEnvironment &environment,
     throw MaterializationError(MaterializationError::Code::invalidWorkflow,
                                diagnostics, diagnosticSource);
   auto entry = m_compiled.entry();
-  auto snapshot = registry.snapshot(entry);
-  if (mlir::failed(snapshot))
-    throw MaterializationError(MaterializationError::Code::missingCallback,
-                               diagnostics, diagnosticSource);
-  m_workloads = std::move(*snapshot);
   auto resources = ir::readResourcePlan(entry);
   if (mlir::failed(resources))
     throw MaterializationError(MaterializationError::Code::invalidWorkflow,
@@ -52,7 +47,7 @@ Runtime::Runtime(const MaterializationEnvironment &environment,
         addTransfer(operation);
       else if (mlir::isa<ir::RenderPassOp, ir::ComputePassOp,
                          ir::CommandCallOp>(operation))
-        addWorkload(operation);
+        addWorkload(operation, registry);
       else if (auto returned =
                    mlir::dyn_cast<mlir::func::ReturnOp>(operation)) {
         for (auto [i, value] : llvm::enumerate(returned.getOperands()))
@@ -62,12 +57,10 @@ Runtime::Runtime(const MaterializationEnvironment &environment,
                   .str(),
               value);
       } else
-        addHostOperation(operation);
-    } catch (const std::exception &error) {
-      auto *typed = dynamic_cast<const MaterializationError *>(&error);
+        addHostOperation(operation, registry);
+    } catch (const MaterializationError &error) {
       throw MaterializationError(
-          typed ? typed->code()
-                : MaterializationError::Code::unsupportedExecution,
+          error.code(),
           operation.getName().getStringRef().str() + ": " + error.what(),
           debug::sourceNode(operation.getLoc()), m_operation);
     }
@@ -120,9 +113,15 @@ void Runtime::run(vkw::BufferRecorder &recorder, const Frame &frame) {
                                "graph frame belongs to a different engine");
   using Clock = std::chrono::steady_clock;
   auto start = Clock::now();
+  const bool profiling = m_profiling;
   RuntimeStatistics current;
+  // Finalization also runs during unwinding. Allocate all snapshot storage
+  // before invoking user callbacks so it cannot replace their exceptions.
+  current.resources.reserve(m_storage.size());
+  if (profiling)
+    current.stages.reserve(m_jobs.size());
   current.frame = m_statistics.frame + 1;
-  current.stagesMeasured = m_profiling;
+  current.stagesMeasured = profiling;
   if (m_previousStart != Clock::time_point{})
     current.frameIntervalMilliseconds =
         std::chrono::duration<double, std::milli>(start - m_previousStart)
@@ -131,54 +130,46 @@ void Runtime::run(vkw::BufferRecorder &recorder, const Frame &frame) {
   uint64_t allocations = 0, reallocations = 0;
   for (const auto &storage : m_storage)
     if (storage.telemetry) {
-      allocations += storage.telemetry->resource.allocations;
-      reallocations += storage.telemetry->resource.reallocations;
+      allocations += storage.telemetry->get()->resource.allocations;
+      reallocations += storage.telemetry->get()->resource.reallocations;
     }
-  auto finish = [&] {
+
+  auto finish = boost::scope::scope_exit([&]() noexcept {
     current.cpuMilliseconds =
         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     finishStatistics(current, allocations, reallocations);
     m_statistics = std::move(current);
-  };
+  });
   for (auto &job : m_jobs) {
-    auto stage = job.stage;
-    auto stageStart = m_profiling ? Clock::now() : Clock::time_point{};
-    auto finishStage = [&] {
-      if (m_profiling) {
+    StageStatistics stage;
+    if (profiling)
+      stage = job.stage;
+    auto stageStart = profiling ? Clock::now() : Clock::time_point{};
+    auto finishStage = boost::scope::scope_exit([&]() noexcept {
+      if (profiling) {
         stage.cpuMilliseconds =
             std::chrono::duration<double, std::milli>(Clock::now() - stageStart)
                 .count();
-        current.stages.push_back(std::move(stage));
+        current.stages.emplace_back(std::move(stage));
       }
-    };
+    });
     try {
-      frame.engine().retainForFrame(frame, job.callback);
-      (*job.callback)(recorder, frame);
-    } catch (const std::exception &error) {
-      finishStage();
-      finish();
-      auto *typed = dynamic_cast<const MaterializationError *>(&error);
-      throw MaterializationError(
-          typed ? typed->code()
-                : MaterializationError::Code::unsupportedExecution,
-          job.location + ": " + error.what(), job.stage.source,
-          job.stage.operation);
-    } catch (...) {
-      finishStage();
-      finish();
-      throw;
+      std::invoke(job.callback, recorder, frame);
+    } catch (const MaterializationError &error) {
+      throw MaterializationError(error.code(),
+                                 job.location + ": " + error.what(),
+                                 job.stage.source, job.stage.operation);
     }
-    finishStage();
   }
   current.succeeded = true;
-  finish();
 }
+
 void Runtime::finishStatistics(RuntimeStatistics &frame, uint64_t allocations,
-                               uint64_t reallocations) {
+                               uint64_t reallocations) noexcept {
   for (const auto &storage : m_storage)
     if (storage.telemetry) {
-      const auto &resource = storage.telemetry->resource;
-      frame.resources.push_back(resource);
+      auto resource = storage.telemetry->get()->snapshot();
+      frame.resources.emplace_back(resource);
       frame.allocations += resource.allocations;
       frame.reallocations += resource.reallocations;
       frame.liveBytes += resource.liveBytes;
@@ -191,10 +182,11 @@ void Runtime::addJob(mlir::Operation &operation, MatNode job) {
   std::string location;
   llvm::raw_string_ostream stream(location);
   operation.getLoc().print(stream);
-  m_jobs.push_back({std::make_shared<MatNode>(std::move(job)),
-                    {m_operation, debug::sourceNode(operation.getLoc()),
-                     operation.getName().getStringRef().str(), 0},
-                    std::move(location)});
+  m_jobs.emplace_back(
+      std::move(job),
+      StageStatistics{m_operation, debug::sourceNode(operation.getLoc()),
+                      operation.getName().getStringRef().str(), 0},
+      std::move(location));
 }
 void Runtime::dump(std::ostream &stream) const {
   std::string text;
@@ -225,16 +217,34 @@ void Runtime::addImage(mlir::OpResult value, const ir::PlannedStorage &plan) {
   info.usage = plan.usage;
   info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-  auto telemetry = std::make_shared<AllocationTelemetry>();
-  telemetry->resource.storage = plan.id;
-  telemetry->resource.source = debug::sourceNode(value.getLoc());
-  telemetry->resource.external = plan.presented;
+  MatAllocationTelemetry telemetry(m_environment.engine());
+  telemetry->get()->resource.storage = plan.id;
+  telemetry->get()->resource.source = debug::sourceNode(value.getLoc());
+  telemetry->get()->resource.external = plan.presented;
   m_storage[plan.id].telemetry = telemetry;
   m_storage[plan.id].image =
       createImage(m_environment.engine(), std::move(sources), info,
                   plan.presented, std::move(telemetry));
 }
-void Runtime::addHostOperation(mlir::Operation &operation) {
+WorkloadRegistry::Record
+Runtime::resolveWorkload(mlir::Operation &operation,
+                         const WorkloadRegistry &registry) const {
+  std::string diagnostics;
+  mlir::ScopedDiagnosticHandler handler(
+      operation.getContext(), [&](mlir::Diagnostic &diagnostic) {
+        llvm::raw_string_ostream stream(diagnostics);
+        diagnostic.print(stream);
+        stream << '\n';
+        return mlir::success();
+      });
+  auto record = registry.resolve(operation);
+  if (mlir::failed(record))
+    throw MaterializationError(MaterializationError::Code::missingCallback,
+                               std::move(diagnostics));
+  return std::move(*record);
+}
+void Runtime::addHostOperation(mlir::Operation &operation,
+                               const WorkloadRegistry &registry) {
   auto &engine = m_environment.engine();
   auto result = operation.getResult(0);
   if (auto constant = mlir::dyn_cast<mlir::arith::ConstantOp>(operation)) {
@@ -280,32 +290,31 @@ void Runtime::addHostOperation(mlir::Operation &operation) {
     return;
   }
   if (auto call = mlir::dyn_cast<ir::HostCallOp>(operation)) {
-    auto record = m_workloads.at(call.getCallee().str());
+    auto record = resolveWorkload(*call, registry);
     if (result.getType().isInteger(64)) {
       MatCount value(engine, uint64_t{0});
       m_values.try_emplace(result, value);
-      addJob(operation,
-             [value, record](vkw::BufferRecorder &, const Frame &frame) {
-               auto current =
-                   std::get<WorkloadRegistry::HostInteger>(record->factory)();
-               if (value->get() != current)
-                 value.reset(frame.engine(), current);
-             });
+      addJob(operation, [value, record = std::move(record)](
+                            vkw::BufferRecorder &, const Frame &frame) {
+        auto current =
+            std::get<WorkloadRegistry::HostInteger>(record.factory)();
+        if (value->get() != current)
+          value.reset(frame.engine(), current);
+      });
     } else {
       MatFormat value(engine, VK_FORMAT_UNDEFINED);
       m_values.try_emplace(result, value);
-      addJob(operation,
-             [value, record](vkw::BufferRecorder &, const Frame &frame) {
-               auto current =
-                   std::get<WorkloadRegistry::HostFormat>(record->factory)();
-               if (!ir::isSupportedFormat(current))
-                 throw MaterializationError(
-                     MaterializationError::Code::invalidDynamicValue,
-                     "host producer returned an unsupported image format");
-               auto format = static_cast<VkFormat>(current);
-               if (value->get() != format)
-                 value.reset(frame.engine(), format);
-             });
+      addJob(operation, [value, record = std::move(record)](
+                            vkw::BufferRecorder &, const Frame &frame) {
+        auto current = std::get<WorkloadRegistry::HostFormat>(record.factory)();
+        if (!ir::isSupportedFormat(current))
+          throw MaterializationError(
+              MaterializationError::Code::invalidDynamicValue,
+              "host producer returned an unsupported image format");
+        auto format = static_cast<VkFormat>(current);
+        if (value->get() != format)
+          value.reset(frame.engine(), format);
+      });
     }
     return;
   }

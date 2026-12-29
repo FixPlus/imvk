@@ -106,6 +106,31 @@ external timeout and requires a suitable Vulkan 1.3 driver and display.
 - Follow the repository's LLVM-based `.clang-format` style.
 - Do not edit third-party sources under `utils/external` unless explicitly
   updating a submodule.
+- Engine runtime code is performance critical. Review recording, submission,
+  resource reconstruction and retirement changes for extra allocations,
+  copies, reference-count traffic, locking and repeated work. IR compilation
+  and tools are less latency sensitive; do not carry their allocation patterns
+  into the runtime. Measure performance claims with the existing benchmarks.
+- Prefer values or unique ownership with explicit, scoped borrowing. Use
+  `shared_ptr` only for actual independent shared ownership, with a documented
+  reason; this also applies to tests. For frame-bounded resources, reuse
+  `FONode`, `Ref`, `FOUses` and the engine garbage collector. Express lifetime
+  dependencies as parent/child `FOUses` edges. Do not invent another frame
+  retention queue or reference-counting mechanism. Garbage-collected payloads
+  must not copy or release engine-thread frame handles.
+- Write exception-safe and exception-neutral code. Let exceptions from user
+  callbacks, dependencies and allocation propagate unchanged. Catch only a
+  specific exception owned by the operation that this scope can handle; do not
+  broadly catch and translate `std::exception` or `...`. Use RAII and
+  `boost::scope::scope_exit` / `boost::scope::scope_fail` for cleanup,
+  rollback and finalization instead of catch-and-rethrow cleanup. Scope guards
+  must not throw, including while collecting failure statistics. Reserve any
+  required storage before work begins. The swapchain's recovery submission
+  preserves and rethrows the original exception after consuming acquisition;
+  it is not an exception translation boundary. Terminal application reporting
+  is separate from library exception handling.
+- Follow the detailed [ownership contract](docs/lifetimes.md) and
+  [exception-safety guidance](docs/development.md) when changing these paths.
 
 ## Nix workflows and package validation
 

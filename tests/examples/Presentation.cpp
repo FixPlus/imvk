@@ -18,6 +18,11 @@ TEST(Presentation, EmptyAndCancelledFirstFramesSurviveSwapchainRecreation) {
       device.get().parent()};
   Context context{device.get(), device.getAllocator(), {}};
   GraphicsEngine engine{context, {.swapchainFactory = &window}};
+  const auto [width, height] = window.getSize();
+  const auto extent =
+      engine.swapchain().get().images().front().fullInfo().extent;
+  EXPECT_EQ(extent.width, static_cast<uint32_t>(width));
+  EXPECT_EQ(extent.height, static_cast<uint32_t>(height));
   auto submit = [&](bool cancel) {
     bool recorded = false;
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -60,5 +65,37 @@ TEST(Presentation, EmptyAndCancelledFirstFramesSurviveSwapchainRecreation) {
     }
   }
   engine.flush();
+}
+
+TEST(Presentation, RecreationCallbackBorrowsEngineAndClearsOnDestruction) {
+  utils::Device device{{.enableValidation = true}};
+  utils::Window window{
+      {.title = "imvk callback lifetime test", .width = 128, .height = 96},
+      device.get().parent()};
+  struct Factory : SwapchainFactory {
+    explicit Factory(utils::Window &window) : window(window) {}
+    const VkSwapchainCreateInfoKHR &
+    getCreateInfo(vkw::Device &device) override {
+      return window.getCreateInfo(device);
+    }
+    vkw::Surface &getSurface() noexcept override { return window.getSurface(); }
+    void setRecreateCallback(RecreateCallbackType value,
+                             void *data = nullptr) noexcept override {
+      callback = value;
+      context = data;
+      window.setRecreateCallback(value, data);
+    }
+    utils::Window &window;
+    RecreateCallbackType callback = nullptr;
+    void *context = nullptr;
+  } factory(window);
+  Context context{device.get(), device.getAllocator(), {}};
+  {
+    GraphicsEngine engine{context, {.swapchainFactory = &factory}};
+    EXPECT_NE(factory.callback, nullptr);
+    EXPECT_EQ(factory.context, &engine);
+  }
+  EXPECT_EQ(factory.callback, nullptr);
+  EXPECT_EQ(factory.context, nullptr);
 }
 } // namespace imvk::test

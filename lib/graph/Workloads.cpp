@@ -1,6 +1,7 @@
 #include "imvk/graph/Workloads.hpp"
 #include "imvk/graph/IR/ImvkOps.hpp"
 #include "imvk/graph/IR/detail/MLIRHeadersBegin.inc"
+#include <mlir/IR/SymbolTable.h>
 #include <mlir/IR/Verifier.h>
 #include <stdexcept>
 namespace imvk::graph {
@@ -54,9 +55,8 @@ void WorkloadRegistry::set(llvm::StringRef name, ir::WorkloadContract contract,
   if (!matches)
     throw std::invalid_argument(
         "workload factory is empty or disagrees with its contract kind");
-  m_records.insert_or_assign(
-      name.str(), std::make_shared<const Record>(
-                      Record{std::move(contract), std::move(factory)}));
+  m_records.insert_or_assign(name.str(),
+                             Record{std::move(contract), std::move(factory)});
 }
 void WorkloadRegistry::setHostInteger(llvm::StringRef name,
                                       HostInteger callback) {
@@ -93,50 +93,35 @@ void WorkloadRegistry::setCommand(llvm::StringRef name,
   set(name, std::move(contract),
       Factory{std::in_place_type<CommandFactory>, std::move(factory)});
 }
-
-mlir::FailureOr<WorkloadRegistry::Resolved>
-WorkloadRegistry::resolve(ir::ExternOp declaration,
-                          mlir::Operation *call) const {
+mlir::FailureOr<WorkloadRegistry::Record>
+WorkloadRegistry::resolve(mlir::Operation &call) const {
+  auto symbol = call.getAttrOfType<mlir::FlatSymbolRefAttr>("callee");
+  if (!symbol) {
+    call.emitOpError("requires a flat symbol reference 'callee'");
+    return mlir::failure();
+  }
+  auto declaration =
+      mlir::SymbolTable::lookupNearestSymbolFrom<ir::ExternOp>(&call, symbol);
+  if (!declaration) {
+    call.emitOpError("missing workload declaration ") << symbol;
+    return mlir::failure();
+  }
   auto contract = ir::readContract(declaration);
   if (mlir::failed(contract))
     return mlir::failure();
-  auto found = m_records.find(declaration.getSymName().str());
-  if (found == m_records.end() || found->second->contract != *contract) {
+  auto found = m_records.find(symbol.getValue().str());
+  if (found == m_records.end() || found->second.contract != *contract) {
     auto diagnostic =
-        (call ? call : declaration.getOperation())
-            ->emitOpError(found == m_records.end()
-                              ? "missing registered workload "
-                              : "registered workload contract mismatch for ");
+        call.emitOpError(found == m_records.end()
+                             ? "missing registered workload "
+                             : "registered workload contract mismatch for ");
     diagnostic << "@" << declaration.getSymName();
     diagnostic.attachNote(declaration.getLoc()) << "workload declared here";
     return mlir::failure();
   }
   return found->second;
 }
-mlir::FailureOr<WorkloadRegistry::Snapshot>
-WorkloadRegistry::snapshot(mlir::func::FuncOp entry) const {
-  Snapshot result;
-  if (!entry || entry.isExternal() || !llvm::hasSingleElement(entry.getBody()))
-    return mlir::failure();
-  if (mlir::failed(mlir::verify(entry)))
-    return mlir::failure();
-  for (auto &operation : entry.getBody().front()) {
-    if (!mlir::isa<ir::HostCallOp, ir::RenderPassOp, ir::ComputePassOp,
-                   ir::CommandCallOp>(operation))
-      continue;
-    auto reference = operation.getAttrOfType<mlir::FlatSymbolRefAttr>("callee");
-    auto declaration = mlir::SymbolTable::lookupNearestSymbolFrom<ir::ExternOp>(
-        &operation, reference);
-    if (!declaration)
-      return operation.emitOpError("unresolved workload declaration"),
-             mlir::failure();
-    auto resolved = resolve(declaration, &operation);
-    if (mlir::failed(resolved))
-      return mlir::failure();
-    result.insert_or_assign(reference.getValue().str(), *resolved);
-  }
-  return result;
-}
+
 } // namespace imvk::graph
 
 #include "imvk/graph/IR/detail/MLIRHeadersEnd.inc"
