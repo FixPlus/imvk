@@ -6,6 +6,37 @@
 #include <stdexcept>
 namespace imvk::graph {
 namespace {
+template <HostResult T, typename Callback>
+class CallbackHostContext final : public MatHostContext<T> {
+public:
+  explicit CallbackHostContext(Callback callback)
+      : m_callback(std::move(callback)) {}
+  T onHost(const Frame &) override {
+    auto current = m_callback();
+    if constexpr (std::same_as<T, VkFormat>)
+      // Check representability before converting the legacy integer callback's
+      // result to an enum. Supported-format validation belongs to the runtime.
+      if (current > static_cast<uint32_t>(VK_FORMAT_MAX_ENUM))
+        throw RuntimeError(
+            RuntimeError::Code::invalidDynamicValue,
+            "host producer returned an unsupported image format");
+    return static_cast<T>(current);
+  }
+
+private:
+  Callback m_callback;
+};
+
+template <HostResult T, typename Callback>
+HostContext<T> callbackHostContext(Callback callback) {
+  if (!callback)
+    throw std::invalid_argument("host callback must not be empty");
+  return {[callback = std::move(callback)](const RuntimeEnvironment &,
+                                           const auto &) {
+    return std::make_unique<CallbackHostContext<T, Callback>>(callback);
+  }};
+}
+
 WorkloadRegistry::Factory
 cloneFactory(const WorkloadRegistry::Factory &factory) {
   return std::visit(
@@ -40,10 +71,10 @@ void WorkloadRegistry::set(llvm::StringRef name, ir::WorkloadContract contract,
         using T = std::decay_t<decltype(callback)>;
         if (!callback)
           return false;
-        if constexpr (std::is_same_v<T, HostInteger>)
+        if constexpr (std::is_same_v<T, HostIntegerFactory>)
           return contract.kind == ir::WorkloadKind::host &&
                  contract.hostResult == ir::HostResultKind::integer;
-        else if constexpr (std::is_same_v<T, HostFormat>)
+        else if constexpr (std::is_same_v<T, HostFormatFactory>)
           return contract.kind == ir::WorkloadKind::host &&
                  contract.hostResult == ir::HostResultKind::format;
         else if constexpr (std::is_same_v<T, RenderFactory>)
@@ -62,13 +93,23 @@ void WorkloadRegistry::set(llvm::StringRef name, ir::WorkloadContract contract,
 }
 void WorkloadRegistry::setHostInteger(llvm::StringRef name,
                                       HostInteger callback) {
-  set(name, {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}},
-      Factory{std::in_place_type<HostInteger>, std::move(callback)});
+  setHost(name, callbackHostContext<uint64_t>(std::move(callback)));
 }
 void WorkloadRegistry::setHostFormat(llvm::StringRef name,
                                      HostFormat callback) {
-  set(name, {ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}},
-      Factory{std::in_place_type<HostFormat>, std::move(callback)});
+  setHost(name, callbackHostContext<VkFormat>(std::move(callback)));
+}
+void WorkloadRegistry::setHost(llvm::StringRef name,
+                               ir::WorkloadContract contract,
+                               HostIntegerFactory factory) {
+  set(name, std::move(contract),
+      Factory{std::in_place_type<HostIntegerFactory>, std::move(factory)});
+}
+void WorkloadRegistry::setHost(llvm::StringRef name,
+                               ir::WorkloadContract contract,
+                               HostFormatFactory factory) {
+  set(name, std::move(contract),
+      Factory{std::in_place_type<HostFormatFactory>, std::move(factory)});
 }
 void WorkloadRegistry::setScene(llvm::StringRef name, const Scene &scene) {
   setRender(name, sceneContract(scene), scene.materialize);

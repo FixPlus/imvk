@@ -46,7 +46,7 @@ Runtime::Runtime(const RuntimeEnvironment &environment, CompiledModule compiled,
         addBarrier(barrier);
       else if (mlir::isa<ir::CopyImageOp, ir::BlitImageOp>(operation))
         addTransfer(operation);
-      else if (mlir::isa<ir::RenderPassOp, ir::ComputePassOp,
+      else if (mlir::isa<ir::HostCallOp, ir::RenderPassOp, ir::ComputePassOp,
                          ir::CommandCallOp>(operation))
         addWorkload(operation, registry);
       else if (auto returned =
@@ -58,7 +58,7 @@ Runtime::Runtime(const RuntimeEnvironment &environment, CompiledModule compiled,
                   .str(),
               value);
       } else
-        addHostOperation(operation, registry);
+        addHostOperation(operation);
     } catch (RuntimeError &error) {
       error.attachContext(debug::sourceNode(operation.getLoc()), m_operation);
       throw;
@@ -253,8 +253,7 @@ Runtime::resolveWorkload(mlir::Operation &operation,
                        std::move(diagnostics));
   return std::move(*record);
 }
-void Runtime::addHostOperation(mlir::Operation &operation,
-                               const WorkloadRegistry &registry) {
+void Runtime::addHostOperation(mlir::Operation &operation) {
   auto &engine = m_environment.engine();
   auto result = operation.getResult(0);
   if (auto constant = mlir::dyn_cast<mlir::arith::ConstantOp>(operation)) {
@@ -296,35 +295,6 @@ void Runtime::addHostOperation(mlir::Operation &operation,
                           .rawExtents();
                     },
                     FOUses{std::move(swapchain)}));
-    return;
-  }
-  if (auto call = mlir::dyn_cast<ir::HostCallOp>(operation)) {
-    auto record = resolveWorkload(*call, registry);
-    if (result.getType().isInteger(64)) {
-      MatCount value(engine, uint64_t{0});
-      m_values.try_emplace(result, value);
-      addJob(operation, [value, record = std::move(record)](
-                            vkw::BufferRecorder &, const Frame &frame) {
-        auto current =
-            std::get<WorkloadRegistry::HostInteger>(record.factory)();
-        if (value->get() != current)
-          value.reset(frame.engine(), current);
-      });
-    } else {
-      MatFormat value(engine, VK_FORMAT_UNDEFINED);
-      m_values.try_emplace(result, value);
-      addJob(operation, [value, record = std::move(record)](
-                            vkw::BufferRecorder &, const Frame &frame) {
-        auto current = std::get<WorkloadRegistry::HostFormat>(record.factory)();
-        if (!ir::isSupportedFormat(current))
-          throw RuntimeError(
-              RuntimeError::Code::invalidDynamicValue,
-              "host producer returned an unsupported image format");
-        auto format = static_cast<VkFormat>(current);
-        if (value->get() != format)
-          value.reset(frame.engine(), format);
-      });
-    }
     return;
   }
   if (auto infer = mlir::dyn_cast<ir::InferImageKindOp>(operation)) {
