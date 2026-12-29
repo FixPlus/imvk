@@ -19,7 +19,7 @@ public:
   GUI(Window &window, GraphicsEngine &engine, CopyEngine &ce,
       ShaderLoader &loader);
 
-  void updateRenderingInfo(const vkw::RenderingFormatInfo &info,
+  void updateRenderingInfo(const imvk::graph::RenderingInfo &info,
                            const imvk::graph::FramebufferInfo &fbInfo);
 
   template <typename ImageDescriptor>
@@ -84,7 +84,7 @@ private:
   StageLayout<MaterialStage> m_materialLayout;
   struct Lightings {
     Lightings(GraphicsEngine &engine, ShaderLoader &sl,
-              const vkw::RenderingFormatInfo &info);
+              const imvk::graph::RenderingInfo &info);
     struct Samplers {
       StageSet<LightingStage> linear;
       StageSet<LightingStage> nearest;

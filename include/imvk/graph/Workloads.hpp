@@ -37,6 +37,27 @@ public:
   FramebufferInfo(auto &&...args)
       : FONodeView<FramebufferInfoImpl>(std::forward<decltype(args)>(args)...) {
   }
+  // Target kind is known before first use; its extent resolves with the image.
+  bool isSwapchain() const;
+};
+
+// Attachment formats resolve from their host-value nodes for the frame.
+// Pipelines depend on this node, never a materialization-time snapshot.
+class RenderingInfoImpl final
+    : public FONode<vkw::RenderingFormatInfo, fon_type::cow,
+                    RenderingInfoImpl> {
+public:
+  RenderingInfoImpl(FramedEngine &engine, std::span<const MatFormat> formats,
+                    std::span<const ir::AttachmentContract> bindings);
+  vkw::RenderingFormatInfo constructNew(FramedEngine &engine);
+
+private:
+  boost::container::small_vector<ir::AttachmentRole, 2> m_roles;
+};
+class RenderingInfo : public FONodeView<RenderingInfoImpl> {
+public:
+  RenderingInfo(auto &&...args)
+      : FONodeView<RenderingInfoImpl>(std::forward<decltype(args)>(args)...) {}
 };
 
 /// @brief Scene describes a named render workload. It must describe
@@ -78,7 +99,7 @@ struct Scene final {
   };
 
   struct MaterializationInfo {
-    vkw::RenderingFormatInfo renderingInfo;
+    RenderingInfo renderingInfo;
     FramebufferInfo framebufferInfo;
     boost::container::small_vector<MaterializedImageAttachment, 2> attachments;
     boost::container::small_vector<MaterializedDescriptor, 2> descriptors;

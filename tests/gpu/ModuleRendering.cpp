@@ -19,6 +19,43 @@ public:
 private:
   unsigned &m_draws;
 };
+// Exercise the real pipeline node/dependency path without shader linkage.
+class FormatProbeStage : public Stage {
+public:
+  FormatProbeStage(FramedEngine &engine, graph::RenderingInfo info,
+                   unsigned &constructions)
+      : Stage(engine, Stage::Description{}), info(&*info),
+        constructions(constructions) {
+    pipelineInputs.addUse(info);
+  }
+  graph::RenderingInfo::BaseNode *info;
+  unsigned &constructions;
+};
+struct FormatProbeTraits {
+  using HandleTy = VkFormat;
+  using StageTy = FormatProbeStage;
+  static VkFormat create(FramedEngine &,
+                         PipelineLayout<FormatProbeTraits> &layout) {
+    const auto &stage = (*layout.stages().begin()).get();
+    ++stage.constructions;
+    return stage.info->get().get().pColorAttachmentFormats[0];
+  }
+};
+class FormatProbeScene : public graph::MatScene {
+public:
+  FormatProbeScene(GraphicsEngine &engine, graph::RenderingInfo info,
+                   unsigned &constructions, VkFormat &expected)
+      : pipeline(engine, PipelineLayout<FormatProbeTraits>(
+                             engine, 0,
+                             StageLayout<FormatProbeStage>(
+                                 engine, std::move(info), constructions))),
+        expected(expected) {}
+  void onDraw(vkw::RenderPassRecorder &, const Frame &frame) override {
+    EXPECT_EQ(pipeline->use(frame), expected);
+  }
+  Pipeline<FormatProbeTraits> pipeline;
+  VkFormat &expected;
+};
 } // namespace
 TEST_F(VulkanRenderTest, MlirColorClearAndLoadPreserveAllPixels) {
   GraphicsEngine engine(state->context, {});
@@ -124,6 +161,62 @@ TEST_F(VulkanRenderTest, MlirColorAndDepthAttachmentsRespectReorderedResults) {
   expectWords(*colorOutput, width, height, 1, 47);
   expectWords(*depthOutput, width, height, 1, std::bit_cast<uint32_t>(0.25F));
   EXPECT_EQ(draws, 1u);
+}
+TEST_F(VulkanRenderTest,
+       MlirDynamicFormatsReconstructPipelinesWithoutRematerializing) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  VkFormat format = VK_FORMAT_R32_UINT;
+  uint64_t layers = 1;
+  unsigned factories = 0, pipelines = 0;
+  graph::WorkloadRegistry registry;
+  registry.setHostFormat("format", [&] { return uint32_t(format); });
+  registry.setHostInteger("layers", [&] { return layers; });
+  auto attachment = ir::colorAttachment();
+  attachment.format = r32Constraint(true);
+  ir::WorkloadContract contract{
+      ir::WorkloadKind::render, {}, {attachment}, {0}};
+  registry.setRender("draw", contract, [&](const auto &, const auto &info) {
+    ++factories;
+    EXPECT_TRUE(info.renderingInfo->isDestroyed());
+    return std::make_unique<FormatProbeScene>(engine, info.renderingInfo,
+                                              pipelines, format);
+  });
+  ir::GraphBuilder source(context);
+  auto producer = source.declareWorkload(
+      "format", {ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}});
+  ASSERT_TRUE(mlir::succeeded(producer));
+  auto value = source.call(*producer);
+  ASSERT_TRUE(mlir::succeeded(value));
+  auto layerProducer = source.declareWorkload(
+      "layers", {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+  ASSERT_TRUE(mlir::succeeded(layerProducer));
+  auto layerValue = source.call(*layerProducer);
+  ASSERT_TRUE(mlir::succeeded(layerValue));
+  auto image = source.makeImage(source.extent({8, 8, 1}), value->front(),
+                                layerValue->front());
+  auto draw = source.declareWorkload("draw", contract);
+  ASSERT_TRUE(mlir::succeeded(draw));
+  ASSERT_TRUE(mlir::succeeded(
+      source.call(*draw, source.assumeCompatibleFormat(image))));
+  graph::MaterializationContext runtime(environment, source.module(), registry);
+  EXPECT_EQ(factories, 1u);
+  EXPECT_EQ(pipelines, 0u);
+  ASSERT_NO_THROW(executeGraph(engine, environment, runtime));
+  EXPECT_EQ(pipelines, 1u);
+  ASSERT_NO_THROW(executeGraph(engine, environment, runtime));
+  EXPECT_EQ(pipelines, 1u);
+  layers = 2;
+  ASSERT_NO_THROW(executeGraph(engine, environment, runtime));
+  EXPECT_EQ(pipelines, 1u);
+  EXPECT_GT(runtime.statistics().resources.front().reallocations, 0u);
+  format = VK_FORMAT_R32_SFLOAT;
+  ASSERT_NO_THROW(executeGraph(engine, environment, runtime));
+  EXPECT_EQ(pipelines, 2u);
+  ASSERT_NO_THROW(executeGraph(engine, environment, runtime));
+  EXPECT_EQ(pipelines, 2u);
+  EXPECT_EQ(factories, 1u);
 }
 } // namespace imvk::test
 

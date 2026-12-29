@@ -98,6 +98,9 @@ protected:
   boost::container::small_flat_map<unsigned, unsigned, 2> m_setIds;
   VkShaderStageFlagBits m_stage{};
   FOUses pools;
+  // Moved into the engine-thread stage node, not retained in collector
+  // payloads.
+  FOUses pipelineInputs;
 };
 
 class StageLayoutImpl
@@ -105,7 +108,13 @@ class StageLayoutImpl
 public:
   StageLayoutImpl(FramedEngine &engine, std::unique_ptr<Stage> &&description)
       : FONode<std::unique_ptr<Stage>, fon_type::mut, StageLayoutImpl>(
-            engine, std::move(description), std::move(description->pools)) {}
+            engine, std::move(description), std::move(description->pools)),
+        m_pipelineInputs(std::move(get()->pipelineInputs)) {}
+  const FOUses &pipelineUses() const { return m_pipelineInputs; }
+
+private:
+  // Lifetime ownership without an invalidation edge through this mut node.
+  FOUses m_pipelineInputs;
 };
 
 template <std::derived_from<Stage> T>
@@ -118,6 +127,10 @@ public:
 
   StageLayout(StageLayout::BaseNode *ptr) : FONodeView<StageLayoutImpl>(ptr) {}
   const T &get() const { return static_cast<const T &>(*(*this)->get()); }
+
+  FOUses pipelineUses() const {
+    return static_cast<const StageLayoutImpl &>(**this).pipelineUses();
+  }
 
   bool hasSet(unsigned binding) const {
     auto &obj = **this;
@@ -325,17 +338,21 @@ public:
 
 template <typename PipelineTraits>
 class PipelineImpl final
-    : public FONode<typename PipelineTraits::HandleTy, fon_type::mut,
+    : public FONode<typename PipelineTraits::HandleTy, fon_type::cow,
                     PipelineImpl<PipelineTraits>> {
 public:
-  PipelineTraits::HandleTy init(FramedEngine &engine,
-                                PipelineLayout<PipelineTraits> &layout) {
+  PipelineImpl(FramedEngine &engine, PipelineLayout<PipelineTraits> layout)
+      : FONode<typename PipelineTraits::HandleTy, fon_type::cow, PipelineImpl>(
+            engine, [&] {
+              FOUses uses{layout};
+              for (auto stage : layout.stages())
+                uses = uses | stage.pipelineUses();
+              return uses;
+            }()) {}
+  typename PipelineTraits::HandleTy constructNew(FramedEngine &engine) {
+    auto layout = this->template getUse<PipelineLayout<PipelineTraits>>(0);
     return PipelineTraits::create(engine, layout);
   }
-
-  PipelineImpl(FramedEngine &engine, PipelineLayout<PipelineTraits> layout)
-      : FONode<typename PipelineTraits::HandleTy, fon_type::mut, PipelineImpl>(
-            engine, init(engine, layout), FOUses{layout}) {};
 };
 
 template <typename PipelineTraits>

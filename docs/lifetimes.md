@@ -40,6 +40,19 @@ captures or temporary argument storage. Image resource reconstruction and
 lifetime dependencies are handled by frame object nodes. A changed allocation
 does not rematerialize a workload or invalidate its `MatImage` handles.
 
+Framebuffer extent metadata also resolves lazily, after its reference image has
+resolved for the frame. Use `FramebufferInfo::isSwapchain()` to choose a GUI
+platform during materialization without capturing an unresolved extent.
+
+Rendering-format metadata is a frame node that depends on attachment format
+values, so image size/layer changes do not force pipeline reconstruction.
+Pass its handle to pipeline stages and register it in `pipelineInputs` so
+pipeline payloads are constructed after metadata resolves and invalidated when
+it changes. Stage/layout descriptions remain initialized once; backing pipeline
+objects reconstruct through the same frame-node graph, without workload retries.
+Stage descriptions only borrow these inputs. The engine-thread stage node owns
+and releases their handles; collector-thread stage payloads must not own handles.
+
 Prefer values, `unique_ptr` and explicit borrowing. Use `shared_ptr` only when
 independent owners truly share a lifetime; do not use it to delay destruction
 until a frame completes. Reuse `FONode`, `Ref`, `FOUses` and the existing garbage

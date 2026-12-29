@@ -74,7 +74,8 @@ void MaterialStage::amendCreateInfo(
 
 LightingStage::LightingStage(
     FramedEngine &engine, ShaderLoader &shaderFactory,
-    std::string_view shaderName, const vkw::RenderingFormatInfo &renderingInfo,
+    std::string_view shaderName,
+    const imvk::graph::RenderingInfo &renderingInfo,
     std::span<const VkPipelineColorBlendAttachmentState> blends)
     : GraphicsPipelineStage(engine,
                             [&]() {
@@ -87,12 +88,13 @@ LightingStage::LightingStage(
                                   /* sets per pool*/ 10u});
                               return desc;
                             }()),
-      m_renderingInfo(renderingInfo) {
+      m_renderingInfo(&*renderingInfo) {
+  pipelineInputs.addUse(renderingInfo);
   std::ranges::copy(blends, std::back_inserter(m_blends));
 }
 vkw::GraphicsPipelineCreateInfo
 LightingStage::initCreateInfo(const vkw::PipelineLayout &layout) const {
-  return vkw::GraphicsPipelineCreateInfo{m_renderingInfo, layout};
+  return vkw::GraphicsPipelineCreateInfo{m_renderingInfo->get(), layout};
 }
 
 void LightingStage::amendCreateInfo(
