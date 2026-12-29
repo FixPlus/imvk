@@ -103,6 +103,15 @@ external timeout and requires a suitable Vulkan 1.3 driver and display.
   `IMVK_BUILD_TOOLS` option enables the utilities and graph editor.
 - Add tests under `tests` and register them with GoogleTest and `gtest_add_tests` in
   `tests/CMakeLists.txt`.
+- Initialize every materialization artifact (`MatNode`, `MatImage`, image views,
+  descriptors and other values) exactly once per compilation. Workload factories
+  run during materialization, never during recording. Callbacks retain the handles
+  they need by value; factory argument spans/descriptions are only valid during
+  the factory call. Frame object nodes handle resource reconstruction and lifetime
+  dependencies; do not track image signatures or rematerialize workloads when
+  underlying image allocations change.
+- Avoid friend classes/functions unless genuinely necessary. Prefer a suitable
+  public interface instead of granting privileged access to implementation types.
 - Follow the repository's LLVM-based `.clang-format` style.
 - Do not edit third-party sources under `utils/external` unless explicitly
   updating a submodule.

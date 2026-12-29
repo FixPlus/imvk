@@ -105,6 +105,46 @@ TEST_F(VulkanTest,
   engine.flush();
 }
 
+TEST_F(VulkanTest, MlirWorkloadsMaterializeOnceAndRetainImageHandles) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  uint64_t layers = 1;
+  unsigned factories = 0, calls = 0;
+  ir::GraphBuilder source(context);
+  auto declaration = source.declareWorkload(
+      "layers", {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  auto value = source.call(*declaration);
+  ASSERT_TRUE(mlir::succeeded(value));
+  auto image =
+      source.makeImage(source.extent({8, 8, 1}),
+                       source.format(VK_FORMAT_R32_UINT), value->front());
+  commandImage(source, "inspect", downloadContract(), image);
+  graph::WorkloadRegistry registry;
+  registry.setHostInteger("layers", [&] { return layers; });
+  registry.setCommand("inspect", downloadContract(),
+                      [&](const auto &, auto images) -> graph::MatNode {
+                        ++factories;
+                        return [&, image = images.front()](auto &,
+                                                           const Frame &frame) {
+                          image->useImage(frame);
+                          EXPECT_EQ(image->info().arrayLayers, layers);
+                          ++calls;
+                        };
+                      });
+  graph::MaterializationContext runtime(environment, source.module(), registry);
+  EXPECT_EQ(factories, 1u);
+  registry = {};
+  executeGraph(engine, environment, runtime);
+  layers = 2;
+  executeGraph(engine, environment, runtime);
+  executeGraph(engine, environment, runtime);
+  EXPECT_EQ(factories, 1u);
+  EXPECT_EQ(calls, 3u);
+  EXPECT_GT(runtime.statistics().resources.front().reallocations, 0u);
+}
+
 TEST_F(VulkanTest, MlirImageTelemetryRetiresAfterItsDependentAllocations) {
   GraphicsEngine engine(state->context, {});
   GraphTestEnvironment environment(engine);
@@ -187,7 +227,7 @@ TEST_F(VulkanTest, MlirMissingAndMismatchedFactoriesFailBeforeAnyInvocation) {
   engine.flush();
 }
 
-TEST_F(VulkanTest, MlirNullFactoriesCancelRecordingAndAllowRecovery) {
+TEST_F(VulkanTest, MlirNullFactoriesRejectMaterializationAndAllowRecovery) {
   GraphicsEngine engine(state->context, {});
   GraphTestEnvironment environment(engine);
   mlir::MLIRContext context;
@@ -198,10 +238,9 @@ TEST_F(VulkanTest, MlirNullFactoriesCancelRecordingAndAllowRecovery) {
   graph::WorkloadRegistry registry;
   registry.setCommand("command", {},
                       [](const auto &, auto) -> graph::MatNode { return {}; });
-  graph::MaterializationContext materialization(environment, source.module(),
-                                                registry);
   try {
-    executeGraph(engine, environment, materialization);
+    graph::MaterializationContext materialization(environment, source.module(),
+                                                  registry);
     FAIL() << "empty command factory result accepted";
   } catch (const graph::MaterializationError &error) {
     EXPECT_EQ(error.code(), graph::MaterializationError::Code::missingCallback);
@@ -241,10 +280,9 @@ TEST_F(VulkanTest,
     ASSERT_TRUE(mlir::succeeded(declaration));
     ASSERT_TRUE(
         mlir::succeeded(source.call(*declaration, moduleImage(source, 8, 5))));
-    graph::MaterializationContext runtime(environment, source.module(),
-                                          registry);
     try {
-      executeGraph(engine, environment, runtime);
+      graph::MaterializationContext runtime(environment, source.module(),
+                                            registry);
       FAIL() << "null workload object accepted";
     } catch (const graph::MaterializationError &error) {
       EXPECT_EQ(error.code(),

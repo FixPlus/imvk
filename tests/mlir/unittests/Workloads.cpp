@@ -105,6 +105,47 @@ TEST(Workloads, ResolvedRecordsOwnCopiesAndSurviveRegistryReplacement) {
   EXPECT_EQ(std::get<WorkloadRegistry::HostInteger>(replacement->factory)(),
             13u);
 }
+TEST(Workloads, ThrowingCallbackCopiesPreserveRecordsAndRegistry) {
+  struct CopyFailure {};
+  struct Callback {
+    explicit Callback(bool &fail) : fail(fail) {}
+    Callback(const Callback &other) : fail(other.fail) {
+      if (fail)
+        throw CopyFailure{};
+    }
+    uint64_t operator()() const { return 7; }
+    bool &fail;
+  };
+  mlir::MLIRContext context;
+  ir::GraphBuilder graph(context);
+  auto declaration = graph.declareWorkload(
+      "host", {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(graph.call(*declaration)));
+  auto call = *graph.entry().getOps<ir::HostCallOp>().begin();
+  bool fail = false;
+  WorkloadRegistry registry;
+  registry.setHostInteger("host", Callback(fail));
+  auto original = registry.resolve(*call);
+  ASSERT_TRUE(mlir::succeeded(original));
+  WorkloadRegistry::Record target{
+      {ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}},
+      WorkloadRegistry::HostFormat([] { return uint32_t{37}; })};
+  const auto before = target.contract;
+  fail = true;
+  EXPECT_THROW((void)registry.resolve(*call), CopyFailure);
+  EXPECT_THROW((WorkloadRegistry(registry)), CopyFailure);
+  EXPECT_THROW(target = *original, CopyFailure);
+  EXPECT_EQ(target.contract, before);
+  ASSERT_TRUE(
+      std::holds_alternative<WorkloadRegistry::HostFormat>(target.factory));
+  EXPECT_EQ(std::get<WorkloadRegistry::HostFormat>(target.factory)(), 37u);
+  fail = false;
+  target = *original;
+  EXPECT_EQ(target.contract, original->contract);
+  EXPECT_EQ(std::get<WorkloadRegistry::HostInteger>(target.factory)(), 7u);
+  EXPECT_TRUE(mlir::succeeded(registry.resolve(*call)));
+}
 TEST(Workloads, SceneAdapterMapsAttachmentPositionsAndKeepsUnconstrainedViews) {
   Scene source;
   ir::AttachmentContract input;

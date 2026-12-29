@@ -23,6 +23,15 @@ operation that the current scope can handle. Do not translate arbitrary
 `std::exception` failures into graph errors. Context may be added to the
 library's own `MaterializationError`; failed stage statistics retain provenance
 even when a foreign exception passes through unchanged.
+Catch `MaterializationError` by mutable reference, attach missing context with
+its public `attachContext` method, and rethrow with `throw;`. Preserve the dynamic
+type, message and existing provenance without copying the exception. Callers
+sharing an exception object must serialize context attachment.
+Prefer public interfaces over friend classes/functions; use friendship only
+when genuinely necessary.
+Workload records clone a callable before constructing its factory variant, so
+throwing user copy constructors unwind through fully formed local values. Record
+copy assignment commits only after both the contract and callable are copied.
 
 Use `boost::scope::scope_exit` for unconditional finalization and
 `boost::scope::scope_fail` for rollback instead of cleanup catch/rethrow blocks.
@@ -30,6 +39,11 @@ Guard callbacks must not throw or allocate during unwinding. Prepare storage
 before starting work; in particular, reserve statistics capacity before calling
 user code. Exercise cancellation, retry and exact exception propagation in
 tests, including nonstandard exceptions and `std::bad_alloc`.
+Runtime statistics reuse two fixed buffers. The allocation regression executable counts ordinary C++ `new`/`new[]`
+allocations only during warmed,
+metadata-only recording, including failure finalization, on its recording
+thread. It excludes submission, driver setup and GPU command bookkeeping; it
+does not assert that arbitrary user workloads or drivers allocate nothing.
 
 Swapchain acquisition recovery deliberately preserves an `exception_ptr`,
 consumes the acquired semaphore/image with a recovery submission, and rethrows

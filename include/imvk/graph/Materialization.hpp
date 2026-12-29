@@ -15,6 +15,9 @@
 #include <vkw/Image.hpp>
 
 namespace imvk::graph {
+namespace vulkan_detail {
+class Runtime;
+}
 class MaterializationError : public std::runtime_error {
 public:
   enum class Code {
@@ -31,6 +34,15 @@ public:
   uint64_t sourceNode() const noexcept { return m_source; }
   std::optional<size_t> operation() const noexcept { return m_operation; }
 
+  // Attach missing provenance without replacing existing context or the
+  // message.
+  void attachContext(uint64_t source, size_t operation) noexcept {
+    if (!m_source)
+      m_source = source;
+    if (!m_operation)
+      m_operation = operation;
+  }
+
 private:
   Code m_code;
   uint64_t m_source;
@@ -39,9 +51,6 @@ private:
 
 class MaterializationContext;
 class WorkloadRegistry;
-namespace vulkan_detail {
-class Runtime;
-}
 
 using MatNode = boost::compat::move_only_function<void(
     vkw::BufferRecorder &recorder, const imvk::Frame &frame)>;
@@ -181,12 +190,14 @@ public:
   const MatImage &image(llvm::StringRef name) const;
   const MatImage &image(mlir::Value compiledValue) const;
   MatImageView imageView(llvm::StringRef name) const;
+  // Recording the same context recursively is rejected. Independent contexts
+  // may record into the same frame; callbacks must not destroy their context.
   void run(vkw::BufferRecorder &recorder, const Frame &frame);
   const MaterializationEnvironment &env() const { return m_env; }
   void dumpResourcePlan(std::ostream &os) const;
   void setProfilingEnabled(bool enabled);
   // Engine-thread inspection between run() calls. The next run replaces this
-  // snapshot; copy it to retain a particular frame.
+  // snapshot and invalidates references to it; copy it to retain a frame.
   const RuntimeStatistics &statistics() const;
 
 private:

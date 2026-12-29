@@ -8,6 +8,7 @@
 #include "imvk/graph/Compilation.hpp"
 #include "imvk/graph/IR/ImvkOps.hpp"
 #include "imvk/graph/Transforms/Storage.hpp"
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <llvm/ADT/DenseMap.h>
@@ -66,7 +67,9 @@ public:
   void run(vkw::BufferRecorder &recorder, const Frame &frame);
   void dump(std::ostream &stream) const;
   void setProfilingEnabled(bool enabled) { m_profiling = enabled; }
-  const RuntimeStatistics &statistics() const { return m_statistics; }
+  const RuntimeStatistics &statistics() const {
+    return m_statistics[m_statisticsIndex];
+  }
 
 private:
   template <typename T> const T &host(mlir::Value value) const {
@@ -101,12 +104,14 @@ private:
   struct Job {
     MatNode callback;
     StageStatistics stage;
-    std::string location;
   };
   std::vector<Job> m_jobs;
   size_t m_operation = 0;
   bool m_profiling = false;
-  RuntimeStatistics m_statistics;
+  std::array<RuntimeStatistics, 2> m_statistics;
+  unsigned m_statisticsIndex = 0;
+  bool m_running = false;
+  size_t m_resourceCount = 0;
   std::chrono::steady_clock::time_point m_previousStart{};
   void finishStatistics(RuntimeStatistics &frame, uint64_t allocations,
                         uint64_t reallocations) noexcept;
