@@ -12,7 +12,17 @@ add_library(imvk_app_utils STATIC
   IMVKShaderLoader.cpp
   IMVKPipeline.cpp
   IMVKTexture.cpp
-  IMVKgui.cpp)
+  IMVKgui.cpp
+  IMVKAssets.hpp
+  IMVKBuffers.hpp
+  IMVKDevice.hpp
+  IMVKgui.hpp
+  IMVKModel.hpp
+  IMVKPipeline.hpp
+  IMVKScene.hpp
+  IMVKShaderLoader.hpp
+  IMVKTexture.hpp
+  IMVKWindow.hpp)
 target_link_libraries(imvk_app_utils PUBLIC imvk_tinygltf imvk_imgui glm::glm-header-only glfw imvk)
 target_include_directories(imvk_app_utils PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
   PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

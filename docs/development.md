@@ -188,6 +188,17 @@ Choose `graph_editor` with **CMake: Set Launch/Debug Target**, then use
 **CMake: Debug** or **CMake: Run Without Debugging**. Tests are available through
 CMake Tools' Test Explorer and the **CMake: test selected preset** task.
 
+First-party headers are listed on their owning CMake targets so opening a header
+directly still obtains the target's include paths, defines and C++23 mode.
+Keep those source lists current when adding headers. The workspace also sets
+C++23 as the IntelliSense fallback and clears global `cmake.configureArgs`
+overrides so legacy dependency arguments do not replace preset paths.
+After changing target membership or presets, run **CMake: Configure**.
+**C/C++: Log Diagnostics** should show the target configuration for an open
+project header, including the selected dependency prefix and C++23 rather than
+the default standalone C++17 configuration.
+See [CMake Tools' IntelliSense troubleshooting](https://github.com/microsoft/vscode-cmake-tools/blob/main/docs/troubleshoot.md).
+
 From an **x64 Native Tools Command Prompt for VS 2022**, the same workflow is:
 
 ```bat
