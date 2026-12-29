@@ -531,7 +531,7 @@ public:
 
   DirectionalPBRLighting(imvk::GraphicsEngine &engine,
                          imvk::utils::ShaderLoader &shaderLoader,
-                         const vkw::RenderingFormatInfo &renderingInfo)
+                         const imvk::graph::RenderingInfo &renderingInfo)
       : m_uniform(
             engine,
             [this](const imvk::Frame &, vkw::UniformBuffer<Uniform> &buffer) {

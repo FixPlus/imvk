@@ -318,6 +318,54 @@ TEST_F(VulkanTest, MlirExportViewsRequireCompatiblePlannedUsage) {
   engine.flush();
 }
 
+TEST_F(VulkanTest,
+       MlirFramebufferExtentResolvesForFreshMaterializationsAndResize) {
+  GraphicsEngine engine(state->context, {});
+  graph::MatExtents extent(engine, VkExtent3D{8, 5, 1});
+  // Recompilation creates a fresh image whose dynamic metadata is unresolved,
+  // even when the display extent itself has not changed.
+  for (unsigned generation = 0; generation != 2; ++generation) {
+    graph::vulkan_detail::ImageSources sources{
+        extent, graph::vulkan_detail::MatKind(engine, uint32_t{2}),
+        graph::MatFormat(engine, VK_FORMAT_R32_UINT),
+        graph::vulkan_detail::MatCount(engine, uint64_t{1}),
+        graph::vulkan_detail::MatCount(engine, uint64_t{1})};
+    VkImageCreateInfo info{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                           .imageType = VK_IMAGE_TYPE_2D,
+                           .format = VK_FORMAT_R32_UINT,
+                           .mipLevels = 1,
+                           .arrayLayers = 1,
+                           .samples = VK_SAMPLE_COUNT_1_BIT,
+                           .tiling = VK_IMAGE_TILING_OPTIMAL,
+                           .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                           .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                           .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+    auto image = graph::vulkan_detail::createImage(
+        engine, std::move(sources), info, false,
+        graph::vulkan_detail::MatAllocationTelemetry(engine));
+    graph::FramebufferInfo framebuffer(engine, image);
+    EXPECT_FALSE(framebuffer.isSwapchain());
+    EXPECT_EQ(image->info().extent.width, 0u);
+    auto record = [&](VkExtent3D expected) {
+      engine.submitFrame([&](const Frame &frame) {
+        image->useImage(frame);
+        const auto &current = framebuffer->use(frame);
+        EXPECT_EQ(current.extents.width, expected.width);
+        EXPECT_EQ(current.extents.height, expected.height);
+        EXPECT_EQ(current.extents.depth, expected.depth);
+        EXPECT_FALSE(current.isSwapchain);
+        return vkw::SubmitInfo{};
+      });
+      engine.flush();
+    };
+    record({8, 5, 1});
+    if (generation == 1) {
+      extent.reset(engine, VkExtent3D{16, 7, 1});
+      record({16, 7, 1});
+    }
+  }
+  engine.flush();
+}
 } // namespace imvk::test
 
 #include "imvk/graph/IR/detail/MLIRHeadersEnd.inc"

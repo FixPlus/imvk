@@ -1,10 +1,35 @@
 #include "imvk/graph/Workloads.hpp"
 namespace imvk::graph {
+RenderingInfoImpl::RenderingInfoImpl(
+    FramedEngine &engine, std::span<const MatFormat> formats,
+    std::span<const ir::AttachmentContract> bindings)
+    : FONode(engine, FOUses{formats}) {
+  assert(formats.size() == bindings.size());
+  for (const auto &binding : bindings)
+    m_roles.push_back(binding.role);
+}
+vkw::RenderingFormatInfo RenderingInfoImpl::constructNew(FramedEngine &) {
+  vkw::RenderingFormatInfo result;
+  for (size_t i = 0; i != m_roles.size(); ++i) {
+    auto format = getUse<MatFormat>(i)->get();
+    if (m_roles[i] == ir::AttachmentRole::color)
+      result.addColorAttachment(format, false);
+    else if (m_roles[i] == ir::AttachmentRole::depth)
+      result.addDepthAttachment(format);
+  }
+  return result;
+}
+
 FramebufferInfoImpl::FramebufferInfoImpl(FramedEngine &ge,
                                          MatImage refAttachment)
     : FONode<FramebufferInfoFields, fon_type::cow, FramebufferInfoImpl>(
-          ge, doConstructNew(ge, refAttachment),
-          FOUses{&refAttachment->node()}) {}
+          ge, FOUses{&refAttachment->node()}) {}
+
+bool FramebufferInfo::isSwapchain() const {
+  auto *image = dynamic_cast<const MatImageBase *>(&(*this)->getUseRaw(0));
+  assert(image);
+  return image->type() == fon_type::ext;
+}
 
 FramebufferInfoFields FramebufferInfoImpl::constructNew(FramedEngine &engine) {
   auto *image = dynamic_cast<MatImageBase *>(&getUseRaw(0));

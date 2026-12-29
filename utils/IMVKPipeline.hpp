@@ -49,7 +49,7 @@ class LightingStage : public imvk::GraphicsPipelineStage {
 public:
   LightingStage(FramedEngine &engine, ShaderLoader &shaderFactory,
                 std::string_view shaderName,
-                const vkw::RenderingFormatInfo &renderingInfo,
+                const imvk::graph::RenderingInfo &renderingInfo,
                 std::span<const VkPipelineColorBlendAttachmentState> = {});
   bool isProvoking() const override { return true; }
 
@@ -59,7 +59,7 @@ public:
   void amendCreateInfo(vkw::GraphicsPipelineCreateInfo &info) const override;
 
 private:
-  vkw::RenderingFormatInfo m_renderingInfo;
+  imvk::graph::RenderingInfo::BaseNode *m_renderingInfo;
   boost::container::small_vector<VkPipelineColorBlendAttachmentState, 2>
       m_blends;
 };

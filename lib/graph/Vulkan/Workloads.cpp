@@ -84,16 +84,18 @@ void Runtime::addWorkload(mlir::Operation &operation,
     if (images[i]->type() == fon_type::ext)
       reference = images[i];
   Scene::MaterializationInfo materialization;
+  boost::container::small_vector<ir::AttachmentContract, 2> attachmentBindings;
+  boost::container::small_vector<MatFormat, 2> formats;
   for (size_t i = 0; i != attachmentCount; ++i) {
-    auto binding =
-        std::get<ir::AttachmentContract>(record.contract.bindings[i]);
     materialization.attachments.push_back({images[i]});
-    auto format = images[i]->info().format;
-    if (binding.role == ir::AttachmentRole::color)
-      materialization.renderingInfo.addColorAttachment(format, false);
-    else if (binding.role == ir::AttachmentRole::depth)
-      materialization.renderingInfo.addDepthAttachment(format);
+    formats.push_back(
+        host<MatFormat>(ir::imageMetadata(operation.getOperand(i)).format));
+    attachmentBindings.push_back(
+        std::get<ir::AttachmentContract>(record.contract.bindings[i]));
   }
+  materialization.renderingInfo = RenderingInfo(
+      engine, std::span<const MatFormat>(formats),
+      std::span<const ir::AttachmentContract>(attachmentBindings));
   materialization.framebufferInfo = FramebufferInfo(engine, reference);
   materialization.descriptors = std::move(descriptors);
   auto scene = std::get<WorkloadRegistry::RenderFactory>(record.factory)(

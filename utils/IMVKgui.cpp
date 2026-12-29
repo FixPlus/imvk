@@ -287,7 +287,7 @@ void GUI::reset() {
 GUI::~GUI() = default;
 
 GUI::Lightings::Lightings(GraphicsEngine &engine, ShaderLoader &sl,
-                          const vkw::RenderingFormatInfo &info) {
+                          const imvk::graph::RenderingInfo &info) {
   VkPipelineColorBlendAttachmentState state{};
   state.blendEnable = VK_TRUE;
   state.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
@@ -327,12 +327,11 @@ GUI::Lightings::Lightings(GraphicsEngine &engine, ShaderLoader &sl,
   }();
 }
 
-void GUI::updateRenderingInfo(const vkw::RenderingFormatInfo &info,
+void GUI::updateRenderingInfo(const imvk::graph::RenderingInfo &info,
                               const imvk::graph::FramebufferInfo &fbInfo) {
 
   m_lightings.emplace(m_engine, m_sl, info);
-  auto fb = fbInfo->get();
-  if (fb.isSwapchain)
+  if (fbInfo.isSwapchain())
     m_platform = std::make_unique<GLFWPlatform>(m_ctx.get(), m_window);
   else
     m_platform = std::make_unique<OffscreenPlatform>(m_ctx.get(), fbInfo);
