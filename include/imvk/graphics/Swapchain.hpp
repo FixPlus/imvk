@@ -21,7 +21,7 @@ class GraphicsEngine;
 /// @brief abstracts away external surface and swapchain creation.
 class SwapchainFactory {
 public:
-  using RecreateCallbackType = void (*)(void);
+  using RecreateCallbackType = void (*)(void *);
   /// @brief returns reference to VkSwapchainCreateInfoKHR object which is
   /// prefilled with information needed to construct a swapchain object.
   ///
@@ -40,7 +40,10 @@ public:
   /// recreate swapchain.
   /// IMPORTANT: caller of callback must be externally synchronized with
   /// swapchain producer entity (which in most cases is GraphicsEngine).
-  virtual void setRecreateCallback(RecreateCallbackType callback) noexcept = 0;
+  /// Context is borrowed until the callback is cleared. The factory must
+  /// outlive its engine, which clears the callback before destruction.
+  virtual void setRecreateCallback(RecreateCallbackType callback,
+                                   void *context = nullptr) noexcept = 0;
 
   virtual ~SwapchainFactory() = default;
 };

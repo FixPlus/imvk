@@ -99,20 +99,84 @@ TEST_F(VulkanTest,
   try {
     executeGraph(engine, environment, runtime);
     FAIL() << "callback failure was not reported";
-  } catch (const graph::MaterializationError &error) {
-    EXPECT_EQ(error.sourceNode(), commandID);
-    EXPECT_TRUE(error.operation().has_value());
-    EXPECT_NE(std::string(error.what()).find("telemetry callback failure"),
-              std::string::npos);
+  } catch (const std::runtime_error &error) {
+    EXPECT_EQ(std::string(error.what()), "telemetry callback failure");
   }
   EXPECT_FALSE(runtime.statistics().succeeded);
   EXPECT_FALSE(runtime.statistics().stages.empty());
+  EXPECT_EQ(runtime.statistics().stages.back().source, commandID);
   fail = false;
   runtime.setProfilingEnabled(false);
   executeGraph(engine, environment, runtime);
   EXPECT_TRUE(runtime.statistics().succeeded);
   EXPECT_TRUE(runtime.statistics().stages.empty());
   EXPECT_EQ(runtime.statistics().allocations, 0u);
+}
+
+TEST_F(VulkanTest, MlirForeignCallbackExceptionsPropagateAndAllowRecovery) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  struct CallbackFailure {
+    const void *identity;
+  };
+  for (unsigned phase = 0; phase != 3; ++phase) {
+    for (unsigned kind = 0; kind != 2; ++kind) {
+      bool fail = true;
+      auto maybeFail = [&] {
+        if (!fail)
+          return;
+        if (kind == 0)
+          throw CallbackFailure{&fail};
+        throw std::bad_alloc();
+      };
+      graph::WorkloadRegistry registry;
+      registry.setHostInteger("layers", [&] {
+        if (phase == 0)
+          maybeFail();
+        return uint64_t{1};
+      });
+      registry.setCommand("inspect", downloadContract(),
+                          [&](const auto &, auto) -> graph::MatNode {
+                            if (phase == 1)
+                              maybeFail();
+                            return [&](auto &, const auto &) {
+                              if (phase == 2)
+                                maybeFail();
+                            };
+                          });
+      ir::GraphBuilder source(context);
+      auto declaration = source.declareWorkload(
+          "layers",
+          {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+      ASSERT_TRUE(mlir::succeeded(declaration));
+      auto value = source.call(*declaration);
+      ASSERT_TRUE(mlir::succeeded(value));
+      auto image =
+          source.makeImage(source.extent({8, 8, 1}),
+                           source.format(VK_FORMAT_R32_UINT), value->front());
+      commandImage(source, "inspect", downloadContract(), image);
+      graph::MaterializationContext runtime(environment, source.module(),
+                                            registry);
+      runtime.setProfilingEnabled(true);
+      if (kind == 0) {
+        try {
+          executeGraph(engine, environment, runtime);
+          FAIL() << "callback exception swallowed";
+        } catch (const CallbackFailure &error) {
+          EXPECT_EQ(error.identity, &fail);
+        }
+      } else {
+        EXPECT_THROW(executeGraph(engine, environment, runtime),
+                     std::bad_alloc);
+      }
+      EXPECT_FALSE(runtime.statistics().succeeded);
+      EXPECT_FALSE(runtime.statistics().stages.empty());
+      fail = false;
+      executeGraph(engine, environment, runtime);
+      EXPECT_TRUE(runtime.statistics().succeeded);
+    }
+  }
 }
 TEST_F(VulkanTest, MlirMultiMipCopiesAndOldExportsPreserveGpuContents) {
   GraphicsEngine engine(state->context, {});
@@ -129,11 +193,11 @@ TEST_F(VulkanTest, MlirMultiMipCopiesAndOldExportsPreserveGpuContents) {
     fillWords(*initial, width, height, mips, 17);
     fillWords(*changed, width, height, mips, 91);
     graph::WorkloadRegistry registry;
-    registerUpload(registry, "upload.initial", initial);
-    registerUpload(registry, "upload.changed", changed);
-    registerDownload(registry, "read.old", oldOutput);
-    registerDownload(registry, "read.new", newOutput);
-    registerDownload(registry, "read.copy", directOutput);
+    registerUpload(registry, "upload.initial", *initial);
+    registerUpload(registry, "upload.changed", *changed);
+    registerDownload(registry, "read.old", *oldOutput);
+    registerDownload(registry, "read.new", *newOutput);
+    registerDownload(registry, "read.copy", *directOutput);
     ir::GraphBuilder source(context);
     auto image = moduleImage(source, width, height, mips);
     auto original =
@@ -191,8 +255,8 @@ TEST_F(VulkanTest, MlirConsecutiveImageTransitionsPreserveGpuContents) {
   auto output = hostWords(*state->allocator, count);
   fillWords(*initial, width, height, mips, 31);
   graph::WorkloadRegistry registry;
-  registerUpload(registry, "upload", initial);
-  registerDownload(registry, "readback", output);
+  registerUpload(registry, "upload", *initial);
+  registerDownload(registry, "readback", *output);
   ir::GraphBuilder source(context);
   auto original = commandImage(source, "upload", uploadContract(),
                                moduleImage(source, width, height, mips));
@@ -235,7 +299,7 @@ TEST_F(VulkanTest, MlirComputeStorageWritesBecomeVisibleToSampledReads) {
         "compute.read", reader, [](const auto &env, const auto &info) {
           return std::make_unique<ImageKernel>(env, info, readComputeSpirv);
         });
-    registerDownload(registry, "readback", result);
+    registerDownload(registry, "readback", *result);
     ir::GraphBuilder source(context);
     auto sourceImage = moduleImage(source, width, height);
     auto write = source.declareWorkload("compute.write", writer),
@@ -274,8 +338,8 @@ TEST_F(VulkanTest, MlirHostSourcesKeepOrderCountAndReconstructDynamicFormats) {
     order.emplace_back("format");
     return currentFormat;
   });
-  registerUpload(registry, "upload", input, true);
-  registerDownload(registry, "readback", output, true);
+  registerUpload(registry, "upload", *input, true);
+  registerDownload(registry, "readback", *output, true);
   ir::GraphBuilder source(context);
   auto countDeclaration = source.declareWorkload(
       "count", {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
@@ -333,8 +397,8 @@ TEST_F(VulkanTest, MlirResizeBlitPreservesEveryMipAndRejectsIllegalConversion) {
   auto output = hostWords(*state->allocator, pixelCount(8, 4, mips));
   fillWords(*input, 16, 8, mips, 17);
   graph::WorkloadRegistry registry;
-  registerUpload(registry, "upload", input);
-  registerDownload(registry, "readback", output);
+  registerUpload(registry, "upload", *input);
+  registerDownload(registry, "readback", *output);
   ir::GraphBuilder source(context);
   auto original = commandImage(source, "upload", uploadContract(),
                                moduleImage(source, 16, 8, mips));
@@ -387,8 +451,8 @@ TEST_F(VulkanTest, MlirDynamicCopyMismatchCancelsAndRecovers) {
   uint32_t currentFormat = VK_FORMAT_R32_UINT;
   graph::WorkloadRegistry registry;
   registry.setHostFormat("format", [&] { return currentFormat; });
-  registerUpload(registry, "upload", input);
-  registerDownload(registry, "readback", output, true);
+  registerUpload(registry, "upload", *input);
+  registerDownload(registry, "readback", *output, true);
   ir::GraphBuilder source(context);
   auto declaration = source.declareWorkload(
       "format", {ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}});
@@ -484,10 +548,10 @@ TEST_F(VulkanTest, MlirPreservationCopiesCoverAllArrayLayersAndMips) {
   fill(*initial, 17);
   fill(*changed, 91);
   graph::WorkloadRegistry registry;
-  registerUpload(registry, "initial", initial);
-  registerUpload(registry, "changed", changed);
-  registerDownload(registry, "old", oldOutput);
-  registerDownload(registry, "new", newOutput);
+  registerUpload(registry, "initial", *initial);
+  registerUpload(registry, "changed", *changed);
+  registerDownload(registry, "old", *oldOutput);
+  registerDownload(registry, "new", *newOutput);
   ir::GraphBuilder source(context);
   auto image = source.makeImage(source.extent({width, height, 1}),
                                 source.format(VK_FORMAT_R32_UINT),

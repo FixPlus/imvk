@@ -670,7 +670,7 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
   // Open vulkan loader library, construct vulkan instance, pick
   // physical device and construct logical device.
   imvk::utils::Device imvkDevice{
-      imvk::utils::DeviceCreateInfo{.enableValidation = true}};
+      imvk::utils::DeviceCreateInfo{.enableValidation = false}};
 
   // Create presentable window and it's surface. This will be used as
   // swapchain factory.

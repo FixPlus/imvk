@@ -1,4 +1,6 @@
 #include "../Test.hpp"
+
+#include "../../lib/graph/Vulkan/Runtime.hpp"
 #include "Fixture.hpp"
 #include "ModuleRuntime.hpp"
 
@@ -7,15 +9,31 @@
 #include <thread>
 
 namespace imvk::test {
+// Callback state is owned by the materialization. GPU resources use frame
+// nodes; external buffers are borrowed and stay alive through the flush.
 TEST_F(VulkanTest,
-       MlirRecordedCallbacksSurviveSourceContextAndMaterializationDestruction) {
+       MlirFrameResourcesSurviveSourceContextAndMaterializationDestruction) {
   GraphicsEngine engine(state->context, {});
   GraphTestEnvironment environment(engine);
+  auto input = hostWords(*state->allocator, 40);
   auto output = hostWords(*state->allocator, 40);
-  std::weak_ptr<HostWords> inputLifetime;
-  std::weak_ptr<int> callbackLifetime;
+  fillWords(*input, 8, 5, 1, 23);
+  unsigned callbacks = 0;
   std::thread::id destroyedOn;
-  auto ownerThread = std::this_thread::get_id();
+  struct CallbackState {
+    unsigned &alive;
+    std::thread::id &destroyedOn;
+    CallbackState(unsigned &alive, std::thread::id &destroyedOn)
+        : alive(alive), destroyedOn(destroyedOn) {
+      ++alive;
+    }
+    CallbackState(const CallbackState &other)
+        : CallbackState(other.alive, other.destroyedOn) {}
+    ~CallbackState() {
+      --alive;
+      destroyedOn = std::this_thread::get_id();
+    }
+  };
   vkw::PrimaryCommandBuffer buffer(engine.commandPool());
   engine.submitFrame([&](const Frame &frame) {
     environment.commands = buffer;
@@ -24,21 +42,14 @@ TEST_F(VulkanTest,
                                    VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
       {
         mlir::MLIRContext context;
-        auto input = hostWords(*state->allocator, 40);
-        inputLifetime = input;
-        fillWords(*input, 8, 5, 1, 23);
-        auto callback = std::shared_ptr<int>(new int(0), [&](int *value) {
-          destroyedOn = std::this_thread::get_id();
-          delete value;
-        });
-        callbackLifetime = callback;
         graph::WorkloadRegistry registry;
-        registerUpload(registry, "upload", input);
-        registerDownload(registry, "readback", output);
-        registry.setCommand(
-            "keep", {}, [callback](const auto &, auto) -> graph::MatNode {
-              return [callback](auto &, const auto &) { ++*callback; };
-            });
+        registerUpload(registry, "upload", *input);
+        registerDownload(registry, "readback", *output);
+        registry.setCommand("keep", {},
+                            [state = CallbackState(callbacks, destroyedOn)](
+                                const auto &, auto) -> graph::MatNode {
+                              return [state](auto &, const auto &) {};
+                            });
         ir::GraphBuilder source(context);
         auto image = commandImage(source, "upload", uploadContract(),
                                   moduleImage(source, 8, 5));
@@ -48,24 +59,18 @@ TEST_F(VulkanTest,
           throw std::runtime_error("test command declaration failed");
         graph::MaterializationContext materialization(
             environment, source.module(), registry);
-        input.reset();
-        callback.reset();
         registry = {};
         materialization.run(recorder, frame);
+        EXPECT_GT(callbacks, 0u);
       }
-      EXPECT_FALSE(inputLifetime.expired());
-      EXPECT_FALSE(callbackLifetime.expired());
+      EXPECT_EQ(callbacks, 0u);
+      EXPECT_EQ(destroyedOn, std::this_thread::get_id());
     }
     vkw::SubmitInfo info;
     info.addCommands(buffer);
     return info;
   });
-  EXPECT_FALSE(inputLifetime.expired());
-  EXPECT_FALSE(callbackLifetime.expired());
   engine.flush();
-  EXPECT_TRUE(inputLifetime.expired());
-  EXPECT_TRUE(callbackLifetime.expired());
-  EXPECT_EQ(destroyedOn, ownerThread);
   expectWords(*output, 8, 5, 1, 23);
 }
 
@@ -75,11 +80,10 @@ TEST_F(VulkanTest,
   GraphTestEnvironment environment(engine);
   mlir::MLIRContext context;
   graph::WorkloadRegistry registry;
-  auto calls = std::make_shared<unsigned>(0);
-  std::weak_ptr<unsigned> lifetime = calls;
+  unsigned calls = 0;
   registry.setCommand("command", {},
-                      [calls](const auto &, auto) -> graph::MatNode {
-                        return [calls](auto &, const auto &) { ++*calls; };
+                      [&calls](const auto &, auto) -> graph::MatNode {
+                        return [&calls](auto &, const auto &) { ++calls; };
                       });
   ir::GraphBuilder source(context);
   auto declaration = source.declareWorkload("command", {});
@@ -94,14 +98,59 @@ TEST_F(VulkanTest,
             FAIL() << "replacement factory affected the old plan";
           };
         });
-    calls.reset();
     executeGraph(engine, environment, materialization);
     executeGraph(engine, environment, materialization);
-    ASSERT_FALSE(lifetime.expired());
-    EXPECT_EQ(*lifetime.lock(), 2u);
+    EXPECT_EQ(calls, 2u);
   }
   engine.flush();
-  EXPECT_TRUE(lifetime.expired());
+}
+
+TEST_F(VulkanTest, MlirImageTelemetryRetiresAfterItsDependentAllocations) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  graph::MatImage exported;
+  graph::vulkan_detail::MatAllocationTelemetry telemetry;
+  {
+    mlir::MLIRContext context;
+    ir::GraphBuilder source(context);
+    ASSERT_TRUE(mlir::succeeded(
+        source.setOutputs({{"image", moduleImage(source, 8, 5)}})));
+    graph::WorkloadRegistry registry;
+    graph::MaterializationContext runtime(environment, source.module(),
+                                          registry);
+    exported = runtime.image("image");
+    for (auto &dependency : exported->node().uses())
+      if (auto *node =
+              dynamic_cast<graph::vulkan_detail::AllocationTelemetryNode *>(
+                  &dependency))
+        telemetry = node;
+    ASSERT_TRUE(telemetry);
+  }
+  auto record = [&] {
+    engine.submitFrame([&](const Frame &frame) {
+      exported->useImage(frame);
+      return vkw::SubmitInfo{};
+    });
+  };
+  record();
+  auto first = telemetry->get()->snapshot();
+  EXPECT_EQ(first.allocations, engine.getFIFCount());
+  EXPECT_EQ(first.liveAllocations, first.allocations);
+  EXPECT_GT(first.liveBytes, 0u);
+  exported->node().destroy();
+  record();
+  auto rebuilt = telemetry->get()->snapshot();
+  EXPECT_EQ(rebuilt.allocations, first.allocations * 2);
+  EXPECT_EQ(rebuilt.reallocations, first.allocations);
+  exported.reset();
+  engine.flush();
+  auto retired = telemetry->get()->snapshot();
+  EXPECT_EQ(retired.liveAllocations, 0u);
+  EXPECT_EQ(retired.liveBytes, 0u);
+  EXPECT_EQ(retired.allocations, rebuilt.allocations);
+  // The final observer is also an engine-thread frame handle.
+  telemetry = {};
+  engine.flush();
 }
 
 TEST_F(VulkanTest, MlirMissingAndMismatchedFactoriesFailBeforeAnyInvocation) {
@@ -231,35 +280,6 @@ TEST_F(VulkanTest, MlirExportViewsRequireCompatiblePlannedUsage) {
   engine.flush();
 }
 
-TEST_F(VulkanTest,
-       FrameRetainedStateReleasesOnOwnerAfterCompletionAndCancellation) {
-  GraphicsEngine engine(state->context, {});
-  std::thread::id destroyedOn;
-  auto ownerThread = std::this_thread::get_id();
-  for (bool cancel : {false, true}) {
-    auto resource = std::shared_ptr<int>(new int(0), [&](int *value) {
-      destroyedOn = std::this_thread::get_id();
-      delete value;
-    });
-    std::weak_ptr<int> lifetime = resource;
-    auto record = [&](const Frame &frame) -> vkw::SubmitInfo {
-      engine.retainForFrame(frame, resource);
-      resource.reset();
-      EXPECT_FALSE(lifetime.expired());
-      if (cancel)
-        throw std::runtime_error("cancel after retention");
-      return vkw::SubmitInfo{};
-    };
-    if (cancel)
-      EXPECT_THROW(engine.submitFrame(record), std::runtime_error);
-    else
-      EXPECT_NO_THROW(engine.submitFrame(record));
-    EXPECT_FALSE(lifetime.expired());
-    engine.flush();
-    EXPECT_TRUE(lifetime.expired());
-    EXPECT_EQ(destroyedOn, ownerThread);
-  }
-}
 } // namespace imvk::test
 
 #include "imvk/graph/IR/detail/MLIRHeadersEnd.inc"

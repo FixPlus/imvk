@@ -11,7 +11,8 @@ struct ResourceStatistics {
   uint64_t source = 0;
   bool external = false;
   uint64_t allocations = 0, reallocations = 0;
-  uint64_t liveAllocations = 0, liveBytes = 0, peakBytes = 0;
+  uint64_t liveAllocations = 0, liveBytes = 0;
+  uint64_t peakBytes = 0;
   uint32_t format = 0, layers = 0, mips = 0;
   std::array<uint32_t, 3> extent{};
 };

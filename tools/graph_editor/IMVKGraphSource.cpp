@@ -13,14 +13,19 @@ ir::editor::GraphDraft importGraphSource(const std::filesystem::path &path,
                                          llvm::StringRef entry) {
   std::ifstream input(path, std::ios::binary);
   if (!input)
-    throw std::runtime_error("Cannot open the selected MLIR file.");
+    throw GraphSourceError("Cannot open the selected MLIR file.");
   std::string contents{std::istreambuf_iterator<char>(input), {}};
   if (input.bad())
-    throw std::runtime_error("Cannot read the selected MLIR file.");
+    throw GraphSourceError("Cannot read the selected MLIR file.");
   auto module = mlir::parseSourceString<mlir::ModuleOp>(contents, &context);
   if (!module)
-    throw std::runtime_error("Cannot parse the selected MLIR file.");
-  return ir::editor::GraphDraft(*module, entry);
+    throw GraphSourceError("Cannot parse the selected MLIR file.");
+  try {
+    return ir::editor::GraphDraft(*module, entry);
+  } catch (const std::invalid_argument &error) {
+    // GraphDraft's own validation failures are recoverable file errors.
+    throw GraphSourceError(error.what());
+  }
 }
 void exportGraphSource(const std::filesystem::path &path,
                        const ir::editor::GraphDraft &draft) {
@@ -28,7 +33,7 @@ void exportGraphSource(const std::filesystem::path &path,
   // have not yet been applied to the running graph.
   auto module = draft.commit();
   if (mlir::failed(module))
-    throw std::runtime_error(
+    throw GraphSourceError(
         "Fix invalid or incomplete graph edits before exporting.");
   std::string contents;
   llvm::raw_string_ostream stream(contents);
@@ -36,10 +41,10 @@ void exportGraphSource(const std::filesystem::path &path,
   contents += '\n';
   std::ofstream output(path, std::ios::binary | std::ios::trunc);
   if (!output)
-    throw std::runtime_error("Cannot open the selected file for writing.");
+    throw GraphSourceError("Cannot open the selected file for writing.");
   output.write(contents.data(), static_cast<std::streamsize>(contents.size()));
   output.close();
   if (!output)
-    throw std::runtime_error("Cannot save the MLIR file.");
+    throw GraphSourceError("Cannot save the MLIR file.");
 }
 } // namespace imvk::utils

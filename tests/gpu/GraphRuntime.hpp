@@ -27,7 +27,7 @@ inline size_t pixelCount(uint32_t width, uint32_t height, uint32_t mips) {
   return result;
 }
 inline auto hostWords(vkw::DeviceAllocator &allocator, size_t count) {
-  return std::make_shared<HostWords>(
+  return std::make_unique<HostWords>(
       allocator, count,
       VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
       vkw::AllocationCreateInfo{.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT,

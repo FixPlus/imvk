@@ -7,32 +7,6 @@
 
 namespace imvk::graph {
 namespace {
-TEST(Workloads,
-     SnapshotOwnsStateAndSurvivesRegistryReplacementAndContextDestruction) {
-  WorkloadRegistry registry;
-  auto state = std::make_shared<uint64_t>(7);
-  std::weak_ptr<uint64_t> weak = state;
-  registry.setHostInteger("source", [state] { return *state; });
-  WorkloadRegistry::Resolved retained;
-  {
-    mlir::MLIRContext context;
-    ir::GraphBuilder graph(context);
-    ir::WorkloadContract contract{
-        ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}};
-    auto declaration = graph.declareWorkload("source", contract);
-    ASSERT_TRUE(mlir::succeeded(declaration));
-    ASSERT_TRUE(mlir::succeeded(graph.call(*declaration)));
-    auto snapshot = registry.snapshot(graph.entry());
-    ASSERT_TRUE(mlir::succeeded(snapshot));
-    retained = snapshot->at("source");
-  }
-  state.reset();
-  registry.setHostInteger("source", [] { return uint64_t{99}; });
-  EXPECT_FALSE(weak.expired());
-  EXPECT_EQ(std::get<WorkloadRegistry::HostInteger>(retained->factory)(), 7u);
-  retained.reset();
-  EXPECT_TRUE(weak.expired());
-}
 
 TEST(Workloads, MissingAndWrongContractsFailWithoutInvokingFactories) {
   mlir::MLIRContext context;
@@ -43,13 +17,14 @@ TEST(Workloads, MissingAndWrongContractsFailWithoutInvokingFactories) {
   ASSERT_TRUE(mlir::succeeded(declaration));
   auto image = graph.makeImage(graph.extent({8, 8, 1}), graph.format(37));
   ASSERT_TRUE(mlir::succeeded(graph.call(*declaration, image)));
+  auto call = *graph.entry().getOps<ir::ComputePassOp>().begin();
   WorkloadRegistry registry;
   unsigned factories = 0, diagnostics = 0;
   mlir::ScopedDiagnosticHandler handler(&context, [&](mlir::Diagnostic &) {
     ++diagnostics;
     return mlir::success();
   });
-  EXPECT_TRUE(mlir::failed(registry.snapshot(graph.entry())));
+  EXPECT_TRUE(mlir::failed(registry.resolve(*call)));
   auto wrong = contract;
   std::get<ir::DescriptorContract>(wrong.bindings.front()).view =
       ir::ViewType::twoD;
@@ -59,11 +34,11 @@ TEST(Workloads, MissingAndWrongContractsFailWithoutInvokingFactories) {
     return {};
   };
   registry.setCompute("compute.writer", wrong, factory);
-  EXPECT_TRUE(mlir::failed(registry.snapshot(graph.entry())));
+  EXPECT_TRUE(mlir::failed(registry.resolve(*call)));
   registry.setHostInteger("compute.writer", [] { return uint64_t{1}; });
-  EXPECT_TRUE(mlir::failed(registry.snapshot(graph.entry())));
+  EXPECT_TRUE(mlir::failed(registry.resolve(*call)));
   registry.setCompute("compute.writer", contract, factory);
-  EXPECT_TRUE(mlir::succeeded(registry.snapshot(graph.entry())));
+  EXPECT_TRUE(mlir::succeeded(registry.resolve(*call)));
   EXPECT_EQ(factories, 0u);
   EXPECT_EQ(diagnostics, 3u);
 }
@@ -83,7 +58,53 @@ TEST(Workloads, ComputeAdapterPreservesSparseWriteMappingsAndReadOnlyStorage) {
             VK_ACCESS_SHADER_WRITE_BIT);
   EXPECT_FALSE(ir::invalidContract(contract));
 }
+TEST(Workloads, MissingCalleeAndDeclarationProduceDiagnostics) {
+  mlir::MLIRContext context;
+  ir::GraphBuilder graph(context);
+  auto declaration = graph.declareWorkload("command", {});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(graph.call(*declaration)));
+  auto call = *graph.entry().getOps<ir::CommandCallOp>().begin();
+  WorkloadRegistry registry;
+  registry.setCommand("command", {}, [](const auto &, auto) -> MatNode {
+    return [](auto &, const auto &) {};
+  });
+  std::string diagnostics;
+  mlir::ScopedDiagnosticHandler handler(&context, [&](mlir::Diagnostic &d) {
+    llvm::raw_string_ostream stream(diagnostics);
+    d.print(stream);
+    return mlir::success();
+  });
+  call->removeAttr("callee");
+  EXPECT_TRUE(mlir::failed(registry.resolve(*call)));
+  EXPECT_NE(diagnostics.find("callee"), std::string::npos);
+  call->setAttr("callee", mlir::FlatSymbolRefAttr::get(&context, "unknown"));
+  diagnostics.clear();
+  EXPECT_TRUE(mlir::failed(registry.resolve(*call)));
+  EXPECT_NE(diagnostics.find("missing workload declaration @unknown"),
+            std::string::npos);
+}
 
+TEST(Workloads, ResolvedRecordsOwnCopiesAndSurviveRegistryReplacement) {
+  mlir::MLIRContext context;
+  ir::GraphBuilder graph(context);
+  auto declaration = graph.declareWorkload(
+      "host", {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(graph.call(*declaration)));
+  auto call = *graph.entry().getOps<ir::HostCallOp>().begin();
+  WorkloadRegistry registry;
+  registry.setHostInteger("host", [value = uint64_t{7}] { return value; });
+  auto original = registry.resolve(*call);
+  ASSERT_TRUE(mlir::succeeded(original));
+  registry.setHostInteger("host", [] { return uint64_t{13}; });
+  auto replacement = registry.resolve(*call);
+  ASSERT_TRUE(mlir::succeeded(replacement));
+  registry = {};
+  EXPECT_EQ(std::get<WorkloadRegistry::HostInteger>(original->factory)(), 7u);
+  EXPECT_EQ(std::get<WorkloadRegistry::HostInteger>(replacement->factory)(),
+            13u);
+}
 TEST(Workloads, SceneAdapterMapsAttachmentPositionsAndKeepsUnconstrainedViews) {
   Scene source;
   ir::AttachmentContract input;

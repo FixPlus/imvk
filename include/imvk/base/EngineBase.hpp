@@ -96,11 +96,14 @@ public:
   std::future<void> oneTimeSubmit(auto &&recorder,
                                   Retained &&keepAlive = nullptr) {
     using Submission = OneTimeSubmit<std::decay_t<Retained>>;
-    auto completion = std::make_shared<detail::Completion<Submission>>(
+    auto completion = std::make_unique<detail::Completion<Submission>>(
         *this, std::forward<Retained>(keepAlive));
+    auto *owner = completion.get();
     auto result =
-        std::async(std::launch::deferred, [completion] { completion->wait(); });
-    auto &submission = completion->value();
+        std::async(std::launch::deferred, [completion = std::move(completion)] {
+          completion->wait();
+        });
+    auto &submission = owner->value();
     {
       vkw::BufferRecorder rcd{submission.buffer,
                               VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
@@ -109,7 +112,7 @@ public:
     vkw::SubmitInfo submitInfo;
     submitInfo.addCommands(submission.buffer);
     m_queue.get().acquire().get().submit(submitInfo, submission.fence);
-    completion->arm();
+    owner->arm();
     return result;
   }
   const vkw::DescriptorSetLayout &dummyDescriptorSetLayout() const {
@@ -190,18 +193,6 @@ public:
   /// given is still recording. Cancelled recordings are terminal (no GPU work).
   /// @param ordinal to wait for.
   void waitTill(FrameID ordinal);
-
-  // Keep opaque callback state through this frame's retirement. Releases run
-  // on the engine owner thread, so retained objects may own frame-object refs.
-  // Borrowed state in such objects must also survive the recorded work.
-  void retainForFrame(const Frame &frame, std::shared_ptr<const void> object) {
-    if (&frame.engine() != this || !frame.ordinal() ||
-        frame.ordinal() > m_progress.lastRecorded())
-      throw std::invalid_argument(
-          "frame retention requires a recorded frame from this engine");
-    if (frame.ordinal() > m_progress.completedPrefix())
-      m_retainedForFrames.emplace_back(std::move(object), frame.ordinal());
-  }
 
   ~FramedEngine() override;
 
@@ -450,7 +441,6 @@ private:
   };
 
   FrameInfo &getNextFrame();
-  void releaseRetiredState();
 
   void submit(vkw::SubmitInfo &&info, FrameInfo &frame) {
     frame.submit(queue().acquire().get(), info);
@@ -460,7 +450,6 @@ private:
   detail::FrameProgress m_progress;
   std::vector<FrameInfo> m_frames;
   FreeList m_freeList;
-  std::vector<FObject<std::shared_ptr<const void>>> m_retainedForFrames;
   FrameID m_retiredPrivate = 0;
   std::atomic<FrameID> m_retired = 0;
   std::atomic<FrameID> m_gcWaitingFor = 0;

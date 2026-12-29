@@ -1,7 +1,6 @@
 #include "Runtime.hpp"
 #include "imvk/graph/ImageSupport.hpp"
 #include "imvk/graph/detail/ImageView.hpp"
-#include <set>
 
 namespace imvk::graph::vulkan_detail {
 namespace {
@@ -60,52 +59,62 @@ void updateInfo(AllocationTelemetry &telemetry, const VkImageCreateInfo &info) {
   resource.layers = info.arrayLayers;
   resource.mips = info.mipLevels;
 }
-struct AllocationLifetime {
-  std::shared_ptr<AllocationTelemetry> telemetry;
-  uint64_t bytes;
-  AllocationLifetime(std::shared_ptr<AllocationTelemetry> telemetry,
-                     uint64_t bytes, bool replacement)
-      : telemetry(std::move(telemetry)), bytes(bytes) {
-    auto &resource = this->telemetry->resource;
-    ++resource.allocations;
-    resource.reallocations += replacement;
-    ++resource.liveAllocations;
-    resource.liveBytes += bytes;
-    resource.peakBytes = (std::max)(resource.peakBytes, resource.liveBytes);
-  }
-  ~AllocationLifetime() {
-    --telemetry->resource.liveAllocations;
-    telemetry->resource.liveBytes -= bytes;
-  }
-};
 class ImageAllocation : public vkw::Allocation<VkImage> {
 public:
   ImageAllocation(vkw::DeviceAllocator &allocator,
                   const vkw::AllocationCreateInfo &allocation,
-                  const VkImageCreateInfo &info,
-                  std::shared_ptr<AllocationTelemetry> telemetry,
+                  const VkImageCreateInfo &info, AllocationTelemetry &telemetry,
                   bool replacement)
       : vkw::Allocation<VkImage>(allocator, allocation, info),
-        m_lifetime(std::make_unique<AllocationLifetime>(
-            std::move(telemetry), allocationSize(), replacement)) {}
-  ImageAllocation(ImageAllocation &&) noexcept = default;
-  ImageAllocation &operator=(ImageAllocation &&) noexcept = default;
+        m_telemetry(&telemetry), m_bytes(allocationSize()) {
+    auto &resource = telemetry.resource;
+    ++resource.allocations;
+    resource.reallocations += replacement;
+    telemetry.liveAllocations.fetch_add(1, std::memory_order_relaxed);
+    auto live =
+        telemetry.liveBytes.fetch_add(m_bytes, std::memory_order_relaxed) +
+        m_bytes;
+    resource.peakBytes = (std::max)(resource.peakBytes, live);
+  }
+  ImageAllocation(ImageAllocation &&other) noexcept
+      : vkw::Allocation<VkImage>(std::move(other)),
+        m_telemetry(std::exchange(other.m_telemetry, nullptr)),
+        m_bytes(other.m_bytes) {}
+  ImageAllocation &operator=(ImageAllocation &&other) noexcept {
+    if (this != &other) {
+      vkw::Allocation<VkImage>::operator=(std::move(other));
+      releaseTelemetry();
+      m_telemetry = std::exchange(other.m_telemetry, nullptr);
+      m_bytes = other.m_bytes;
+    }
+    return *this;
+  }
+  ~ImageAllocation() { releaseTelemetry(); }
   operator VkImage() const noexcept { return handle(); }
 
 private:
-  std::unique_ptr<AllocationLifetime> m_lifetime;
+  void releaseTelemetry() noexcept {
+    if (m_telemetry) {
+      m_telemetry->liveAllocations.fetch_sub(1, std::memory_order_relaxed);
+      m_telemetry->liveBytes.fetch_sub(m_bytes, std::memory_order_relaxed);
+    }
+  }
+  // The image's FOUses edge queues this payload before the telemetry payload.
+  // No frame handles are copied or released by the garbage collector.
+  AllocationTelemetry *m_telemetry;
+  uint64_t m_bytes;
 };
 class RegularImage final
     : public FONode<ImageAllocation, fon_type::swap, RegularImage>,
       public MatImageBase {
 public:
   RegularImage(FramedEngine &engine, ImageSources sources,
-               VkImageCreateInfo info,
-               std::shared_ptr<AllocationTelemetry> telemetry)
+               VkImageCreateInfo info, MatAllocationTelemetry telemetry)
       : FONode(engine, FOUses{sources.extent, sources.kind, sources.format,
-                              sources.layers, sources.mips}),
+                              sources.layers, sources.mips, telemetry}),
         MatImageBase(fon_type::swap), m_sources(std::move(sources)),
-        m_info(info), m_telemetry(std::move(telemetry)) {}
+        m_info(info), m_telemetry(std::move(telemetry)),
+        m_constructed(engine.getFIFCount(), false) {}
   FOReconstructible &node() override { return *this; }
   VkImage image(FrameID id) const override { return get(id); }
   VkImage useImage(const Frame &frame) override { return use(frame); }
@@ -114,11 +123,12 @@ public:
     m_info = resolveInfo(m_info, m_sources);
     validateDevice(engine.context().device(), m_info);
     vkw::AllocationCreateInfo allocation{.usage = VMA_MEMORY_USAGE_GPU_ONLY};
-    updateInfo(*m_telemetry, m_info);
-    bool replacement = m_constructed.contains(frame);
+    auto &telemetry = *m_telemetry->get();
+    updateInfo(telemetry, m_info);
+    bool replacement = m_constructed[frame];
     ImageAllocation result(engine.context().getDeviceAllocator(), allocation,
-                           m_info, m_telemetry, replacement);
-    m_constructed.insert(frame);
+                           m_info, telemetry, replacement);
+    m_constructed[frame] = true;
     return result;
   }
   void onUseAction(const Frame &, ImageAllocation &) {}
@@ -126,8 +136,8 @@ public:
 private:
   ImageSources m_sources;
   VkImageCreateInfo m_info;
-  std::shared_ptr<AllocationTelemetry> m_telemetry;
-  std::set<FrameID> m_constructed;
+  MatAllocationTelemetry m_telemetry;
+  boost::container::small_vector<bool, 2> m_constructed;
 };
 void intrusive_ptr_add_ref(RegularImage *image) {
   intrusive_ptr_add_ref(static_cast<FONodeBase *>(image));
@@ -141,10 +151,10 @@ class PresentedImage final
       public MatImageBase {
 public:
   PresentedImage(GraphicsEngine &engine, ImageSources sources,
-                 VkImageCreateInfo info,
-                 std::shared_ptr<AllocationTelemetry> telemetry)
-      : FONode(engine, FOUses{engine.swapchain(), sources.extent, sources.kind,
-                              sources.format, sources.layers, sources.mips}),
+                 VkImageCreateInfo info, MatAllocationTelemetry telemetry)
+      : FONode(engine,
+               FOUses{engine.swapchain(), sources.extent, sources.kind,
+                      sources.format, sources.layers, sources.mips, telemetry}),
         MatImageBase(fon_type::ext), m_sources(std::move(sources)),
         m_info(info), m_telemetry(std::move(telemetry)) {
     if (!engine.swapchain())
@@ -182,7 +192,7 @@ public:
           MaterializationError::Code::invalidDynamicValue,
           "presented image metadata/usage does not match the actual swapchain");
     m_info = actual;
-    updateInfo(*m_telemetry, m_info);
+    updateInfo(*m_telemetry->get(), m_info);
     for (auto &image : swapchain.images())
       objects.push_back(image.operator VkImage());
   }
@@ -190,7 +200,7 @@ public:
 private:
   ImageSources m_sources;
   VkImageCreateInfo m_info;
-  std::shared_ptr<AllocationTelemetry> m_telemetry;
+  MatAllocationTelemetry m_telemetry;
 };
 void intrusive_ptr_add_ref(PresentedImage *image) {
   intrusive_ptr_add_ref(static_cast<FONodeBase *>(image));
@@ -327,7 +337,7 @@ void intrusive_ptr_release(PresentedView *view) {
 } // namespace
 MatImage createImage(GraphicsEngine &engine, ImageSources sources,
                      const VkImageCreateInfo &info, bool presented,
-                     std::shared_ptr<AllocationTelemetry> telemetry) {
+                     MatAllocationTelemetry telemetry) {
   if (presented && !engine.swapchain())
     throw MaterializationError(MaterializationError::Code::unsupportedExecution,
                                "presentation requires a swapchain");

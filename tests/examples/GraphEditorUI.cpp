@@ -1341,7 +1341,7 @@ TEST_F(GraphEditorUIFrame, SourceFilesRoundTripUnappliedDraftEdits) {
   EXPECT_TRUE(mlir::succeeded(imported.commit()));
   EXPECT_THROW(
       exportGraphSource(files.directory / "missing" / "graph.mlir", *draft),
-      std::runtime_error);
+      GraphSourceError);
 }
 TEST_F(GraphEditorUIFrame, InvalidExportPreservesExistingFile) {
   GraphSourceFiles files;
@@ -1350,7 +1350,7 @@ TEST_F(GraphEditorUIFrame, InvalidExportPreservesExistingFile) {
   draft->disconnect(find("imvk.make_image"), 0);
   mlir::ScopedDiagnosticHandler handler(
       &context, [](mlir::Diagnostic &) { return mlir::success(); });
-  EXPECT_THROW(exportGraphSource(file, *draft), std::runtime_error);
+  EXPECT_THROW(exportGraphSource(file, *draft), GraphSourceError);
   std::ifstream input(file);
   std::string contents{std::istreambuf_iterator<char>(input), {}};
   EXPECT_EQ(contents, "original contents");
@@ -1363,12 +1363,12 @@ TEST_F(GraphEditorUIFrame, InvalidImportPreservesCurrentDraft) {
       &context, [](mlir::Diagnostic &) { return mlir::success(); });
   for (auto contents : {"not MLIR", "module {}"}) {
     std::ofstream(file) << contents;
-    EXPECT_THROW(*draft = importGraphSource(file, context), std::exception);
+    EXPECT_THROW(*draft = importGraphSource(file, context), GraphSourceError);
     EXPECT_EQ(draft->nodes().size(), count);
     EXPECT_TRUE(mlir::succeeded(draft->commit()));
   }
   EXPECT_THROW(importGraphSource(files.directory / "missing.mlir", context),
-               std::runtime_error);
+               GraphSourceError);
 }
 TEST_F(GraphEditorUIFrame, CompiledPinsUseSemanticLabelsIconsAndOppositeEdges) {
   using DebugAccess = GraphDebugUITestAccess;

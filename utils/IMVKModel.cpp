@@ -1114,17 +1114,10 @@ struct GLTFModel::Materialized::Impl {
                  "texture references an invalid image index");
     const auto encoded =
         imageBytes(model, model.images[texture.source], source.m_sourcePath);
-    try {
-      auto uploaded = Texture(
-          engine, Texture::loadEncoded(engine, copyEngine, encoded, format));
-      textureCache.emplace(key, uploaded);
-      return uploaded;
-    } catch (const std::runtime_error &error) {
-      std::stringstream ss;
-      ss << "could not upload texture " << textureIndex << " (image "
-         << texture.source << "): " << error.what();
-      modelError(source.m_sourcePath, ss.str());
-    }
+    auto uploaded = Texture(
+        engine, Texture::loadEncoded(engine, copyEngine, encoded, format));
+    textureCache.emplace(key, uploaded);
+    return uploaded;
   }
 
   StageSet<GeometryStage> geometry;

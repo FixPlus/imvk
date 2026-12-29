@@ -62,14 +62,13 @@ inline auto rawR32Regions(const VkImageCreateInfo &info) {
   return regions;
 }
 inline void registerUpload(graph::WorkloadRegistry &registry,
-                           llvm::StringRef name,
-                           std::shared_ptr<HostWords> buffer,
+                           llvm::StringRef name, HostWords &buffer,
                            bool anyNumeric = false) {
   registry.setCommand(
       name, uploadContract(anyNumeric),
-      [buffer = std::move(buffer)](
-          const graph::MaterializationEnvironment &environment,
-          std::span<const graph::MatImage> images) -> graph::MatNode {
+      [buffer =
+           &buffer](const graph::MaterializationEnvironment &environment,
+                    std::span<const graph::MatImage> images) -> graph::MatNode {
         auto image = images.front();
         auto *env = &static_cast<const GraphTestEnvironment &>(environment);
         return [image, buffer, env](vkw::BufferRecorder &recorder,
@@ -85,14 +84,13 @@ inline void registerUpload(graph::WorkloadRegistry &registry,
       });
 }
 inline void registerReadback(graph::WorkloadRegistry &registry,
-                             llvm::StringRef name,
-                             std::shared_ptr<HostWords> buffer,
+                             llvm::StringRef name, HostWords &buffer,
                              ir::WorkloadContract contract) {
   registry.setCommand(
       name, contract,
-      [buffer = std::move(buffer)](
-          const graph::MaterializationEnvironment &environment,
-          std::span<const graph::MatImage> images) -> graph::MatNode {
+      [buffer =
+           &buffer](const graph::MaterializationEnvironment &environment,
+                    std::span<const graph::MatImage> images) -> graph::MatNode {
         auto image = images.front();
         auto *env = &static_cast<const GraphTestEnvironment &>(environment);
         return [image, buffer, env](vkw::BufferRecorder &recorder,
@@ -118,11 +116,9 @@ inline void registerReadback(graph::WorkloadRegistry &registry,
       });
 }
 inline void registerDownload(graph::WorkloadRegistry &registry,
-                             llvm::StringRef name,
-                             std::shared_ptr<HostWords> buffer,
+                             llvm::StringRef name, HostWords &buffer,
                              bool anyNumeric = false) {
-  registerReadback(registry, name, std::move(buffer),
-                   downloadContract(anyNumeric));
+  registerReadback(registry, name, buffer, downloadContract(anyNumeric));
 }
 inline mlir::Value moduleImage(ir::GraphBuilder &graph, uint32_t width,
                                uint32_t height, uint32_t mips = 1) {

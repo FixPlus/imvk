@@ -20,6 +20,11 @@
 namespace ed = ax::NodeEditor;
 namespace imvk::utils {
 namespace {
+class EditorError : public graph::MaterializationError {
+public:
+  explicit EditorError(std::string message)
+      : MaterializationError(Code::invalidWorkflow, std::move(message)) {}
+};
 using ir::editor::DraftPin;
 using ir::editor::EditorID;
 struct EditorDeleter {
@@ -45,16 +50,15 @@ ir::ExternOp declaration(mlir::ModuleOp module, llvm::StringRef name,
     auto current = ir::readContract(existing);
     if (mlir::succeeded(current) && *current == contract)
       return existing;
-    throw std::runtime_error("incompatible editor workload declaration: @" +
-                             name.str());
+    throw EditorError("incompatible editor workload declaration: @" +
+                      name.str());
   }
   if (module.lookupSymbol(name))
-    throw std::runtime_error("editor workload name is already in use: @" +
-                             name.str());
+    throw EditorError("editor workload name is already in use: @" + name.str());
   ir::GraphBuilder prototype(*module.getContext());
   auto created = prototype.declareWorkload(name, contract);
   if (mlir::failed(created))
-    throw std::runtime_error("invalid editor workload: @" + name.str());
+    throw EditorError("invalid editor workload: @" + name.str());
   auto *copy = (*created)->clone();
   module.getBody()->push_front(copy);
   return mlir::cast<ir::ExternOp>(copy);
@@ -63,7 +67,7 @@ mlir::Operation *call(mlir::OpBuilder &builder, mlir::Location location,
                       ir::ExternOp external, mlir::ValueRange operands) {
   auto contract = ir::readContract(external);
   if (mlir::failed(contract))
-    throw std::runtime_error("invalid editor workload contract");
+    throw EditorError("invalid editor workload contract");
   llvm::StringRef operation;
   switch (contract->kind) {
   case ir::WorkloadKind::host:
@@ -146,7 +150,7 @@ struct GraphEditor::Impl {
     registry.setCommand("editor.validation.failure", {},
                         [](const auto &, auto) -> graph::MatNode {
                           return [](auto &, const auto &) {
-                            throw std::runtime_error(
+                            throw EditorError(
                                 "editor validation callback failure");
                           };
                         });
@@ -170,7 +174,7 @@ struct GraphEditor::Impl {
     }
     prepare();
     if (!candidate)
-      throw std::runtime_error(diagnostics);
+      throw EditorError(diagnostics);
   }
   void injectGui(mlir::ModuleOp module, bool allowInjectedFailure = true) {
     auto entry = module.lookupSymbol<mlir::func::FuncOp>(draft.entryName());
@@ -232,7 +236,7 @@ struct GraphEditor::Impl {
                                 builder.getStringAttr(name)),
            builder.getNamedAttr("imvk.presented", builder.getUnitAttr())});
       if (mlir::failed(entry.insertResult(index, shown.getType(), attrs)))
-        throw std::runtime_error("could not append the editor display result");
+        throw EditorError("could not append the editor display result");
       returned->insertOperands(returned.getNumOperands(), shown.getResult());
     }
   }
@@ -309,14 +313,11 @@ struct GraphEditor::Impl {
       injectFailure = false;
       debugUI.status =
           "Compiled and materialized; awaiting first successful recording.";
-    } catch (const std::exception &error) {
+    } catch (const graph::MaterializationError &error) {
       diagnostics += error.what();
-      auto *typed = dynamic_cast<const graph::MaterializationError *>(&error);
       GraphDiagnostic diagnostic{phase, error.what(), ""};
-      if (typed) {
-        diagnostic.source = typed->sourceNode();
-        diagnostic.operation = typed->operation();
-      }
+      diagnostic.source = error.sourceNode();
+      diagnostic.operation = error.operation();
       debugUI.addDiagnostic(std::move(diagnostic));
       debugUI.status = phase + " failed; previous graph remains active.";
       environment.engine().setSwapchainUsage(savedUsage);
@@ -335,14 +336,11 @@ struct GraphEditor::Impl {
       try {
         candidate->setProfilingEnabled(debugUI.profiling);
         candidate->run(commands, frame);
-      } catch (const std::exception &error) {
+      } catch (const graph::MaterializationError &error) {
         debugUI.recordRuntime(candidate->statistics());
         GraphDiagnostic diagnostic{"First recording", error.what(), ""};
-        if (auto *typed =
-                dynamic_cast<const graph::MaterializationError *>(&error)) {
-          diagnostic.source = typed->sourceNode();
-          diagnostic.operation = typed->operation();
-        }
+        diagnostic.source = error.sourceNode();
+        diagnostic.operation = error.operation();
         debugUI.addDiagnostic(std::move(diagnostic));
         debugUI.status =
             "Candidate recording failed; previous graph remains active.";
@@ -376,12 +374,11 @@ struct GraphEditor::Impl {
       try {
         active->run(commands, frame);
         debugUI.recordRuntime(active->statistics());
-      } catch (const std::exception &error) {
+      } catch (const graph::MaterializationError &error) {
         debugUI.recordRuntime(active->statistics());
         GraphDiagnostic diagnostic{"Recording", error.what(), ""};
-        if (auto *typed =
-                dynamic_cast<const graph::MaterializationError *>(&error))
-          diagnostic.source = typed->sourceNode();
+        diagnostic.source = error.sourceNode();
+        diagnostic.operation = error.operation();
         debugUI.addDiagnostic(std::move(diagnostic));
         diagnostics = error.what();
         debugUI.status =
@@ -425,7 +422,7 @@ struct GraphEditor::Impl {
       } else
         exportGraphSource(path, draft);
       sourceFile = std::move(path);
-    } catch (const std::exception &error) {
+    } catch (const GraphSourceError &error) {
       fileError = std::string(error.what()) + "\n" + messages;
     }
   }
@@ -506,12 +503,12 @@ struct GraphEditor::Impl {
           changed();
           return;
         }
-      throw std::runtime_error(
+      throw EditorError(
           "editor acceptance requires a connected fixed-arity input");
     }
     if (step == 1) {
       if (diagnostics.empty() || !active)
-        throw std::runtime_error(
+        throw EditorError(
             "disconnected edit did not preserve the active runtime");
       draft.connect(validationDisconnected->first, 0,
                     validationDisconnected->second);
@@ -523,7 +520,7 @@ struct GraphEditor::Impl {
       if (validationFailures != 1 || !active ||
           diagnostics.find("editor validation callback failure") ==
               std::string::npos)
-        throw std::runtime_error(
+        throw EditorError(
             "failed candidate recording did not preserve the active runtime");
       showOriginal = true;
       requested = true;
@@ -532,8 +529,7 @@ struct GraphEditor::Impl {
       requested = true;
     } else if (step == 5) {
       if (!validationSceneContract)
-        throw std::runtime_error(
-            "editor acceptance requires an available scene");
+        throw EditorError("editor acceptance requires an available scene");
       for (const auto &node : draft.nodes()) {
         if (!node.is<ir::RenderPassOp>())
           continue;
@@ -547,8 +543,7 @@ struct GraphEditor::Impl {
                                                   *validationSceneContract);
         if (mlir::failed(external) ||
             mlir::failed(draft.addDeclaration(*external)))
-          throw std::runtime_error(
-              "editor acceptance scene declaration failed");
+          throw EditorError("editor acceptance scene declaration failed");
         validationScene = std::pair{node.id, original};
         draft.find(node.id)->attributes.set(
             "callee", mlir::FlatSymbolRefAttr::get(draft.context(),
@@ -557,12 +552,11 @@ struct GraphEditor::Impl {
         requested = true;
         return;
       }
-      throw std::runtime_error(
-          "editor acceptance could not find a compatible scene");
+      throw EditorError("editor acceptance could not find a compatible scene");
     } else if (step == 6) {
       if (!validationScene || validationPromotions < 5 ||
           finalText.find("@editor.validation.scene") == std::string::npos)
-        throw std::runtime_error(
+        throw EditorError(
             "compatible scene selection did not reach the active plan");
       draft.find(validationScene->first)
           ->attributes.set("callee", validationScene->second);
@@ -570,8 +564,7 @@ struct GraphEditor::Impl {
       requested = true;
     } else if (step == 7 && (validationPromotions < 6 ||
                              validationFailures != 1 || !diagnostics.empty())) {
-      throw std::runtime_error(
-          "editor acceptance did not promote all valid plans");
+      throw EditorError("editor acceptance did not promote all valid plans");
     } else if (step == 7) {
       const auto &color = active->image("color")->info();
       const auto &texture = active->image("texture")->info();
@@ -581,14 +574,14 @@ struct GraphEditor::Impl {
           color.extent.width != surface.extent.width ||
           color.extent.height != surface.extent.height ||
           texture.format != VK_FORMAT_R8G8B8A8_UNORM)
-        throw std::runtime_error(
+        throw EditorError(
             "named default graph outputs do not match their runtime metadata");
       prepareRecovery();
       activeFailed = true;
       requested = true;
     } else if (step == 8 && (validationRecoveryFrames != 1 || activeFailed ||
                              candidate || validationPromotions < 7)) {
-      throw std::runtime_error(
+      throw EditorError(
           "editor recovery view did not reapply the source graph");
     }
   }

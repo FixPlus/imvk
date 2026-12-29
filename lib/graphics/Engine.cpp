@@ -37,6 +37,12 @@ GraphicsEngine::GraphicsEngine(Context &context,
     for (unsigned i = 0; i < getFIFCount(); ++i)
       m_swapchainInitialization.push_back(
           std::make_unique<SwapchainInitialization>(*this));
+    m_swapchainFactory->setRecreateCallback(
+        [](void *context) {
+          static_cast<GraphicsEngine *>(context)->m_needToRecreateSwapchain =
+              true;
+        },
+        this);
   }
 }
 
@@ -91,7 +97,7 @@ GraphicsEngine::m_prepareSwapchainImage(const Frame &frame) {
     barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex =
         VK_QUEUE_FAMILY_IGNORED;
     const auto &image = swapchain.images()[index];
-    barrier.image = image;
+    barrier.image = image.operator VkImage();
     barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0,
                                 image.fullInfo().arrayLayers};
     auto transfer = recorder.beginTransferPass();
@@ -120,8 +126,10 @@ bool GraphicsEngine::m_surface_minimized() {
 }
 
 GraphicsEngine::~GraphicsEngine() {
-  if (m_swapchainFactory)
+  if (m_swapchainFactory) {
+    m_swapchainFactory->setRecreateCallback(nullptr);
     flush();
+  }
 }
 
 void GraphicsEngine::postSubmit(const Frame &frame) {

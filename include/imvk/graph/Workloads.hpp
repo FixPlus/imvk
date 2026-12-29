@@ -45,6 +45,9 @@ public:
 
 class MatScene {
 public:
+  // Objects can be rebuilt/released before submitted GPU work completes.
+  // Own GPU resources via frame nodes and mark their use while recording;
+  // keep external resources alive through completion.
   virtual void onDraw(vkw::RenderPassRecorder &commands,
                       const Frame &frame) = 0;
   virtual ~MatScene() = default;
@@ -127,12 +130,6 @@ public:
     ir::WorkloadContract contract;
     Factory factory;
   };
-  using Resolved = std::shared_ptr<const Record>;
-  using Snapshot = std::unordered_map<std::string, Resolved>;
-
-  // Replacement changes subsequent snapshots. Existing materializations retain
-  // their immutable records and owned callback captures. Borrowed captures keep
-  // their ordinary caller lifetime; command factory spans are call-local.
   void set(llvm::StringRef name, ir::WorkloadContract contract,
            Factory factory);
   void setHostInteger(llvm::StringRef name, HostInteger callback);
@@ -145,12 +142,15 @@ public:
                   ComputeFactory factory);
   void setCommand(llvm::StringRef name, ir::WorkloadContract contract,
                   CommandFactory factory);
-  mlir::FailureOr<Resolved> resolve(ir::ExternOp declaration,
-                                    mlir::Operation *call = nullptr) const;
-  mlir::FailureOr<Snapshot> snapshot(mlir::func::FuncOp entry) const;
+
+  // Resolves the call's declaration and checks the registered contract.
+  // Returns an owned copy, independent of later registry replacement.
+  // Borrowed callback captures keep their ordinary caller lifetime.
+  mlir::FailureOr<Record> resolve(mlir::Operation &call) const;
 
 private:
-  Snapshot m_records;
+  std::unordered_map<std::string, Record> m_records;
 };
+
 } // namespace imvk::graph
 #include "imvk/graph/IR/detail/MLIRHeadersEnd.inc"
