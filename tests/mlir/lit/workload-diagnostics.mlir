@@ -9,8 +9,8 @@ module {
 
 // -----
 module {
-  // expected-error @+1 {{host workloads require () -> i64 or format}}
-  imvk.extern @bad : () -> i32 {kind = "host", bindings = [], result_bindings = array<i32>}
+  // expected-error @+1 {{unsupported host value type}}
+  imvk.extern @bad : () -> f32 {kind = "host", bindings = [], result_bindings = array<i32>}
 }
 
 // -----

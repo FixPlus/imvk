@@ -375,7 +375,7 @@ TEST(EditorDraft, NewNamedWorkloadsOwnTheirDeclarationAndKeepFullContracts) {
   ir::GraphBuilder conflicting(context);
   auto declaration = conflicting.declareWorkload(
       "new.command",
-      {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+      {ir::WorkloadKind::host, {ir::HostValueKind::integer}, {}, {}});
   ASSERT_TRUE(mlir::succeeded(declaration));
   mlir::ScopedDiagnosticHandler handler(
       &context, [](mlir::Diagnostic &) { return mlir::success(); });

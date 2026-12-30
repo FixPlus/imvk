@@ -160,9 +160,27 @@ std::string pinLabel(llvm::StringRef operation, bool output, unsigned index,
     return name;
   };
   if (contract) {
-    if (output && contract->hostResult)
-      return *contract->hostResult == ir::HostResultKind::format ? "Format"
-                                                                 : "Value";
+    if (contract->kind == ir::WorkloadKind::host) {
+      const auto &types = output ? contract->hostResults : contract->hostInputs;
+      if (index >= types.size())
+        return fallback();
+      std::string label;
+      switch (types[index]) {
+      case ir::HostValueKind::integer:
+        label = "Value";
+        break;
+      case ir::HostValueKind::format:
+        label = "Format";
+        break;
+      case ir::HostValueKind::imageKind:
+        label = "Image kind";
+        break;
+      case ir::HostValueKind::extent:
+        label = "Extent";
+        break;
+      }
+      return types.size() > 1 ? label + " " + std::to_string(index) : label;
+    }
     size_t binding = index;
     if (output) {
       if (index >= contract->resultBindings.size() ||

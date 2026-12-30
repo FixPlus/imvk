@@ -61,7 +61,8 @@ TEST(Metadata, IndependentStaticAndSymbolicFields) {
   mlir::MLIRContext context;
   GraphBuilder graph(context);
   auto declaration = graph.declareWorkload(
-      "format.source", {WorkloadKind::host, HostResultKind::format, {}, {}});
+      "format.source",
+      {WorkloadKind::host, {ir::HostValueKind::format}, {}, {}});
   auto format = graph.call(*declaration)->front();
   auto image = graph.makeImage(graph.halfExtent(graph.screenExtent()), format,
                                graph.integer(2), graph.integer(1));

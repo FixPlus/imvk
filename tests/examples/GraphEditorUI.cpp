@@ -134,7 +134,7 @@ protected:
     source.cloneImage(image);
     ASSERT_TRUE(mlir::succeeded(source.setOutputs({{"color", image, true}})));
     ir::WorkloadContract contract{
-        ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}};
+        ir::WorkloadKind::host, {ir::HostValueKind::format}, {}, {}};
     choices.emplace("host.alpha", contract);
     choices.emplace("host.beta", contract);
     choices.emplace("host.incompatible", ir::WorkloadContract{});

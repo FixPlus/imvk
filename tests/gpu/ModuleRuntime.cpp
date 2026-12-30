@@ -1,4 +1,5 @@
 #include "ModuleRuntime.hpp"
+#include "../HostWorkloads.hpp"
 #include "../Test.hpp"
 #include "ComputeShaders.hpp"
 #include "Fixture.hpp"
@@ -19,12 +20,12 @@ TEST_F(VulkanTest, MlirHostObjectsAreMaterializedPerCallAndOwnedByRuntime) {
   mlir::MLIRContext context;
   std::vector<unsigned> order;
   unsigned factories = 0, destroyed = 0;
-  struct Host final : graph::MatHostContext<uint64_t> {
+  struct Host final : graph::SingleResultHost<uint64_t> {
     Host(GraphicsEngine &engine, std::vector<unsigned> &order, unsigned id,
          unsigned &destroyed)
         : engine(engine), order(order), id(id), destroyed(destroyed) {}
     ~Host() override { ++destroyed; }
-    uint64_t onHost(const Frame &frame) override {
+    uint64_t evaluate(const Frame &frame) override {
       EXPECT_EQ(&frame.engine(), &engine);
       order.push_back(100 * id + ++calls);
       return calls;
@@ -34,7 +35,7 @@ TEST_F(VulkanTest, MlirHostObjectsAreMaterializedPerCallAndOwnedByRuntime) {
     unsigned id, calls = 0;
     unsigned &destroyed;
   };
-  graph::HostContext<uint64_t> host;
+  graph::HostContext host = graph::singleHost<uint64_t>();
   host.materialize = [&](const auto &env, const auto &) {
     EXPECT_EQ(&env, &environment);
     return std::make_unique<Host>(env.engine(), order, ++factories, destroyed);
@@ -96,9 +97,9 @@ TEST_F(VulkanTest, MlirHostAdaptersRetainIndependentOwnedCallbacks) {
                          });
   ir::GraphBuilder source(context);
   auto integer = source.declareWorkload(
-      "integer", graph::hostContract(graph::HostContext<uint64_t>{}));
+      "integer", graph::hostContract(graph::singleHost<uint64_t>()));
   auto format = source.declareWorkload(
-      "format", graph::hostContract(graph::HostContext<VkFormat>{}));
+      "format", graph::hostContract(graph::singleHost<VkFormat>()));
   ASSERT_TRUE(mlir::succeeded(integer));
   ASSERT_TRUE(mlir::succeeded(format));
   for (unsigned i = 0; i != 2; ++i) {
@@ -126,21 +127,21 @@ TEST_F(VulkanTest,
   auto check = [&]<graph::HostResult T>(T value) {
     unsigned factories = 0, destroyed = 0, calls = 0;
     bool missing = true;
-    struct Host final : graph::MatHostContext<T> {
+    struct Host final : graph::SingleResultHost<T> {
       Host(T value, unsigned &destroyed, unsigned &calls)
           : value(value), destroyed(destroyed), calls(calls) {}
       ~Host() override { ++destroyed; }
-      T onHost(const Frame &) override {
+      T evaluate(const Frame &) override {
         ++calls;
         return value;
       }
       T value;
       unsigned &destroyed, &calls;
     };
-    graph::HostContext<T> host;
+    graph::HostContext host = graph::singleHost<T>();
     host.materialize =
         [&](const auto &,
-            const auto &) -> std::unique_ptr<graph::MatHostContext<T>> {
+            const auto &) -> std::unique_ptr<graph::SingleResultHost<T>> {
       if (++factories == 2 && missing)
         return {};
       return std::make_unique<Host>(value, destroyed, calls);
@@ -232,7 +233,7 @@ TEST_F(VulkanTest,
                       });
   ir::GraphBuilder source(context);
   auto declaration = source.declareWorkload(
-      "layers", {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+      "layers", {ir::WorkloadKind::host, {ir::HostValueKind::integer}, {}, {}});
   ASSERT_TRUE(mlir::succeeded(declaration));
   auto currentLayers = source.call(*declaration)->front();
   auto image =
@@ -314,7 +315,7 @@ TEST_F(VulkanTest, MlirForeignCallbackExceptionsPropagateAndAllowRecovery) {
         throw std::bad_alloc();
       };
       graph::WorkloadRegistry registry;
-      graph::HostContext<uint64_t> host;
+      graph::HostContext host = graph::singleHost<uint64_t>();
       host.materialize = [&](const auto &, const auto &) {
         if (phase == 1)
           maybeFail();
@@ -651,7 +652,7 @@ TEST_F(VulkanTest, MlirHostSourcesKeepOrderCountAndReconstructDynamicFormats) {
   uint64_t count = 1;
   std::vector<std::string> order;
   unsigned countFactories = 0, formatFactories = 0;
-  graph::HostContext<uint64_t> countHost;
+  graph::HostContext countHost = graph::singleHost<uint64_t>();
   countHost.materialize = [&](const auto &, const auto &) {
     ++countFactories;
     return std::make_unique<TestHostContext<uint64_t>>(
@@ -660,7 +661,7 @@ TEST_F(VulkanTest, MlirHostSourcesKeepOrderCountAndReconstructDynamicFormats) {
           return count;
         });
   };
-  graph::HostContext<VkFormat> formatHost;
+  graph::HostContext formatHost = graph::singleHost<VkFormat>();
   formatHost.materialize = [&](const auto &, const auto &) {
     ++formatFactories;
     return std::make_unique<TestHostContext<VkFormat>>(
@@ -790,7 +791,7 @@ TEST_F(VulkanTest, MlirDynamicCopyMismatchCancelsAndRecovers) {
   registerDownload(registry, "readback", *output, true);
   ir::GraphBuilder source(context);
   auto declaration = source.declareWorkload(
-      "format", {ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}});
+      "format", {ir::WorkloadKind::host, {ir::HostValueKind::format}, {}, {}});
   ASSERT_TRUE(mlir::succeeded(declaration));
   auto format = source.call(*declaration)->front();
   auto image = commandImage(source, "upload", uploadContract(),
@@ -846,7 +847,7 @@ TEST_F(VulkanTest, MlirDynamicImageLimitsFailWithoutRematerializingWorkloads) {
                       });
   ir::GraphBuilder source(context);
   auto declaration = source.declareWorkload(
-      "layers", {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+      "layers", {ir::WorkloadKind::host, {ir::HostValueKind::integer}, {}, {}});
   ASSERT_TRUE(mlir::succeeded(declaration));
   auto currentLayers = source.call(*declaration)->front();
   auto image =
@@ -911,6 +912,133 @@ TEST_F(VulkanTest, MlirPreservationCopiesCoverAllArrayLayersAndMips) {
   newOutput->invalidate();
   EXPECT_TRUE(std::ranges::equal(initial->mapped(), oldOutput->mapped()));
   EXPECT_TRUE(std::ranges::equal(changed->mapped(), newOutput->mapped()));
+}
+
+TEST_F(VulkanTest, MlirHostEmptySignaturesExecuteEveryRun) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  unsigned calls = 0, factories = 0;
+  graph::HostContext empty;
+  empty.materialize = [&](const auto &, const auto &info) {
+    EXPECT_TRUE(info.inputs.empty());
+    EXPECT_TRUE(info.results.empty());
+    ++factories;
+    return std::make_unique<TestHostBatchContext>(
+        [&](const Frame &, auto results) {
+          EXPECT_TRUE(results.empty());
+          ++calls;
+        });
+  };
+  graph::WorkloadRegistry registry;
+  registry.setHost("empty", empty);
+  auto declaration =
+      source.declareWorkload("empty", graph::hostContract(empty));
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(source.call(*declaration)));
+  ASSERT_TRUE(mlir::succeeded(source.call(*declaration)));
+  auto runtime =
+      graph::materializeGraph(environment, source.module(), registry);
+  executeGraph(engine, environment, *runtime);
+  executeGraph(engine, environment, *runtime);
+  EXPECT_EQ(factories, 2u);
+  EXPECT_EQ(calls, 4u);
+}
+
+TEST_F(VulkanTest, MlirHostMixedSignaturesChainAndValidateEveryResult) {
+  GraphicsEngine engine(state->context, {});
+  GraphTestEnvironment environment(engine);
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  using K = ir::HostValueKind;
+  struct Host final : graph::MatHostContext {
+    std::vector<graph::MatHostInput> inputs;
+    unsigned &mode;
+    unsigned &calls;
+    Host(const graph::HostContext::RuntimeInfo &info, unsigned &mode,
+         unsigned &calls)
+        : inputs(info.inputs.begin(), info.inputs.end()), mode(mode),
+          calls(calls) {}
+    void onHost(const Frame &frame,
+                std::span<graph::HostValue> results) override {
+      ++calls;
+      if (mode == 4)
+        throw 42;
+      if (results.empty()) {
+        EXPECT_EQ(std::get<graph::MatCount>(inputs[0])->use(frame),
+                  uint64_t{3});
+        EXPECT_EQ(std::get<graph::MatFormat>(inputs[1])->use(frame),
+                  VK_FORMAT_R32_UINT);
+        EXPECT_EQ(std::get<graph::MatExtents>(inputs[2])->use(frame).width, 8u);
+        EXPECT_EQ(std::get<graph::MatKind>(inputs[3])->use(frame), 2u);
+        return;
+      }
+      EXPECT_EQ(inputs.size(), 8u);
+      results[0] =
+          mode ? uint64_t{9} : std::get<graph::MatCount>(inputs[0])->use(frame);
+      if (mode != 1)
+        results[1] =
+            mode == 2
+                ? graph::HostValue(uint32_t{0})
+                : graph::HostValue(
+                      mode == 3
+                          ? VK_FORMAT_UNDEFINED
+                          : std::get<graph::MatFormat>(inputs[1])->use(frame));
+      results[2] = std::get<graph::MatExtents>(inputs[2])->use(frame);
+      results[3] = std::get<graph::MatKind>(inputs[3])->use(frame);
+    }
+  };
+  unsigned mode = 0, calls = 0, factories = 0;
+  graph::HostContext producer{{K::integer, K::format, K::extent, K::imageKind},
+                              {K::integer, K::format, K::extent, K::imageKind,
+                               K::integer, K::format, K::extent, K::imageKind},
+                              {}};
+  graph::MatCount observed;
+  producer.materialize = [&](const auto &, const auto &info) {
+    if (info.results.empty())
+      observed = std::get<graph::MatCount>(info.inputs[0]);
+    ++factories;
+    return std::make_unique<Host>(info, mode, calls);
+  };
+  graph::HostContext consumer{{}, producer.results, producer.materialize};
+  graph::WorkloadRegistry registry;
+  registry.setHost("produce", producer);
+  registry.setHost("consume", consumer);
+  auto declaration =
+      source.declareWorkload("produce", graph::hostContract(producer));
+  auto sink = source.declareWorkload("consume", graph::hostContract(consumer));
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  ASSERT_TRUE(mlir::succeeded(sink));
+  auto extent = source.extent({8, 8, 1});
+  llvm::SmallVector<mlir::Value> inputs{source.integer(3),
+                                        source.format(VK_FORMAT_R32_UINT),
+                                        extent.components, extent.kind};
+  auto repeated = inputs;
+  inputs.append(repeated.begin(), repeated.end());
+  auto values = source.call(*declaration, inputs);
+  ASSERT_TRUE(mlir::succeeded(values));
+  ASSERT_TRUE(mlir::succeeded(source.call(*sink, *values)));
+  auto runtime =
+      graph::materializeGraph(environment, source.module(), registry);
+  EXPECT_EQ(factories, 2u);
+  executeGraph(engine, environment, *runtime);
+  for (mode = 1; mode != 4; ++mode) {
+    EXPECT_THROW(executeGraph(engine, environment, *runtime),
+                 graph::RuntimeError);
+    EXPECT_EQ(observed->get(), uint64_t{3});
+  }
+  mode = 4;
+  try {
+    executeGraph(engine, environment, *runtime);
+    FAIL();
+  } catch (int value) {
+    EXPECT_EQ(value, 42);
+  }
+  mode = 0;
+  executeGraph(engine, environment, *runtime);
+  EXPECT_EQ(calls, 8u);
+  EXPECT_EQ(factories, 2u);
 }
 } // namespace imvk::test
 

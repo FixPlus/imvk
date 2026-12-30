@@ -194,9 +194,11 @@ basicModule(mlir::MLIRContext &context, const imvk::graph::Scene &mainScene,
       "scene.Offscreen", imvk::graph::sceneContract(offscreenScene));
   auto compute = graph.declareWorkload(
       "compute.channel_shuffle", imvk::graph::computeContract(channelShuffle));
-  auto surfaceFormat = graph.declareWorkload(
-      "surface.format",
-      {imvk::ir::WorkloadKind::host, imvk::ir::HostResultKind::format, {}, {}});
+  auto surfaceFormat = graph.declareWorkload("surface.format",
+                                             {imvk::ir::WorkloadKind::host,
+                                              {imvk::ir::HostValueKind::format},
+                                              {},
+                                              {}});
   if (mlir::failed(main) || mlir::failed(offscreen) || mlir::failed(compute) ||
       mlir::failed(surfaceFormat))
     throw std::runtime_error("default graph workload declarations failed");

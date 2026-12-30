@@ -176,15 +176,15 @@ public:
   virtual ~MatComputeContext() = default;
 };
 
-/// Result types supported by host workload contracts.
-template <typename T>
-concept HostResult = std::same_as<T, uint64_t> || std::same_as<T, VkFormat>;
+/// Values written into host result slots; monostate denotes an unwritten slot.
+using HostValue =
+    std::variant<std::monostate, uint64_t, VkFormat, uint32_t, VkExtent3D>;
+using MatHostInput = std::variant<MatCount, MatFormat, MatKind, MatExtents>;
 
-template <HostResult T> class MatHostContext {
+class MatHostContext {
 public:
-  // Evaluated once per host call during each run, in graph order. The runtime
-  // validates and publishes the result through its frame-object value node.
-  virtual T onHost(const Frame &frame) = 0;
+  // Result storage is borrowed for this invocation only. Write every slot.
+  virtual void onHost(const Frame &frame, std::span<HostValue> results) = 0;
   virtual ~MatHostContext() = default;
 };
 

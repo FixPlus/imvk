@@ -20,11 +20,11 @@
 namespace ed = ax::NodeEditor;
 namespace imvk::utils {
 namespace {
-class SurfaceFormatContext final : public graph::MatHostContext<VkFormat> {
+class SurfaceFormatContext final : public graph::MatHostContext {
 public:
   explicit SurfaceFormatContext(GraphicsEngine &engine) : m_engine(engine) {}
-  VkFormat onHost(const Frame &) override {
-    return m_engine.swapchain().get().images().front().fullInfo().format;
+  void onHost(const Frame &, std::span<graph::HostValue> results) override {
+    results[0] = m_engine.swapchain().get().images().front().fullInfo().format;
   }
 
 private:
@@ -147,7 +147,7 @@ struct GraphEditor::Impl {
     guiEmpty = GraphScene::get(gui, false);
     registry.setScene("scene.graph_gui", guiPreview);
     registry.setScene("scene.graph_gui_empty", guiEmpty);
-    graph::HostContext<VkFormat> surfaceFormat;
+    graph::HostContext surfaceFormat{{ir::HostValueKind::format}, {}, {}};
     surfaceFormat.materialize = [](const auto &env, const auto &) {
       return std::make_unique<SurfaceFormatContext>(env.engine());
     };
@@ -195,7 +195,7 @@ struct GraphEditor::Impl {
         graph::sceneContract(scene));
     auto formatSource = declaration(
         module, "surface.format",
-        {ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}});
+        {ir::WorkloadKind::host, {ir::HostValueKind::format}, {}, {}});
     mlir::OpBuilder builder(module.getContext());
     builder.setInsertionPoint(returned);
     auto location = returned.getLoc();

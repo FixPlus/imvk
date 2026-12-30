@@ -1,3 +1,4 @@
+#include "../HostWorkloads.hpp"
 #include "../Test.hpp"
 #include "Fixture.hpp"
 #include "ModuleRuntime.hpp"
@@ -53,19 +54,25 @@ TEST_F(VulkanTest, MlirWarmedRecordingDoesNotAllocateWithOrWithoutProfiling) {
   mlir::MLIRContext context;
   ir::GraphBuilder source(context);
   unsigned hostFactories = 0, hostCalls = 0;
-  graph::HostContext<uint64_t> host;
-  host.materialize = [&](const auto &, const auto &) {
+  graph::HostContext host{
+      {ir::HostValueKind::integer, ir::HostValueKind::integer},
+      {ir::HostValueKind::integer},
+      {}};
+  host.materialize = [&](const auto &, const auto &info) {
+    auto input = std::get<graph::MatCount>(info.inputs[0]);
     ++hostFactories;
-    return std::make_unique<TestHostContext<uint64_t>>(
-        [&hostCalls](const Frame &) {
+    return std::make_unique<TestHostBatchContext>(
+        [&hostCalls, input](const Frame &frame,
+                            std::span<graph::HostValue> results) {
           ++hostCalls;
-          return uint64_t{1};
+          results[0] = input->use(frame);
+          results[1] = uint64_t{2};
         });
   };
   auto declaration =
       source.declareWorkload("layers", graph::hostContract(host));
   ASSERT_TRUE(mlir::succeeded(declaration));
-  auto layers = source.call(*declaration);
+  auto layers = source.call(*declaration, source.integer(1));
   ASSERT_TRUE(mlir::succeeded(layers));
   // Metadata-only image use needs no Vulkan commands. This isolates imvk's
   // allocations from validation-layer bookkeeping for recorded commands.

@@ -113,7 +113,7 @@ TEST_F(VulkanTest, MlirWorkloadsMaterializeOnceAndRetainImageHandles) {
   unsigned factories = 0, calls = 0;
   ir::GraphBuilder source(context);
   auto declaration = source.declareWorkload(
-      "layers", {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+      "layers", {ir::WorkloadKind::host, {ir::HostValueKind::integer}, {}, {}});
   ASSERT_TRUE(mlir::succeeded(declaration));
   auto value = source.call(*declaration);
   ASSERT_TRUE(mlir::succeeded(value));

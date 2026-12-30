@@ -896,7 +896,7 @@ TEST(Storage, HostAndRuntimeSideEffectsBlockNonAdjacentBarrierMotion) {
         graph.barrier(a, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     if (host) {
       auto declaration = graph.declareWorkload(
-          "host", {WorkloadKind::host, HostResultKind::integer, {}, {}});
+          "host", {WorkloadKind::host, {ir::HostValueKind::integer}, {}, {}});
       ASSERT_TRUE(mlir::succeeded(declaration));
       ASSERT_TRUE(mlir::succeeded(graph.call(*declaration)));
     } else
