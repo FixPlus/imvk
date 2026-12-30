@@ -17,6 +17,16 @@ public:
     m_active.emplace(m_last + 1, State::recorded);
     return ++m_last;
   }
+  // Submission acceptance alone leaves an ordinal open. Close exactly once
+  // after recording, even when all accepted batches were already awaited.
+  void close(FrameID id, bool pending, bool submitted) {
+    if (pending)
+      submit(id);
+    else if (submitted)
+      complete(id);
+    else
+      cancel(id);
+  }
   void submit(FrameID id) { m_active.at(id) = State::submitted; }
   void complete(FrameID id) { finish(id, State::completed); }
   void cancel(FrameID id) { finish(id, State::cancelled); }

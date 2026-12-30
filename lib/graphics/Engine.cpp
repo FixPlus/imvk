@@ -46,15 +46,17 @@ GraphicsEngine::GraphicsEngine(Context &context,
   }
 }
 
-bool GraphicsEngine::m_aquireSwapchainImage(const Frame &frame) {
-  if (m_needToRecreateSwapchain && !m_surface_minimized()) {
-    flush();
-    m_swapchain->destroy(/* immediate*/ true);
-    m_swapchain->construct();
+void GraphicsEngine::m_recreateSwapchainIfNeeded() {
+  if (!m_swapchainFactory || !m_needToRecreateSwapchain ||
+      m_surface_minimized())
+    return;
+  flush();
+  m_swapchain->destroy(/* immediate */ true);
+  m_swapchain->construct();
+  m_needToRecreateSwapchain = false;
+}
 
-    m_needToRecreateSwapchain = false;
-    return false;
-  }
+bool GraphicsEngine::m_aquireSwapchainImage(const Frame &frame) {
   auto status =
       m_swapchain.get().acquireNextImage(m_presentComplete->use(frame),
                                          /* timeout in milliseconds*/ 1000);
@@ -63,12 +65,7 @@ bool GraphicsEngine::m_aquireSwapchainImage(const Frame &frame) {
     return false;
   }
   if (status == vkw::SwapChain::AcquireStatus::OUT_OF_DATE) {
-    flush();
-    if (!m_surface_minimized()) {
-      m_swapchain->destroy(/* immediate*/ true);
-      m_swapchain->construct();
-    }
-
+    m_needToRecreateSwapchain = true;
     return false;
   }
   // SUBOPTIMAL still acquires an image and signals the semaphore. Consume it
@@ -109,7 +106,7 @@ GraphicsEngine::m_prepareSwapchainImage(const Frame &frame) {
   initialize.addWaitCondition(acquired, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
   initialize.addCommands(initialization.commands);
   initialize.addSignalTo(initialization.ready);
-  queue().acquire().get().submit(initialize);
+  frame.submit(std::move(initialize));
   m_initializedSwapchainImages[index] = true;
   // The frame submission consumes this signal, even if its recorder throws.
   // Its fence also protects these per-frame initialization resources from

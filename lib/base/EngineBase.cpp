@@ -17,6 +17,8 @@ FramedEngine::FramedEngine(Context &ctx, const QueueCapsInfo &queueInfo,
 FramedEngine::~FramedEngine() { flush(); }
 
 void FramedEngine::flush() {
+  if (m_recording)
+    throw std::logic_error("flush() during frame recording is not allowed");
   FrameInfo::waitAll(m_frames);
   FrameID lastRetired = 0;
   for (auto &&info : m_frames) {
@@ -37,6 +39,7 @@ void FramedEngine::flush() {
 void FramedEngine::waitTill(FrameID ordinal) {
   m_progress.validateWait(ordinal);
   FrameInfo::waitAllTill(m_frames, ordinal);
+  publishRetirement();
 }
 
 FramedEngine::FrameInfo &FramedEngine::getNextFrame() {
@@ -49,6 +52,13 @@ FramedEngine::FrameInfo &FramedEngine::getNextFrame() {
     return lhs.get().frame().ordinal() < rhs.get().frame().ordinal();
   });
 
+  publishRetirement();
+  auto &ret = retired.front().get();
+  ret.record(m_progress.record());
+  return ret;
+}
+
+void FramedEngine::publishRetirement() {
   auto oldRetired = m_retiredPrivate;
   m_retiredPrivate = m_progress.completedPrefix();
   if (oldRetired != m_retiredPrivate) {
@@ -56,9 +66,44 @@ FramedEngine::FrameInfo &FramedEngine::getNextFrame() {
     if (gcWaiting && gcWaiting <= m_retiredPrivate)
       m_gc.retireFrame(m_retiredPrivate);
   }
-  auto &ret = retired.front().get();
-  ret.record(m_progress.record());
-  return ret;
+  if (!m_freeList.empty())
+    m_gc.trySubmit(m_freeList);
+}
+
+FramedEngine::FrameInfo &FramedEngine::activeFrame(const Frame &frame) {
+  if (!m_recording || &frame.engine() != this || frame.id() >= m_frames.size())
+    throw std::logic_error("frame is not active on this engine");
+  auto &info = m_frames[frame.id()];
+  if (&frame != &info.frame() || info.status() != FrameInfo::stat::recd)
+    throw std::logic_error("frame is not active on this engine");
+  return info;
+}
+FramedEngine::FrameInfo &
+FramedEngine::validateSubmission(const Frame &frame, SubmissionID submission) {
+  auto &info = activeFrame(frame);
+  if (submission.engine != this || submission.slot != frame.id() ||
+      submission.ordinal != frame.ordinal() ||
+      submission.index >= info.submissionCount())
+    throw std::logic_error("submission does not belong to this active frame");
+  return info;
+}
+SubmissionID FramedEngine::submit(const Frame &frame, vkw::SubmitInfo info) {
+  auto &active = activeFrame(frame);
+  auto index = submit(std::move(info), active, true);
+  return {this, frame.id(), frame.ordinal(), index};
+}
+bool FramedEngine::wait(const Frame &frame, SubmissionID submission,
+                        uint64_t timeoutNs) {
+  return validateSubmission(frame, submission)
+      .wait(submission.index, timeoutNs);
+}
+bool FramedEngine::isComplete(const Frame &frame, SubmissionID submission) {
+  return validateSubmission(frame, submission).isComplete(submission.index);
+}
+void FramedEngine::waitSubmitted(const Frame &frame) {
+  auto &info = activeFrame(frame);
+  if (info.submissionCount())
+    info.wait(info.submissionCount() - 1, UINT64_MAX);
 }
 
 void FramedEngine::GarbageCollector::gcLoop(std::stop_token token) {

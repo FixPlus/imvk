@@ -112,13 +112,63 @@ FOUses, whose handles remain owned by the node on the engine thread.
 ## Frames and replacement
 
 Frame `id()` selects a reusable in-flight slot; `ordinal()` identifies an issued
-frame. Latest submitted ordinals can be waited on. Completed frames need no new
-wait. An offscreen callback exception or empty submission cancels recording without
-waiting on an unsignaled fence. After swapchain acquisition, a recording
-exception discards failed command buffers, consumes the acquire semaphore with
-a recovery submission and presents before rethrowing. Its ordinary fence
-retirement keeps submitted resources owned. Waiting on an actively
-recording or future ordinal is an error.
+frame. A recording scope can submit multiple batches immediately with
+`frame.submit(info)`. Each returned `SubmissionID` is a borrowed completion token
+valid only inside that frame callback. `frame.wait(token, timeoutNs)` and
+`frame.isComplete(token)` observe its fence; `frame.waitSubmitted()` waits for
+all work accepted so far. A timeout returns false without establishing completion.
+Dropping tokens does not cancel or wait for work.
+
+Submission order alone imposes no execution or memory dependency; batches can
+overlap and complete out of order. See
+[`vkQueueSubmit`](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueueSubmit.html).
+The completion-prefix optimization relies specifically on the
+[fence signal scope](https://docs.vulkan.org/spec/latest/chapters/synchronization.html):
+a fence supplied to `vkQueueSubmit` or `vkQueueSubmit2` covers the call's batches
+and all earlier commands on that queue, as well as earlier semaphore/fence signals.
+Successfully waiting for or observing that fence therefore establishes completion
+of those earlier commands. This does not impose serial batch execution or supply
+resource memory dependencies. It does not cover unrelated queues or presentation.
+
+Waiting leaves the frame active and permits further submissions. Recording closes
+when the callback returns or throws. Closed frames are pending until completion of
+their accepted submissions is observed, or retire immediately if all were already
+awaited. Resource use and destruction remain tagged by frame ordinal, so an active frame never
+retires merely because its current batches completed. A missing optional final
+submission means no tail; earlier submissions remain owned. Exceptions abandon
+only unsubmitted work and propagate unchanged.
+
+The returned submission remains the final application batch. On presented engines,
+only that application batch may access swapchain images; early application batches
+use offscreen resources. This is an imvk contract: submit descriptions cannot be
+inspected to enforce their image usage. Internal first-use initialization also
+accesses the acquired image. It consumes acquisition readiness and signals readiness
+for the final batch; otherwise the final batch waits directly on acquisition.
+The engine queues one presentation waiting on the final render-complete semaphore.
+After acquisition, a user callback exception triggers a recovery submission and
+presentation before rethrowing, retaining earlier offscreen submissions, provided
+recovery submission/presentation succeeds.
+
+Frame retirement proves GPU submission completion, not presentation completion.
+Present-wait semaphores are allocated per swapchain image; safe reuse relies on
+reacquiring that image and consuming acquisition readiness, rather than its frame
+fence. See the [Khronos presentation synchronization guidance](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
+
+Use distinct command buffers for overlapping batches and keep external resources
+alive through completion. Do not reset a pending buffer or a pool containing any
+pending buffer; see
+[`vkResetCommandBuffer`](https://docs.vulkan.org/refpages/latest/refpages/source/vkResetCommandBuffer.html)
+and [`vkResetCommandPool`](https://docs.vulkan.org/refpages/latest/refpages/source/vkResetCommandPool.html).
+Submission fences are reused only after their previous queue use completes, as
+required by [`vkResetFences`](https://docs.vulkan.org/refpages/latest/refpages/source/vkResetFences.html).
+Frame-object preparation still runs once per ordinal, not per submission. Explicit
+host mutation must not overwrite data referenced by other pending batches.
+
+`waitTill()` waits for closed frame ordinals and rejects active/future ordinals.
+`flush()` and recursive frame recording are rejected inside a frame callback;
+use `waitSubmitted()` there. Swapchain recreation runs outside the exposed
+recording scope. `exchange()` still requires complete frame retirement before
+its future is consumed, even if individual batches have completed.
 
 A swapchain factory outlives its engine. Its recreation callback receives a
 borrowed `void *` context; the engine registers itself after successful
@@ -131,8 +181,8 @@ framebuffer extent when the surface leaves the size unspecified.
 `replace()` invalidates dependent resources and retires old storage after its
 last frame use. It does not synchronously wait. `exchange()` replaces immediately
 and captures the old storage in a deferred future instead of queuing it for
-engine retirement. Consume that future after the old object's last frame has
-been submitted, serialize its wait with other engine operations, and keep the
+engine retirement. Consume that future after recording has closed for the old
+object's last frame, serialize its wait with other engine operations, and keep the
 engine alive through that wait. The value obtained from the future is no longer
 associated with engine state.
 
@@ -157,6 +207,15 @@ futures, flush frames, release runtimes and frame-object handles, then
 destroy engines, Context, allocator and device. An engine's final flush collects
 resources enqueued by released handles. Do not destroy an engine while a surviving
 handle can enqueue retirement work into it.
+
+Presentation teardown has an additional limitation: the current GraphicsEngine
+uses queue-idle recreation/shutdown without explicit presentation fences.
+[`vkQueueWaitIdle`](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueueWaitIdle.html)
+does not provide a general completion proof for unextended presentation. Portable
+presentation-resource teardown needs a presentation completion mechanism such as
+`VK_EXT_swapchain_maintenance1` present fences; the current backend does not
+implement that mechanism. Frame retirement and `flush()` must not be interpreted
+as providing it. See the [Khronos shutdown discussion](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html#vk_ext_swapchain_maintenance1-extension).
 
 The [installed SDK usage consumer](../nix/tests/consumer/usage.cpp) is a compilable
 example of these scopes, immutable compilation and copy completion. Its CTest

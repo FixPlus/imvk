@@ -46,3 +46,24 @@ TEST(FrameProgress, OutOfOrderCompletionBeyondInlineCapacityPreservesPrefix) {
   EXPECT_EQ(progress.completedPrefix(), 64);
 }
 } // namespace imvk::detail
+
+namespace imvk::detail {
+TEST(FrameProgress, OpenOrdinalBlocksRetirementUntilExplicitClosure) {
+  FrameProgress progress;
+  auto active = progress.record();
+  // Accepting and awaiting batches does not close the ordinal.
+  EXPECT_THROW(progress.validateWait(active), std::runtime_error);
+  auto later = progress.record();
+  progress.close(later, false, true);
+  EXPECT_EQ(progress.completedPrefix(), 0u);
+  EXPECT_THROW(progress.validateWait(later), std::runtime_error);
+  progress.close(active, true, true);
+  EXPECT_NO_THROW(progress.validateWait(later));
+  EXPECT_EQ(progress.completedPrefix(), 0u);
+  progress.complete(active);
+  EXPECT_EQ(progress.completedPrefix(), later);
+  auto empty = progress.record();
+  progress.close(empty, false, false);
+  EXPECT_EQ(progress.completedPrefix(), empty);
+}
+} // namespace imvk::detail

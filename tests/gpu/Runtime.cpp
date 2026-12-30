@@ -557,3 +557,157 @@ TEST_F(VulkanTest, PostSubmitFailureKeepsSubmittedFrameOwned) {
   engine.flush();
 }
 } // namespace imvk::test
+
+namespace imvk::test {
+TEST_F(VulkanTest, MultipleSubmissionsRemainActiveUntilRecordingCloses) {
+  TestEngine engine{state->context};
+  SubmissionID expired;
+  FrameID ordinal = 0;
+  engine.submitFrame([&](const Frame &frame) -> std::optional<vkw::SubmitInfo> {
+    ordinal = frame.ordinal();
+    frame.waitSubmitted();
+    Frame fabricated(engine, frame.id());
+    EXPECT_THROW(fabricated.submit({}), std::logic_error);
+    auto first = frame.submit({});
+    auto second = frame.submit({});
+    EXPECT_TRUE(frame.wait(second));
+    EXPECT_TRUE(frame.isComplete(first));
+    frame.submit({});
+    frame.waitSubmitted();
+    EXPECT_THROW(engine.flush(), std::logic_error);
+    EXPECT_THROW(engine.submitFrame([](const Frame &) {
+      return std::optional{vkw::SubmitInfo{}};
+    }),
+                 std::logic_error);
+    for (unsigned i = 0; i != 20; ++i) {
+      auto token = frame.submit({});
+      EXPECT_TRUE(frame.wait(token));
+      EXPECT_TRUE(frame.isComplete(token));
+      EXPECT_TRUE(frame.wait(token, 0));
+      EXPECT_THROW(engine.waitTill(ordinal), std::runtime_error);
+      expired = token;
+    }
+    auto foreign = expired;
+    foreign.engine = nullptr;
+    EXPECT_THROW(frame.wait(foreign), std::logic_error);
+    foreign = expired;
+    foreign.index += 100;
+    EXPECT_THROW(frame.isComplete(foreign), std::logic_error);
+    frame.waitSubmitted();
+    return std::nullopt;
+  });
+  EXPECT_NO_THROW(engine.waitTill(ordinal));
+  for (unsigned i = 0; i != 8; ++i)
+    engine.submitFrame(
+        [&](const Frame &frame) -> std::optional<vkw::SubmitInfo> {
+          EXPECT_THROW(frame.wait(expired), std::logic_error);
+          frame.submit({});
+          return std::nullopt;
+        });
+  engine.flush();
+}
+
+TEST_F(VulkanTest, CallbackFailurePreservesEarlierSubmissions) {
+  TestEngine engine{state->context};
+  struct Failure {
+    int value;
+  };
+  FrameID ordinal = 0;
+  try {
+    engine.submitFrame(
+        [&](const Frame &frame) -> std::optional<vkw::SubmitInfo> {
+          ordinal = frame.ordinal();
+          frame.submit({});
+          frame.submit({});
+          throw Failure{73};
+        });
+    FAIL() << "callback failure was swallowed";
+  } catch (const Failure &failure) {
+    EXPECT_EQ(failure.value, 73);
+  }
+  EXPECT_NO_THROW(engine.waitTill(ordinal));
+  EXPECT_NO_THROW(engine.flush());
+}
+
+TEST_F(VulkanTest, ReadbackAndHostDependentSubmissionShareOneFrame) {
+  TestEngine engine{state->context};
+  auto source = hostWords(*state->allocator, 16);
+  auto readback = hostWords(*state->allocator, 16);
+  auto continuation = hostWords(*state->allocator, 16);
+  auto output = hostWords(*state->allocator, 16);
+  std::ranges::fill(source->mapped(), 37u);
+  source->flush();
+  vkw::PrimaryCommandBuffer first(engine.commandPool()),
+      second(engine.commandPool());
+  auto recordCopy = [&](auto &commands, auto &input, auto &destination) {
+    vkw::BufferRecorder recorder{commands,
+                                 VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    auto transfer = recorder.beginTransferPass();
+    transfer.copyBufferToBuffer(
+        input, destination,
+        std::array{VkBufferCopy{0, 0, 16 * sizeof(uint32_t)}});
+    VkBufferMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex =
+        VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = destination;
+    barrier.size = VK_WHOLE_SIZE;
+    transfer.bufferMemoryBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 VK_PIPELINE_STAGE_HOST_BIT,
+                                 std::array{barrier});
+    vkw::SubmitInfo info;
+    info.addCommands(commands);
+    return info;
+  };
+  FrameID ordinal = 0;
+  engine.submitFrame([&](const Frame &frame) -> std::optional<vkw::SubmitInfo> {
+    ordinal = frame.ordinal();
+    auto token = frame.submit(recordCopy(first, *source, *readback));
+    EXPECT_TRUE(frame.wait(token));
+    readback->invalidate();
+    for (size_t i = 0; i != 16; ++i) {
+      EXPECT_EQ(readback->mapped()[i], 37u);
+      continuation->mapped()[i] = readback->mapped()[i] + 5;
+    }
+    continuation->flush();
+    EXPECT_THROW(engine.waitTill(ordinal), std::runtime_error);
+    return recordCopy(second, *continuation, *output);
+  });
+  engine.waitTill(ordinal);
+  output->invalidate();
+  for (auto word : output->mapped())
+    EXPECT_EQ(word, 42u);
+  engine.flush();
+}
+} // namespace imvk::test
+
+namespace imvk::test {
+TEST_F(VulkanTest, AwaitedSubmissionDoesNotRetireActiveFrameResources) {
+  std::atomic<unsigned> destroyed = 0;
+  TestEngine engine{state->context};
+  struct Payload {
+    explicit Payload(std::atomic<unsigned> &counter) : counter(counter) {}
+    ~Payload() { ++counter; }
+    std::atomic<unsigned> &counter;
+  };
+  struct Node : FONode<std::unique_ptr<Payload>, fon_type::cow, Node> {
+    Node(FramedEngine &engine, std::atomic<unsigned> &counter)
+        : FONode(engine, std::make_unique<Payload>(counter)) {}
+    std::unique_ptr<Payload> constructNew(FramedEngine &) { return nullptr; }
+  };
+  auto node = engine.createNode<Node>(destroyed);
+  engine.submitFrame([&](const Frame &frame) -> std::optional<vkw::SubmitInfo> {
+    node->use(frame);
+    frame.wait(frame.submit({}));
+    node.reset();
+    engine.waitTill(frame.ordinal() - 1);
+    EXPECT_EQ(destroyed.load(), 0u);
+    frame.submit({});
+    return std::nullopt;
+  });
+  engine.flush();
+  EXPECT_EQ(destroyed.load(), 1u);
+}
+} // namespace imvk::test

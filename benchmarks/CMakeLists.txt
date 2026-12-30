@@ -5,3 +5,7 @@ imvk_apply_developer_checks(imvk_graph_cost)
 add_executable(imvk_streaming_cost StreamingCost.cpp)
 target_link_libraries(imvk_streaming_cost PRIVATE imvk::copy)
 imvk_apply_developer_checks(imvk_streaming_cost)
+
+add_executable(imvk_frame_submission_cost FrameSubmissionCost.cpp)
+target_link_libraries(imvk_frame_submission_cost PRIVATE imvk::base)
+imvk_apply_developer_checks(imvk_frame_submission_cost)

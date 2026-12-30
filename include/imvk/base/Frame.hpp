@@ -1,6 +1,12 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <utility>
+
+namespace vkw {
+class SubmitInfo;
+}
 
 #include <boost/intrusive_ptr.hpp>
 
@@ -10,6 +16,14 @@ namespace imvk {
 
 class FramedEngine;
 using FrameID = unsigned;
+
+/// Borrowed completion identity, valid only in its originating frame callback.
+struct SubmissionID {
+  const FramedEngine *engine = nullptr;
+  FrameID slot = 0;
+  FrameID ordinal = 0;
+  size_t index = 0;
+};
 class FONodeBase;
 
 template <typename T> using Ref = boost::intrusive_ptr<T>;
@@ -35,6 +49,14 @@ public:
   const auto &ordinal() const { return m_ordinal; }
   /// @return id of this frame. Is unique for each frame.
   auto &ordinal() { return m_ordinal; }
+
+  /// Submit immediately. Early submissions must not access the swapchain image.
+  SubmissionID submit(vkw::SubmitInfo info) const;
+  bool wait(SubmissionID submission, uint64_t timeoutNs = UINT64_MAX) const;
+  bool isComplete(SubmissionID submission) const;
+  /// Wait for accepted work without closing recording or retiring frame
+  /// objects.
+  void waitSubmitted() const;
 
 private:
   FramedEngine *m_engine;
