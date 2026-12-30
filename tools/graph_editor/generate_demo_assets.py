@@ -13,35 +13,81 @@ parser.add_argument("output", type=Path, help="Build-tree asset output directory
 root = parser.parse_args().output
 scene_dir = root / "Default" / "glTF"
 scene_dir.mkdir(parents=True, exist_ok=True)
-positions = [(-4, 0, 0), (4, 0, 0), (4, 8, 0), (-4, 8, 0)]
-uvs = [(0, 0), (1, 0), (1, 1), (0, 1)]
-indices = [0, 1, 2, 0, 2, 3]
-data = b"".join(struct.pack("<3f", *position) for position in positions)
-data += b"".join(struct.pack("<2f", *uv) for uv in uvs)
-data += struct.pack("<6H", *indices)
-model = {
-    "asset": {"version": "2.0", "generator": "imvk generate_demo_assets.py"},
-    "scene": 0,
-    "scenes": [{"nodes": [0]}],
-    "nodes": [{"mesh": 0}],
-    "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1},
-                                 "indices": 2, "material": 0}]}],
-    "materials": [{"name": "Blue", "doubleSided": True,
-                   "pbrMetallicRoughness": {"baseColorFactor": [0.15, 0.5, 0.9, 1],
-                                            "metallicFactor": 0,
-                                            "roughnessFactor": 0.7}}],
-    "buffers": [{"byteLength": len(data), "uri":
-                 "data:application/octet-stream;base64," +
-                 base64.b64encode(data).decode("ascii")}],
-    "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 48, "target": 34962},
-                    {"buffer": 0, "byteOffset": 48, "byteLength": 32, "target": 34962},
-                    {"buffer": 0, "byteOffset": 80, "byteLength": 12, "target": 34963}],
-    "accessors": [{"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3",
-                   "min": [-4, 0, 0], "max": [4, 8, 0]},
-                  {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC2"},
-                  {"bufferView": 2, "componentType": 5123, "count": 6, "type": "SCALAR"}],
-}
-(scene_dir / "Default.gltf").write_bytes((json.dumps(model, indent=2) + "\n").encode("utf-8"))
+# A small self-contained gallery with varied silhouettes and PBR materials.
+import math
+meshes, nodes, materials = [], [], []
+chunks, views, accessors = [], [], []
+def accessor(values, fmt, kind, component, target):
+    offset = sum(map(len, chunks))
+    padding = (-offset) % 4
+    chunks.append(bytes(padding))
+    offset += padding
+    payload = b"".join(struct.pack(fmt, *v) for v in values)
+    views.append({"buffer": 0, "byteOffset": offset, "byteLength": len(payload), "target": target})
+    chunks.append(payload)
+    record = {"bufferView": len(views)-1, "componentType": component, "count": len(values), "type": kind}
+    if kind == "VEC3":
+        record.update(min=[min(v[i] for v in values) for i in range(3)], max=[max(v[i] for v in values) for i in range(3)])
+    accessors.append(record)
+    return len(accessors)-1
+
+def mesh(name, positions, uvs, indices, color, metallic=.0, roughness=.5, emission=0):
+    material = len(materials)
+    materials.append({"name": name, "doubleSided": True,
+        "emissiveFactor": [emission]*3,
+        "pbrMetallicRoughness": {"baseColorFactor": [*color, 1], "metallicFactor": metallic, "roughnessFactor": roughness}})
+    position = accessor(positions, "<3f", "VEC3", 5126, 34962)
+    uv = accessor(uvs, "<2f", "VEC2", 5126, 34962)
+    index = accessor([(i,) for i in indices], "<I", "SCALAR", 5125, 34963)
+    meshes.append({"name": name, "primitives": [{"attributes": {"POSITION": position, "TEXCOORD_0": uv}, "indices": index, "material": material}]})
+    nodes.append({"name": name, "mesh": len(meshes)-1})
+
+def box(name, center, size, color, **material):
+    p, uv, ids = [], [], []
+    corners = [(-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),(-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1)]
+    for face in [(0,3,2,1),(4,5,6,7),(0,4,7,3),(1,2,6,5),(0,1,5,4),(3,7,6,2)]:
+        base=len(p)
+        p.extend([tuple(center[i]+corners[c][i]*size[i]/2 for i in range(3)) for c in face])
+        uv.extend([(0,0),(1,0),(1,1),(0,1)])
+        ids.extend([base,base+1,base+2,base,base+2,base+3])
+    mesh(name,p,uv,ids,color,**material)
+
+def parametric(name, center, radius, color, ring=False, **material):
+    p,uv,ids=[],[],[]
+    for y in range(25):
+        v=y/24
+        for x in range(49):
+            u=x/48
+            a=u*2*math.pi
+            b=v*(2*math.pi if ring else math.pi)
+            if ring:
+                point=((radius+.22*math.cos(b))*math.cos(a),(radius+.22*math.cos(b))*math.sin(a),.22*math.sin(b))
+            else:
+                point=(radius*math.sin(b)*math.cos(a),radius*math.cos(b),radius*math.sin(b)*math.sin(a))
+            p.append(tuple(center[i]+point[i] for i in range(3)))
+            uv.append((u,v))
+    for y in range(24):
+        for x in range(48):
+            i=y*49+x
+            ids.extend([i,i+49,i+1,i+1,i+49,i+50])
+    mesh(name,p,uv,ids,color,**material)
+
+box("Obsidian floor",(0,-.3,0),(20,.5,16),(.025,.04,.07),metallic=.6,roughness=.3)
+box("Display frame",(0,2.75,1.8),(6.4,3.9,.25),(.025,.035,.06),metallic=.8)
+for i in range(5):
+    x=(i-2)*2.5
+    box("Plinth",(x,.3,-1),(1.8,.6,1.8),(.08,.1,.15),metallic=.4)
+    parametric("Material sphere",(x,1.45,-1),.85,(.1+.18*i,.65-.1*i,.9-.13*i),metallic=i/4,roughness=.12+.15*i)
+parametric("Neon ring",(-5,3.5,0),1.6,(.1,.8,1),ring=True,metallic=.8,roughness=.15,emission=1)
+for i in range(4):
+    box("Warm steps",(4.5+i*.55,.4+i*.4,-3),(1,.8+i*.8,1.5),(.9,.18+.12*i,.06),metallic=.7,roughness=.2)
+    box("Light strip",(0,.01,-4+i*2.7),(15,.03,.04),(.1,.8,1),emission=1)
+data=b"".join(chunks)
+model={"asset":{"version":"2.0","generator":"imvk Neon Workshop"},"scene":0,
+    "scenes":[{"nodes":list(range(len(nodes)))}],"nodes":nodes,"meshes":meshes,"materials":materials,
+    "buffers":[{"byteLength":len(data),"uri":"data:application/octet-stream;base64,"+base64.b64encode(data).decode("ascii")}],
+    "bufferViews":views,"accessors":accessors}
+(scene_dir / "Default.gltf").write_bytes((json.dumps(model, indent=2)+"\n").encode("utf-8"))
 
 
 def chunk(kind, payload):

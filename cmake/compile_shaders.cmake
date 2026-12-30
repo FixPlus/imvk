@@ -52,10 +52,16 @@ function(compileShaders SHADER_DIR OUTPUT_DIR DEPENDENT_TARGET INSTALL_DIR)
   set(binaries)
   foreach(shader IN LISTS SHADERS)
     set(binary "${OUTPUT_DIR}/${shader}.spv")
+    # Compute shaders are complete entry modules, unlike graphics fragments.
+    # Exporting their helper functions emits Linkage, forbidden by Vulkan.
+    set(linkage_options --keep-uncalled --allow-partial-linkage)
+    if(shader MATCHES "\\.comp$")
+      set(linkage_options)
+    endif()
     add_custom_command(OUTPUT "${binary}"
       COMMAND "${CMAKE_COMMAND}" -E make_directory "${OUTPUT_DIR}"
-      COMMAND "${IMVK_GLSLANG_VALIDATOR}" -V --keep-uncalled
-        --allow-partial-linkage ${include_options} -o "${binary}" "${SHADER_DIR}/${shader}"
+      COMMAND "${IMVK_GLSLANG_VALIDATOR}" -V ${linkage_options}
+        ${include_options} -o "${binary}" "${SHADER_DIR}/${shader}"
       MAIN_DEPENDENCY "${SHADER_DIR}/${shader}"
       DEPENDS ${SHADER_DEPENDENCIES} "${IMVK_GLSLANG_VALIDATOR}"
       COMMENT "Compiling linkage shader ${shader}" VERBATIM)

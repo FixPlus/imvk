@@ -570,7 +570,8 @@ void GraphEditorUI::popup(DraftNode &node) {
   ImGui::PopID();
 }
 void GraphEditorUI::drawNode(const DraftNode &node) {
-  const auto &title = node.operation;
+  auto label = mlir::dyn_cast_or_null<mlir::StringAttr>(node.attributes.get("imvk.editor_label"));
+  const auto title = label ? label.getValue().str() : node.operation;
   std::vector<std::string> inputs, outputs;
   float width = ImGui::CalcTextSize(title.c_str()).x;
   bool hasWidget = node.is<mlir::arith::ConstantOp>() ||
@@ -627,6 +628,8 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
   float origin = ImGui::GetCursorPosX();
   auto titleStart = ImGui::GetCursorScreenPos();
   ImGui::TextUnformatted(title.c_str());
+  if (label && ImGui::IsItemHovered())
+    ImGui::SetTooltip("%s", node.operation.c_str());
   ImGui::SameLine(0, 0);
   ImGui::Dummy(
       ImVec2((std::max)(0.0F, width - ImGui::CalcTextSize(title.c_str()).x),
