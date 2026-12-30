@@ -11,7 +11,7 @@ endif()
 include(GoogleTest)
 
 if(IMVK_BUILD_TOOLS)
-  add_executable(imvk_graph_editor_ui_tests examples/GraphEditorUI.cpp)
+  add_executable(imvk_graph_editor_ui_tests examples/GraphEditorUI.cpp examples/GraphLayout.cpp)
   target_link_libraries(imvk_graph_editor_ui_tests PRIVATE imvk_graph_editor_ui GTest::gtest_main Vulkan::Headers)
   if(MSVC)
     target_compile_options(imvk_graph_editor_ui_tests PRIVATE /UNDEBUG)
@@ -19,7 +19,7 @@ if(IMVK_BUILD_TOOLS)
     target_compile_options(imvk_graph_editor_ui_tests PRIVATE -UNDEBUG)
   endif()
   imvk_apply_developer_checks(imvk_graph_editor_ui_tests)
-  gtest_add_tests(TARGET imvk_graph_editor_ui_tests SOURCES examples/GraphEditorUI.cpp
+  gtest_add_tests(TARGET imvk_graph_editor_ui_tests SOURCES examples/GraphEditorUI.cpp examples/GraphLayout.cpp
     TEST_PREFIX "imvk.ui." TEST_LIST ui_cases)
   set_tests_properties(${ui_cases} PROPERTIES LABELS "cpu;editor;ui" TIMEOUT 60)
 endif()

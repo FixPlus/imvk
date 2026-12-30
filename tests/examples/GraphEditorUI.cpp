@@ -1316,6 +1316,35 @@ TEST_F(GraphEditorUIFrame, FooterControlsTargetActiveGraphAndPreview) {
   EXPECT_NE(renderedText.find("Linear filtering"), std::string::npos);
   EXPECT_EQ(edits, 0u);
 }
+TEST_F(GraphEditorUIFrame, CompactUntangleUsesMeasuredBoundsAndPreservesPositions) {
+  ui->untangle();
+  settle();
+  std::map<EditorID, ImVec2> positions;
+  ed::SetCurrentEditor(editor);
+  for (const auto &node : draft->nodes()) {
+    auto position = ed::GetNodePosition(Access::node(*ui, node.id));
+    auto size = ed::GetNodeSize(Access::node(*ui, node.id));
+    for (const auto &[id, other] : positions) {
+      auto otherSize = ed::GetNodeSize(Access::node(*ui, id));
+      EXPECT_TRUE(position.x + size.x <= other.x ||
+                  other.x + otherSize.x <= position.x ||
+                  position.y + size.y <= other.y ||
+                  other.y + otherSize.y <= position.y);
+    }
+    positions.emplace(node.id, position);
+  }
+  auto selected = find("imvk.make_image");
+  position(selected, {12345, 6789});
+  ui->fit();
+  settle();
+  ed::SetCurrentEditor(editor);
+  for (const auto &[id, previous] : positions) {
+    auto actual = ed::GetNodePosition(Access::node(*ui, id));
+    EXPECT_EQ(actual.x, id == selected ? 12345 : previous.x);
+    EXPECT_EQ(actual.y, id == selected ? 6789 : previous.y);
+  }
+  EXPECT_EQ(edits, 0u);
+}
 struct GraphSourceFiles {
   std::filesystem::path directory =
       std::filesystem::current_path() / ".plan" /
