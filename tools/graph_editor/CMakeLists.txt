@@ -7,7 +7,7 @@ find_path(IMVK_VULKAN_ENUM_HELPER_INCLUDE_DIR vulkan/vk_enum_string_helper.h
   HINTS ${IMVK_ENUM_HELPER_HINTS}
   DOC "Vulkan-Utility-Libraries headers used by the graph editor" REQUIRED)
 
-add_library(imvk_graph_editor_ui STATIC IMVKGraphEditorUI.cpp IMVKGraphDebugUI.cpp
+add_library(imvk_graph_editor_ui STATIC GraphLayout.cpp GraphLayout.hpp IMVKGraphEditorUI.cpp IMVKGraphDebugUI.cpp
   IMVKGraphFileDialog.cpp IMVKGraphSource.cpp
   IMVKGraphEditorUI.hpp IMVKGraphDebugUI.hpp IMVKGraphFileDialog.hpp IMVKGraphSource.hpp)
 target_link_libraries(imvk_graph_editor_ui PUBLIC imvk_graph_ir imvk_imgui_ne

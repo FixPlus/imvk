@@ -1,4 +1,5 @@
 #include "IMVKGraphDebugUI.hpp"
+#include "GraphLayout.hpp"
 #include <algorithm>
 #include <cfloat>
 #include <charconv>
@@ -262,19 +263,15 @@ void GraphDebugUI::drawCompiled() {
   ImGui::TextDisabled("Image edges carry physical storage IDs [S#].");
   ed::SetCurrentEditor(compiledEditor);
   ed::Begin("Compiled graph", ImVec2(0, 0));
-  std::vector<size_t> ranks(compiled.nodes.size());
   std::vector<std::vector<bool>> linkedInputs, linkedOutputs;
   for (const auto &node : compiled.nodes) {
     linkedInputs.emplace_back(node.inputs.size(), false);
     linkedOutputs.emplace_back(node.outputs.size(), false);
   }
   for (const auto &edge : compiled.edges) {
-    ranks[edge.consumer] =
-        (std::max)(ranks[edge.consumer], ranks[edge.producer] + 1);
     linkedInputs[edge.consumer][edge.operand] = true;
     linkedOutputs[edge.producer][edge.result] = true;
   }
-  std::vector<float> rankWidths(compiled.nodes.size());
   for (size_t i = 0; i < compiled.nodes.size(); ++i) {
     const auto &node = compiled.nodes[i];
     const auto &view = handles[i];
@@ -350,8 +347,6 @@ void GraphDebugUI::drawCompiled() {
       ed::PopStyleColor();
     }
     ed::PopStyleVar();
-    rankWidths[ranks[i]] =
-        (std::max)(rankWidths[ranks[i]], ed::GetNodeSize(view.node).x);
   }
   uintptr_t linkID = handles.empty() ? 1
                                      : handles.back().node.Get() +
@@ -370,17 +365,26 @@ void GraphDebugUI::drawCompiled() {
   }
   // No BeginCreate/BeginDelete or editable widgets: navigation/selection only.
   if (layoutCompiled) {
-    std::vector<float> columns(rankWidths.size());
-    for (size_t rank = 1; rank < columns.size(); ++rank)
-      columns[rank] = columns[rank - 1] + rankWidths[rank - 1] + 75;
-    std::map<size_t, float> lanes;
+    std::vector<LayoutNode> nodes;
+    std::vector<LayoutEdge> edges;
+    bool measured = true;
     for (size_t i = 0; i < handles.size(); ++i) {
-      ed::SetNodePosition(handles[i].node,
-                          ImVec2(columns[ranks[i]], lanes[ranks[i]]));
-      lanes[ranks[i]] += ed::GetNodeSize(handles[i].node).y + 55;
+      auto size = ed::GetNodeSize(handles[i].node);
+      measured &= size.x > 0 && size.y > 0;
+      nodes.push_back({i + 1, size.x, size.y,
+                       isLayoutAuxiliary(compiled.nodes[i].operation)});
     }
-    layoutCompiled = false;
-    fitCompiled = true;
+    for (auto edge : compiled.edges)
+      edges.push_back({edge.producer, edge.consumer});
+    if (measured) {
+      auto screen = ed::GetScreenSize();
+      auto positions = compactGraphLayout(nodes, edges,
+                                          screen.x / (std::max)(screen.y, 1.F));
+      for (size_t i = 0; i < handles.size(); ++i)
+        ed::SetNodePosition(handles[i].node, {positions[i].x, positions[i].y});
+      layoutCompiled = false;
+      fitCompiled = true;
+    }
   }
   if (fitCompiled) {
     ed::NavigateToContent(0);

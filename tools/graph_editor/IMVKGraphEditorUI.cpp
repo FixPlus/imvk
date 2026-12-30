@@ -1,4 +1,5 @@
 #include "IMVKGraphEditorUI.hpp"
+#include "GraphLayout.hpp"
 #include "imvk/graph/IR/Builders.hpp"
 #include <algorithm>
 #include <cstring>
@@ -685,21 +686,64 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
   popup(*draft.find(node.id));
 }
 void GraphEditorUI::layout() {
-  std::map<EditorID, size_t> ranks;
-  for (unsigned pass = 0; pass != draft.nodes().size(); ++pass)
+  bool missing = std::any_of(draft.nodes().begin(), draft.nodes().end(),
+                             [&](const auto &node) { return !positioned.contains(node.id); });
+  if (missing) {
+    std::vector<LayoutNode> nodes;
+    std::vector<LayoutEdge> edges;
+    std::map<EditorID, size_t> indices;
+    for (const auto &node : draft.nodes()) {
+      auto size = ed::GetNodeSize(nodeID(node.id));
+      // The first canvas frame measures nodes before initial placement.
+      if (size.x <= 0 || size.y <= 0)
+        return;
+      indices.emplace(node.id, nodes.size());
+      nodes.push_back(
+          {node.id, size.x, size.y, isLayoutAuxiliary(node.operation)});
+    }
     for (const auto &node : draft.nodes())
       for (const auto &input : node.inputs)
-        if (input)
-          ranks[node.id] =
-              (std::min)(draft.nodes().size(),
-                         (std::max)(ranks[node.id], ranks[input->node] + 1));
-  std::map<size_t, float> lanes;
-  for (const auto &node : draft.nodes()) {
-    auto rank = ranks[node.id];
-    if (positioned.insert(node.id).second)
-      ed::SetNodePosition(nodeID(node.id),
-                          ImVec2(static_cast<float>(rank * 420), lanes[rank]));
-    lanes[rank] += (std::max)(140.0F, ed::GetNodeSize(nodeID(node.id)).y) + 35;
+        if (input && indices.contains(input->node))
+          edges.push_back({indices.at(input->node), indices.at(node.id)});
+    auto screen = ed::GetScreenSize();
+    auto positions =
+        compactGraphLayout(nodes, edges, screen.x / (std::max)(screen.y, 1.F));
+    struct Bounds {
+      ImVec2 min, max;
+    };
+    const bool incremental = !positioned.empty();
+    std::vector<Bounds> occupied;
+    for (const auto &node : draft.nodes())
+      if (positioned.contains(node.id)) {
+        auto i = indices.at(node.id);
+        auto pos = ed::GetNodePosition(nodeID(node.id));
+        occupied.push_back(
+            {pos, {pos.x + nodes[i].width, pos.y + nodes[i].height}});
+      }
+    for (const auto &node : draft.nodes())
+      if (positioned.insert(node.id).second) {
+        auto i = indices.at(node.id);
+        auto point = positions[i];
+        // Unplaced imported/appended nodes must not disturb existing manual
+        // positions. Move only the newcomer below any occupied rectangles.
+        bool collision;
+        if (incremental)
+          do {
+            collision = false;
+            for (auto bound : occupied)
+              if (point.x < bound.max.x + 35 &&
+                  point.x + nodes[i].width + 35 > bound.min.x &&
+                  point.y < bound.max.y + 35 &&
+                  point.y + nodes[i].height + 35 > bound.min.y) {
+                point.y = bound.max.y + 35;
+                collision = true;
+              }
+          } while (collision);
+        ed::SetNodePosition(nodeID(node.id), {point.x, point.y});
+        occupied.push_back(
+            {{point.x, point.y},
+             {point.x + nodes[i].width, point.y + nodes[i].height}});
+      }
   }
   if (navigate) {
     ed::NavigateToContent(0);

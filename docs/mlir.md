@@ -563,6 +563,18 @@ SDK-only and compiler-only builds do not depend on the example UI libraries.
 
 ### Graph editor debugging workspace
 
+Untangle uses the same compact layout engine in the editable and compiled
+views. It groups allocation, metadata, arithmetic and barrier nodes near their
+consumers, orders branches to reduce crossings, and uses measured node bounds
+for spacing. Long chains and wide ranks fold into multiple rows, with alternate
+rows flowing in opposite directions; follow the directed links across a fold.
+The row packing balances the current canvas aspect ratio, fitted readability,
+and cable length. Layout is deterministic for the same graph, dimensions and
+canvas ratio. Initial/imported graphs are laid out automatically; manual
+positions survive ordinary redraws, Fit, and window resizing. Press Untangle to
+repack for a new canvas shape. Incomplete drafts, disconnected nodes and cycles
+remain drawable without altering the source graph or its diagnostics.
+
 The editor places numbered source/compiled MLIR tabs to the left of the graph,
 and a tabbed inspector below it. Drag the vertical and horizontal dividers to
 resize the panels. The code panels have independent scrolling and a Copy IR
