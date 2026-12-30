@@ -86,6 +86,17 @@ if(IMVK_BUILD_GPU_TESTS)
   set_tests_properties(${allocation_cases} PROPERTIES LABELS "gpu;validation" TIMEOUT 60
     ENVIRONMENT "VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT")
   if(IMVK_BUILD_TOOLS)
+    add_executable(imvk_bloom_tests examples/Bloom.cpp ../tools/graph_editor/Workshop.cpp)
+    target_link_libraries(imvk_bloom_tests PRIVATE imvk_app_utils imvk_graph_editor_ui GTest::gtest_main)
+    if(IMVK_BUILD_SHADERS)
+      add_dependencies(imvk_bloom_tests imvk_shaders)
+    endif()
+    imvk_apply_developer_checks(imvk_bloom_tests)
+    gtest_add_tests(TARGET imvk_bloom_tests SOURCES examples/Bloom.cpp
+      TEST_PREFIX "imvk.gpu." TEST_LIST bloom_cases)
+    set_tests_properties(${bloom_cases} PROPERTIES LABELS "gpu;validation;display;editor" TIMEOUT 60
+      ENVIRONMENT "VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT"
+      FAIL_REGULAR_EXPRESSION "\\[(ERROR|WARNING)\\]")
     add_executable(imvk_presentation_tests examples/Presentation.cpp)
     target_link_libraries(imvk_presentation_tests PRIVATE imvk_app_utils GTest::gtest_main)
     imvk_apply_developer_checks(imvk_presentation_tests)

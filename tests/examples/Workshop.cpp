@@ -1,10 +1,12 @@
 #include "Workshop.hpp"
 #include "GraphLayout.hpp"
 #include "IMVKGraphEditorUI.hpp"
+#include "Shadow.hpp"
 #include "imvk/graph/IR/Builders.hpp"
 #include "imvk/graph/Support/Debug.hpp"
 #include "imvk/graph/Support/Draft.hpp"
 #include "imvk/graph/Transforms/Execution.hpp"
+#include "imvk/graph/Transforms/Storage.hpp"
 #include <algorithm>
 #include <boost/scope/scope_exit.hpp>
 #include <gtest/gtest.h>
@@ -13,23 +15,28 @@ namespace imvk::utils {
 namespace {
 struct Workshop : testing::Test {
   mlir::MLIRContext context;
-  graph::Scene scene, offscreen;
+  graph::Scene scene, offscreen, shadow;
   EditorWorkloads workloads = workshopWorkloads();
   Workshop() {
     scene.attachments = {ir::colorAttachment(), ir::depthAttachment(),
                          ir::colorAttachment()};
     scene.attachments[1].store = ir::StoreOp::store;
     scene.descriptors.push_back(ir::sampledImage());
+    scene.descriptors.push_back(ir::sampledImage(VK_SHADER_STAGE_FRAGMENT_BIT));
     offscreen.attachments.push_back(ir::colorAttachment());
+    shadow.attachments.push_back(ir::depthAttachment());
+    shadow.attachments.back().store = ir::StoreOp::store;
   }
-  auto module() { return workshopModule(context, scene, offscreen, workloads); }
+  auto module() {
+    return workshopModule(context, scene, offscreen, shadow, workloads);
+  }
 };
 TEST_F(Workshop, DefaultCompilesWithReadbackContinuationAndNamedOutputs) {
   auto source = module();
   auto compiled = graph::compile(*source);
   ASSERT_TRUE(mlir::succeeded(compiled));
   auto entry = compiled->module().lookupSymbol<mlir::func::FuncOp>("frame");
-  EXPECT_EQ(entry.getNumResults(), 6u);
+  EXPECT_EQ(entry.getNumResults(), 7u);
   EXPECT_EQ(entry.getResultAttrOfType<mlir::StringAttr>(0, "imvk.export_name")
                 .getValue(),
             "color");
@@ -54,6 +61,97 @@ TEST_F(Workshop, CompatibleEffectSelectionsCompile) {
     });
     EXPECT_TRUE(mlir::succeeded(graph::compile(*source))) << replacement;
   }
+}
+TEST_F(Workshop, BloomReusesDownsampleStorageWithoutPreservationCopies) {
+  ir::GraphBuilder graph(context);
+  graph::Scene clear;
+  clear.attachments.push_back(ir::colorAttachment());
+  auto declaration =
+      graph.declareWorkload("test.hdr", graph::sceneContract(clear));
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  auto input = graph.makeImage(graph.extent({65, 33, 1}),
+                               graph.format(VK_FORMAT_R32G32B32A32_SFLOAT));
+  auto cleared = graph.call(*declaration, input);
+  ASSERT_TRUE(mlir::succeeded(cleared));
+  auto hdr = cleared->front();
+  auto bloom = workshopBloom(graph, hdr, workloads);
+  ASSERT_TRUE(
+      mlir::succeeded(graph.setOutputs({{"hdr", hdr}, {"bloom", bloom}})));
+  auto compiled = graph::compile(graph.module());
+  ASSERT_TRUE(mlir::succeeded(compiled));
+  auto entry = compiled->module().lookupSymbol<mlir::func::FuncOp>("frame");
+  auto resources = ir::readResourcePlan(entry);
+  ASSERT_TRUE(mlir::succeeded(resources));
+  // Original HDR + four downsample images + a full-resolution bloom resolve.
+  EXPECT_EQ(resources->size(), 6u);
+  llvm::SmallVector<ir::ComputePassOp> down, up;
+  unsigned copies = 0;
+  entry.walk([&](ir::CopyImageOp) { ++copies; });
+  entry.walk([&](ir::ComputePassOp pass) {
+    if (pass.getCallee() == "compute.bloom_upsample")
+      up.push_back(pass);
+    else
+      down.push_back(pass);
+  });
+  ASSERT_EQ(down.size(), 4u);
+  ASSERT_EQ(up.size(), 4u);
+  for (unsigned i = 0; i < 3; ++i) {
+    auto original = ir::storageId(down[2 - i]->getResult(0));
+    auto updated = ir::storageId(up[i]->getResult(0));
+    ASSERT_TRUE(mlir::succeeded(original));
+    ASSERT_TRUE(mlir::succeeded(updated));
+    EXPECT_EQ(*original, *updated);
+  }
+  EXPECT_EQ(copies, 0u);
+}
+TEST_F(Workshop, ShadowDepthFeedsMainLightingAndPreview) {
+  auto source = module();
+  ir::RenderPassOp shadowPass, mainPass;
+  source->walk([&](ir::RenderPassOp pass) {
+    if (pass.getCallee() == "scene.Shadow")
+      shadowPass = pass;
+    if (pass.getCallee() == "scene.Main")
+      mainPass = pass;
+  });
+  ASSERT_TRUE(shadowPass && mainPass);
+  ASSERT_EQ(shadowPass->getNumResults(), 1u);
+  ASSERT_EQ(mainPass->getNumOperands(), 5u);
+  EXPECT_EQ(mainPass->getOperand(4), shadowPass->getResult(0));
+  EXPECT_TRUE(mlir::succeeded(graph::compile(*source)));
+}
+
+TEST(ShadowCamera, FitsEveryWorldCornerIncludingVerticalAndZeroDirections) {
+  const glm::vec3 minimum(-10.f, -.55f, -8.f), maximum(10.f, 5.1f, 8.f);
+  for (auto direction :
+       {glm::vec3(-.4f, -1.f, -.25f), glm::vec3(0, -1, 0), glm::vec3(0, 1, 0),
+        glm::vec3(1, 0, 0), glm::vec3(0)}) {
+    auto camera = directionalShadowCamera(minimum, maximum, direction);
+    EXPECT_GT(camera.worldTexelSize, 0.f);
+    for (unsigned i = 0; i < 8; ++i) {
+      glm::vec4 corner(i & 1 ? maximum.x : minimum.x,
+                       i & 2 ? maximum.y : minimum.y,
+                       i & 4 ? maximum.z : minimum.z, 1.f);
+      auto clip = camera.viewProjection * corner;
+      for (unsigned axis = 0; axis < 3; ++axis) {
+        EXPECT_TRUE(std::isfinite(clip[axis]));
+        EXPECT_GT(clip[axis] / clip.w, axis == 2 ? 0.f : -1.f);
+        EXPECT_LT(clip[axis] / clip.w, 1.f);
+      }
+    }
+  }
+}
+
+TEST(ShadowCamera, FitsTranslatedDegenerateBoundsAndOrdersDepthAlongLightRays) {
+  const glm::vec3 center(400, -200, 50),
+      direction = glm::normalize(glm::vec3(-.4f, -1, -.25f));
+  auto camera = directionalShadowCamera(center, center, direction);
+  auto clip = camera.viewProjection * glm::vec4(center, 1);
+  EXPECT_NEAR(clip.x, 0.f, .001f);
+  EXPECT_NEAR(clip.y, 0.f, .001f);
+  EXPECT_GT(clip.z, 0.f);
+  EXPECT_LT(clip.z, 1.f);
+  auto ahead = camera.viewProjection * glm::vec4(center + direction * .01f, 1);
+  EXPECT_GT(ahead.z, clip.z);
 }
 TEST_F(Workshop, DraftSupportsExposureBypassAndFullResolutionEffects) {
   auto source = module();

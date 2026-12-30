@@ -8,6 +8,7 @@
 #include "IMVKTexture.hpp"
 #include "IMVKWindow.hpp"
 #include "IMVKgui.hpp"
+#include "Shadow.hpp"
 #include "Workshop.hpp"
 
 #include "imvk/base/Context.hpp"
@@ -427,30 +428,44 @@ private:
 
 static_assert(sizeof(FirstPersonCamera::Uniform) == sizeof(float) * 20);
 
-class DirectionalPBRLighting {
+class DirectionalLight {
 public:
   struct Uniform {
     glm::vec4 direction{0.0f, -1.0f, 0.0f, 0.0f};
     glm::vec4 colorIntensity{1.0f};
     glm::vec4 ambientColorIntensity{1.0f};
+    glm::mat4 shadowViewProjection{1.0f};
+    glm::vec4 shadowParameters{0.0f};
   };
 
-  DirectionalPBRLighting(imvk::GraphicsEngine &engine,
-                         imvk::utils::ShaderLoader &shaderLoader,
-                         const imvk::graph::RenderingInfo &renderingInfo)
-      : m_uniform(
+  DirectionalLight(imvk::GraphicsEngine &engine,
+                   imvk::utils::ShaderLoader &shaderLoader,
+                   imvk::utils::GLTFModel::Bounds bounds)
+      : m_bounds(bounds),
+        m_uniform(
             engine,
             [this](const imvk::Frame &, vkw::UniformBuffer<Uniform> &buffer) {
-              buffer.mapped().front() = m_uniformData();
+              buffer.mapped().front() = m_data;
               buffer.flush();
             }),
-        m_stage([&]() {
-          auto layout = imvk::StageLayout<imvk::utils::LightingStage>(
-              engine, shaderLoader, "directional_pbr_hdr", renderingInfo);
+        m_shadowUniform(engine,
+                        [this](const imvk::Frame &, auto &buffer) {
+                          buffer.mapped().front() = m_shadowData;
+                          buffer.flush();
+                        }),
+        m_projection([&]() {
+          auto layout = imvk::StageLayout<imvk::utils::ProjectionStage>(
+              engine, shaderLoader, "perspective");
           auto builder = imvk::StageSetBuilder{engine, layout};
-          builder.addDescriptorSet(4).addDescriptor(m_uniform, 0);
-          return imvk::StageSet<imvk::utils::LightingStage>(std::move(builder));
-        }()) {}
+          builder.addDescriptorSet(2).addDescriptor(m_shadowUniform, 0);
+          return imvk::StageSet<imvk::utils::ProjectionStage>(
+              std::move(builder));
+        }()) {
+    update();
+  }
+
+  DirectionalLight(const DirectionalLight &) = delete;
+  DirectionalLight &operator=(const DirectionalLight &) = delete;
 
   void onGui() {
     ImGui::Begin("directional light");
@@ -462,36 +477,68 @@ public:
     ImGui::ColorEdit3("Ambient color", &m_ambientColor.x);
     ImGui::DragFloat("Ambient intensity", &m_ambientIntensity, 0.01f, 0.0f,
                      10.0f, "%.2f");
+    ImGui::SeparatorText("Shadow map");
+    ImGui::Checkbox("Cast shadows", &m_shadows);
+    ImGui::DragFloat("Depth bias", &m_depthBias, .00001f, 0.f, .01f, "%.5f");
+    ImGui::DragFloat("Normal bias (texels)", &m_normalBias, .05f, 0.f, 4.f,
+                     "%.2f");
+    ImGui::TextUnformatted("2048 x 2048, 3 x 3 PCF. Preview output: shadow");
     ImGui::End();
   }
 
-  imvk::StageSet<imvk::utils::LightingStage> stage() const { return m_stage; }
+  auto uniform() const { return m_uniform; }
+  auto projection() const { return m_projection; }
+  void setDirection(glm::vec3 direction) { m_direction = direction; }
+  void setShadows(bool enabled) { m_shadows = enabled; }
 
-private:
-  Uniform m_uniformData() const {
+  // Snapshot once before recording. Both passes see the same light even when
+  // controls are edited by the final GUI pass or the graph is recompiled.
+  void update() {
     auto direction = m_direction;
     if (glm::dot(direction, direction) < 0.0001f)
       direction = glm::vec3{0.0f, -1.0f, 0.0f};
     else
       direction = glm::normalize(direction);
-    return {.direction = glm::vec4{direction, 0.0f},
-            .colorIntensity = glm::vec4{glm::max(m_color, glm::vec3{0.0f}),
-                                        std::max(m_intensity, 0.0f)},
-            .ambientColorIntensity =
-                glm::vec4{glm::max(m_ambientColor, glm::vec3{0.0f}),
-                          std::max(m_ambientIntensity, 0.0f)}};
+    if (direction != m_shadowDirection) {
+      const auto camera = imvk::utils::directionalShadowCamera(
+          glm::min(m_bounds.min, glm::vec3(-3.f, 1.f, 2.f)),
+          glm::max(m_bounds.max, glm::vec3(3.f, 4.5f, 2.f)), direction);
+      m_shadowData = {camera.viewProjection, glm::vec4(camera.position, 1.f)};
+      m_worldTexelSize = camera.worldTexelSize;
+      m_shadowDirection = direction;
+    }
+    m_data = {.direction = glm::vec4{direction, 0.0f},
+              .colorIntensity = glm::vec4{glm::max(m_color, glm::vec3{0.0f}),
+                                          std::max(m_intensity, 0.0f)},
+              .ambientColorIntensity =
+                  glm::vec4{glm::max(m_ambientColor, glm::vec3{0.0f}),
+                            std::max(m_ambientIntensity, 0.0f)},
+              .shadowViewProjection = m_shadowData.viewProjection,
+              .shadowParameters = {m_shadows ? 1.f : 0.f, m_depthBias,
+                                   m_normalBias * m_worldTexelSize, 0.f}};
   }
 
+private:
+  imvk::utils::GLTFModel::Bounds m_bounds;
   glm::vec3 m_direction{-0.4f, -1.0f, -0.25f};
   glm::vec3 m_color{1.0f, 0.95f, 0.85f};
   float m_intensity = 5.0f;
   glm::vec3 m_ambientColor{0.55f, 0.65f, 1.0f};
   float m_ambientIntensity = 0.25f;
+  bool m_shadows = true;
+  float m_depthBias = .0005f;
+  float m_normalBias = 1.f;
+  glm::vec3 m_shadowDirection{0.f};
+  float m_worldTexelSize = 0.f;
+  Uniform m_data;
+  FirstPersonCamera::Uniform m_shadowData;
   UniformBuffer<Uniform, imvk::fon_type::swap_mut> m_uniform;
-  imvk::StageSet<imvk::utils::LightingStage> m_stage;
+  UniformBuffer<FirstPersonCamera::Uniform, imvk::fon_type::swap_mut>
+      m_shadowUniform;
+  imvk::StageSet<imvk::utils::ProjectionStage> m_projection;
 };
 
-static_assert(sizeof(DirectionalPBRLighting::Uniform) == sizeof(float) * 12);
+static_assert(sizeof(DirectionalLight::Uniform) == sizeof(float) * 32);
 
 class ExampleEnvironment : public imvk::utils::RuntimeEnvironment {
 public:
@@ -499,15 +546,68 @@ public:
                      std::string_view scene)
       : imvk::utils::RuntimeEnvironment(engine, window), m_model(scene),
         m_mat_model(m_model.materialize(engine, copyEngine(), shaderLoader())),
-        m_camera(engine, window, shaderLoader()) {}
+        m_camera(engine, window, shaderLoader()),
+        m_light(engine, shaderLoader(), m_mat_model.bounds()) {}
 
   const auto &model() { return m_mat_model; }
   auto &camera() { return m_camera; }
+  auto &light() { return m_light; }
+  void onGui() const override { m_light.onGui(); }
 
 private:
   imvk::utils::GLTFModel m_model;
   imvk::utils::GLTFModel::Materialized m_mat_model;
   FirstPersonCamera m_camera;
+  mutable DirectionalLight m_light;
+};
+
+class ShadowScene final : public imvk::graph::MatScene {
+public:
+  ShadowScene(ExampleEnvironment &env,
+              const imvk::graph::Scene::RuntimeInfo &info)
+      : m_env(env),
+        m_lighting(imvk::StageSetBuilder{
+            env.engine(), imvk::StageLayout<imvk::utils::LightingStage>(
+                              env.engine(), env.shaderLoader(), "shadow",
+                              info.renderingInfo)}),
+        m_geometry(imvk::StageSetBuilder{
+            env.engine(), imvk::StageLayout<imvk::utils::GeometryStage>(
+                              env.engine(), env.shaderLoader(), "workshop")}),
+        m_material(imvk::StageSetBuilder{
+            env.engine(),
+            imvk::StageLayout<imvk::utils::MaterialStage>(
+                env.engine(), env.shaderLoader(), "shadow",
+                vkw::RasterizationStateCreateInfo{},
+                vkw::DepthTestStateCreateInfo{VK_COMPARE_OP_LESS, true})}) {}
+
+  static imvk::graph::Scene get() {
+    imvk::graph::Scene scene;
+    scene.attachments.push_back(imvk::ir::depthAttachment());
+    scene.attachments.back().store = imvk::ir::StoreOp::store;
+    scene.materialize = [](const auto &envBase, const auto &info) {
+      auto &env = const_cast<ExampleEnvironment &>(
+          dynamic_cast<const ExampleEnvironment &>(envBase));
+      return std::make_unique<ShadowScene>(env, info);
+    };
+    return scene;
+  }
+  void onDraw(vkw::RenderPassRecorder &commands,
+              const imvk::Frame &frame) override {
+    imvk::utils::PipelineManager model{m_env.pipelinePool(), commands, frame};
+    m_env.model().drawShadow(model, commands, frame, m_env.light().projection(),
+                             m_lighting);
+    imvk::utils::PipelineManager display{m_env.pipelinePool(), commands, frame};
+    display.bind(m_geometry, m_env.light().projection(), m_material,
+                 m_lighting);
+    display.bindPipeline();
+    commands.draw(6, 1);
+  }
+
+private:
+  ExampleEnvironment &m_env;
+  imvk::StageSet<imvk::utils::LightingStage> m_lighting;
+  imvk::StageSet<imvk::utils::GeometryStage> m_geometry;
+  imvk::StageSet<imvk::utils::MaterialStage> m_material;
 };
 
 class MainScene : public imvk::graph::MatScene {
@@ -529,8 +629,17 @@ public:
               sceneInfo.descriptors.front().descriptor, 0);
           return builder;
         }()),
-        m_lighting(env.engine(), env.shaderLoader(), sceneInfo.renderingInfo) {
-    assert(sceneInfo.descriptors.size() == 1);
+        m_lighting([&] {
+          auto layout = imvk::StageLayout<imvk::utils::LightingStage>(
+              env.engine(), env.shaderLoader(), "directional_pbr_hdr",
+              sceneInfo.renderingInfo);
+          auto builder = imvk::StageSetBuilder{env.engine(), layout};
+          builder.addDescriptorSet(4)
+              .addDescriptor(env.light().uniform(), 0)
+              .addDescriptor(sceneInfo.descriptors[1].descriptor, 1);
+          return builder;
+        }()) {
+    assert(sceneInfo.descriptors.size() == 2);
     m_gui.updateRenderingInfo(sceneInfo.renderingInfo,
                               sceneInfo.framebufferInfo,
                               imvk::utils::GUI::InputMode::window);
@@ -547,6 +656,8 @@ public:
         imvk::ir::colorAttachment(imvk::ir::LoadOp::clear));
     ret.attachments.front().clear = {.012f, .018f, .035f, 1.f};
     ret.descriptors.emplace_back(imvk::ir::sampledImage());
+    ret.descriptors.emplace_back(
+        imvk::ir::sampledImage(VK_SHADER_STAGE_FRAGMENT_BIT));
     ret.materialize = [](const imvk::graph::RuntimeEnvironment &envBase,
                          const imvk::graph::Scene::RuntimeInfo &sceneInfo) {
       assert(dynamic_cast<const imvk::utils::RuntimeEnvironment *>(&envBase));
@@ -566,12 +677,12 @@ public:
     m_env.camera().update();
     imvk::utils::PipelineManager mng{m_env.pipelinePool(), commands, frame};
     m_env.model().draw(mng, commands, frame, m_env.camera().projection(),
-                       m_lighting.stage());
+                       m_lighting);
 
     // Each independent pipeline sequence owns its descriptor binding cache.
     imvk::utils::PipelineManager display{m_env.pipelinePool(), commands, frame};
     display.bind(m_displayGeometry, m_env.camera().projection(),
-                 m_displayMaterial, m_lighting.stage());
+                 m_displayMaterial, m_lighting);
     display.bindPipeline();
     commands.draw(6, 1);
   }
@@ -581,7 +692,7 @@ private:
   imvk::utils::GUI m_gui;
   imvk::StageSet<imvk::utils::GeometryStage> m_displayGeometry;
   imvk::StageSet<imvk::utils::MaterialStage> m_displayMaterial;
-  DirectionalPBRLighting m_lighting;
+  imvk::StageSet<imvk::utils::LightingStage> m_lighting;
 };
 
 int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
@@ -610,16 +721,19 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
 
   auto offscreenScene = OffscreenScene::get();
   auto mainScene = MainScene::get();
+  auto shadowScene = ShadowScene::get();
   auto channelShuffle = ChannelShuffleComputeContext::get();
 
   mlir::MLIRContext graphCtx;
   auto workloads = imvk::utils::workshopWorkloads();
   auto iniWf = imvk::utils::workshopModule(graphCtx, mainScene, offscreenScene,
-                                           workloads);
+                                           shadowScene, workloads);
 
   ExampleEnvironment matEnv{graphicsEngine, window, scene};
   imvk::utils::GraphEditor::SceneTable availableScenes{
-      {"Main", std::cref(mainScene)}, {"Offscreen", std::cref(offscreenScene)}};
+      {"Main", std::cref(mainScene)},
+      {"Offscreen", std::cref(offscreenScene)},
+      {"Shadow", std::cref(shadowScene)}};
   imvk::utils::GraphEditor::ComputeContextTable availableComputeContexts{
       {"channel_shuffle", std::cref(channelShuffle)}};
   imvk::utils::GraphEditor ged{
@@ -636,6 +750,18 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
   while (!window.shouldClose() &&
          (smokeFrames == 0 || renderedFrames < smokeFrames)) {
     window.pollEvents();
+    if (smokeEditor) {
+      // Exercise projection reconstruction and the shader's visibility bypass
+      // in the existing validation lane, including the vertical-light case.
+      if (renderedFrames == 4)
+        matEnv.light().setDirection({0.f, -1.f, 0.f});
+      else if (renderedFrames == 5)
+        matEnv.light().setDirection({0.f, 0.f, 0.f});
+      else if (renderedFrames == 6)
+        matEnv.light().setDirection({-.4f, -1.f, -.25f});
+      matEnv.light().setShadows(renderedFrames != 7);
+    }
+    matEnv.light().update();
     if (window.clock().totalFrames() % 10000 == 0u) {
       allocLogger.stamp(10000);
     }

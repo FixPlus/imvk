@@ -954,6 +954,7 @@ struct GLTFModel::Materialized::Impl {
 
   struct Material {
     StageSet<MaterialStage> stage;
+    StageSet<MaterialStage> shadowStage;
     std::vector<Texture> textures;
   };
 
@@ -971,9 +972,20 @@ struct GLTFModel::Materialized::Impl {
                          depthTest(false), alphaBlend()),
         blendDoubleSided(engine, shaderLoader, "gltf", rasterization(true),
                          depthTest(false), alphaBlend()),
+        shadowSingleSided(engine, shaderLoader, "gltf_shadow",
+                          rasterization(false), depthTest(true)),
+        shadowDoubleSided(engine, shaderLoader, "gltf_shadow",
+                          rasterization(true), depthTest(true)),
         vertices(nullptr), indices(nullptr), sourcePath(source.m_sourcePath) {
     const auto &model = *source.m_handle.get();
     auto cpu = buildCPUModel(model, source.m_sourcePath);
+    bounds = {};
+    if (!cpu.vertices.empty())
+      bounds = {cpu.vertices.front().position, cpu.vertices.front().position};
+    for (const auto &vertex : cpu.vertices) {
+      bounds.min = glm::min(bounds.min, vertex.position);
+      bounds.max = glm::max(bounds.max, vertex.position);
+    }
     vertices = VertexBufferTy(engine, copyEngine, cpu.vertices);
     indices = IndexBufferTy(engine, copyEngine, cpu.indices);
     primitives.reserve(cpu.primitives.size());
@@ -1056,6 +1068,16 @@ struct GLTFModel::Materialized::Impl {
         .addDescriptor(emissiveView, 4)
         .addDescriptor(uniform, 5);
     result.stage = std::move(builder);
+    // Blended materials receive shadows, but only opaque/masked materials
+    // write the binary visibility represented by a single depth map.
+    if (!blend) {
+      StageSetBuilder<MaterialStage> shadowBuilder{
+          engine, doubleSided ? shadowDoubleSided : shadowSingleSided};
+      shadowBuilder.addDescriptorSet(3)
+          .addDescriptor(baseColorView, 0)
+          .addDescriptor(uniform, 5);
+      result.shadowStage = std::move(shadowBuilder);
+    }
     return result;
   }
 
@@ -1125,6 +1147,9 @@ struct GLTFModel::Materialized::Impl {
   StageLayout<MaterialStage> opaqueDoubleSided;
   StageLayout<MaterialStage> blendSingleSided;
   StageLayout<MaterialStage> blendDoubleSided;
+  StageLayout<MaterialStage> shadowSingleSided;
+  StageLayout<MaterialStage> shadowDoubleSided;
+  Bounds bounds;
   VertexBufferTy vertices;
   IndexBufferTy indices;
   std::vector<Primitive> primitives;
@@ -1159,6 +1184,33 @@ void GLTFModel::Materialized::draw(PipelineManager &pipelineManager,
       modelError(m_impl->sourcePath,
                  "primitive references an invalid material");
     pipelineManager.bind(m_impl->materials[material].stage);
+    pipelineManager.bindPipeline();
+    commands.drawIndexed(primitive.indexCount, 1, primitive.firstIndex, 0, 0);
+  }
+}
+
+GLTFModel::Bounds GLTFModel::Materialized::bounds() const {
+  return m_impl->bounds;
+}
+
+void GLTFModel::Materialized::drawShadow(
+    PipelineManager &pipelineManager, vkw::RenderPassRecorder &commands,
+    const Frame &frame, StageSet<ProjectionStage> projection,
+    StageSet<LightingStage> lighting) const {
+  commands.bindVertexBuffer(m_impl->vertices->use(frame), 0, 0);
+  commands.bindIndexBuffer(m_impl->indices->use(frame), 0);
+  pipelineManager.bind(m_impl->geometry, projection, lighting);
+  for (const auto &primitive : m_impl->primitives) {
+    const auto material = primitive.material >= 0
+                              ? static_cast<size_t>(primitive.material) + 1
+                              : 0;
+    if (material >= m_impl->materials.size())
+      modelError(m_impl->sourcePath,
+                 "primitive references an invalid material");
+    const auto &stage = m_impl->materials[material].shadowStage;
+    if (!stage)
+      continue;
+    pipelineManager.bind(stage);
     pipelineManager.bindPipeline();
     commands.drawIndexed(primitive.indexCount, 1, primitive.firstIndex, 0, 0);
   }
