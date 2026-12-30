@@ -23,32 +23,92 @@ void Runtime::addWorkload(mlir::Operation &operation,
   auto record = resolveWorkload(operation, registry);
   auto &engine = m_environment.engine();
   if (record.contract.kind == ir::WorkloadKind::host) {
-    auto materializeHost = [&]<HostResult T>(T initial) {
-      typename HostContext<T>::RuntimeInfo info;
-      auto context = std::get<decltype(HostContext<T>::materialize)>(
-          record.factory)(m_environment, info);
-      if (!context)
-        throw RuntimeError(RuntimeError::Code::missingCallback,
-                           "host factory returned null: @" + symbol);
-      MatHostValue<T> value(engine, initial);
-      m_values.try_emplace(operation.getResult(0), value);
-      addJob(operation,
-             [context = std::move(context), value = std::move(value)](
-                 vkw::BufferRecorder &, const Frame &frame) {
-               auto current = context->onHost(frame);
-               if constexpr (std::same_as<T, VkFormat>)
-                 if (!ir::isSupportedFormat(static_cast<uint32_t>(current)))
-                   throw RuntimeError(
-                       RuntimeError::Code::invalidDynamicValue,
-                       "host producer returned an unsupported image format");
-               if (value->get() != current)
-                 value.reset(frame.engine(), current);
-             });
-    };
-    if (record.contract.hostResult == ir::HostResultKind::integer)
-      materializeHost(uint64_t{0});
-    else
-      materializeHost(VK_FORMAT_UNDEFINED);
+    std::vector<MatHostInput> inputs;
+    inputs.reserve(operation.getNumOperands());
+    for (auto operand : operation.getOperands()) {
+      const auto &value = m_values.at(operand);
+      std::visit(
+          [&](const auto &handle) {
+            using T = std::decay_t<decltype(handle)>;
+            if constexpr (!std::same_as<T, std::monostate>)
+              inputs.emplace_back(handle);
+          },
+          value);
+    }
+    std::vector<MatHostInput> outputs;
+    outputs.reserve(operation.getNumResults());
+    for (auto [result, kind] :
+         llvm::zip(operation.getResults(), record.contract.hostResults)) {
+      auto add = [&](auto initial) {
+        using T = decltype(initial);
+        MatHostValue<T> value(engine, initial);
+        m_values.try_emplace(result, value);
+        outputs.emplace_back(std::move(value));
+      };
+      switch (kind) {
+      case ir::HostValueKind::integer:
+        add(uint64_t{0});
+        break;
+      case ir::HostValueKind::format:
+        add(VK_FORMAT_UNDEFINED);
+        break;
+      case ir::HostValueKind::imageKind:
+        add(uint32_t{0});
+        break;
+      case ir::HostValueKind::extent:
+        add(VkExtent3D{});
+        break;
+      }
+    }
+    HostContext::RuntimeInfo info{inputs, record.contract.hostResults};
+    auto context = std::get<WorkloadRegistry::HostFactory>(record.factory)(
+        m_environment, info);
+    if (!context)
+      throw RuntimeError(RuntimeError::Code::missingCallback,
+                         "host factory returned null: @" + symbol);
+    std::vector<graph::HostValue> results(outputs.size());
+    addJob(operation, [context = std::move(context),
+                       outputs = std::move(outputs),
+                       results = std::move(results)](
+                          vkw::BufferRecorder &, const Frame &frame) mutable {
+      std::fill(results.begin(), results.end(), graph::HostValue{});
+      context->onHost(frame, results);
+      // Validate the entire batch before changing any frame value.
+      for (size_t i = 0; i != results.size(); ++i) {
+        if (!std::visit(
+                [&](const auto &handle) {
+                  using T = std::remove_cvref_t<decltype(handle->get())>;
+                  return std::holds_alternative<T>(results[i]);
+                },
+                outputs[i]))
+          throw RuntimeError(RuntimeError::Code::invalidDynamicValue,
+                             "host result is unwritten or has the wrong type");
+        if (auto format = std::get_if<VkFormat>(&results[i]);
+            format && !ir::isSupportedFormat(static_cast<uint32_t>(*format)))
+          throw RuntimeError(
+              RuntimeError::Code::invalidDynamicValue,
+              "host producer returned an unsupported image format");
+      }
+      for (size_t i = 0; i != results.size(); ++i)
+        std::visit(
+            [&](const auto &value) {
+              using T = std::decay_t<decltype(value)>;
+              if constexpr (!std::same_as<T, std::monostate>) {
+                auto &handle = std::get<MatHostValue<T>>(outputs[i]);
+                auto old = handle->get();
+                bool equal;
+                if constexpr (std::same_as<T, VkExtent3D>)
+                  equal = old.width == value.width &&
+                          old.height == value.height &&
+                          old.depth == value.depth;
+                else
+                  equal = old == value;
+                if (!equal)
+                  handle.reset(frame.engine(), value);
+              }
+            },
+            results[i]);
+    });
     return;
   }
   std::vector<MatImage> images;

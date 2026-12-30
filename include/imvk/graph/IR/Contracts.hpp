@@ -14,7 +14,7 @@
 namespace imvk::ir {
 class ExternOp;
 enum class WorkloadKind { host, render, compute, command };
-enum class HostResultKind { integer, format };
+enum class HostValueKind { integer, format, imageKind, extent };
 
 // Context-independent descriptions. Registries own these rather than borrowing
 // attributes from an editable module or a separately owned MLIR context.
@@ -67,10 +67,11 @@ using BindingContract =
     std::variant<AttachmentContract, DescriptorContract, CommandContract>;
 struct WorkloadContract {
   WorkloadKind kind = WorkloadKind::command;
-  std::optional<HostResultKind> hostResult;
+  std::vector<HostValueKind> hostResults;
   std::vector<BindingContract> bindings;
   // Result j updates input resultBindings[j]; the reverse map is derived.
   std::vector<int32_t> resultBindings;
+  std::vector<HostValueKind> hostInputs;
   bool operator==(const WorkloadContract &) const = default;
 };
 

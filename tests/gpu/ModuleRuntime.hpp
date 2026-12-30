@@ -1,3 +1,4 @@
+#include "../HostWorkloads.hpp"
 #pragma once
 
 #include "GraphRuntime.hpp"
@@ -10,15 +11,30 @@
 
 namespace imvk::test {
 template <graph::HostResult T>
-class TestHostContext final : public graph::MatHostContext<T> {
+class TestHostContext final : public graph::SingleResultHost<T> {
 public:
   explicit TestHostContext(
       boost::compat::move_only_function<T(const Frame &)> callback)
       : m_callback(std::move(callback)) {}
-  T onHost(const Frame &frame) override { return m_callback(frame); }
+  T evaluate(const Frame &frame) override { return m_callback(frame); }
 
 private:
   boost::compat::move_only_function<T(const Frame &)> m_callback;
+};
+
+class TestHostBatchContext final : public graph::MatHostContext {
+public:
+  using Callback = boost::compat::move_only_function<void(
+      const Frame &, std::span<graph::HostValue>)>;
+  explicit TestHostBatchContext(Callback callback)
+      : callback(std::move(callback)) {}
+  void onHost(const Frame &frame,
+              std::span<graph::HostValue> results) override {
+    callback(frame, results);
+  }
+
+private:
+  Callback callback;
 };
 
 inline ir::FormatConstraint r32Constraint(bool anyNumeric = false) {

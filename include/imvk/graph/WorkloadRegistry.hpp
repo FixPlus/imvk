@@ -14,14 +14,13 @@ class WorkloadRegistry {
 public:
   using HostInteger = std::function<uint64_t()>;
   using HostFormat = std::function<uint32_t()>;
-  using HostIntegerFactory = decltype(HostContext<uint64_t>::materialize);
-  using HostFormatFactory = decltype(HostContext<VkFormat>::materialize);
+  using HostFactory = decltype(HostContext::materialize);
   using RenderFactory = decltype(Scene::materialize);
   using ComputeFactory = decltype(ComputeContext::materialize);
   using CommandFactory = std::function<MatNode(const RuntimeEnvironment &,
                                                std::span<const MatImage>)>;
-  using Factory = std::variant<HostIntegerFactory, HostFormatFactory,
-                               RenderFactory, ComputeFactory, CommandFactory>;
+  using Factory =
+      std::variant<HostFactory, RenderFactory, ComputeFactory, CommandFactory>;
   struct Record {
     ir::WorkloadContract contract;
     Factory factory;
@@ -35,14 +34,11 @@ public:
   };
   void set(llvm::StringRef name, ir::WorkloadContract contract,
            Factory factory);
-  template <HostResult T>
-  void setHost(llvm::StringRef name, const HostContext<T> &context) {
+  void setHost(llvm::StringRef name, const HostContext &context) {
     setHost(name, hostContract(context), context.materialize);
   }
   void setHost(llvm::StringRef name, ir::WorkloadContract contract,
-               HostIntegerFactory factory);
-  void setHost(llvm::StringRef name, ir::WorkloadContract contract,
-               HostFormatFactory factory);
+               HostFactory factory);
   // Convenience adapters; callbacks are copied into each materialized object.
   void setHostInteger(llvm::StringRef name, HostInteger callback);
   void setHostFormat(llvm::StringRef name, HostFormat callback);

@@ -185,12 +185,12 @@ TEST_F(VulkanRenderTest,
   });
   ir::GraphBuilder source(context);
   auto producer = source.declareWorkload(
-      "format", {ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}});
+      "format", {ir::WorkloadKind::host, {ir::HostValueKind::format}, {}, {}});
   ASSERT_TRUE(mlir::succeeded(producer));
   auto value = source.call(*producer);
   ASSERT_TRUE(mlir::succeeded(value));
   auto layerProducer = source.declareWorkload(
-      "layers", {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+      "layers", {ir::WorkloadKind::host, {ir::HostValueKind::integer}, {}, {}});
   ASSERT_TRUE(mlir::succeeded(layerProducer));
   auto layerValue = source.call(*layerProducer);
   ASSERT_TRUE(mlir::succeeded(layerValue));

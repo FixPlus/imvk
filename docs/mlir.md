@@ -251,10 +251,10 @@ Bodyless `imvk.extern` declarations carry the full resource contract. Host,
 render, compute and command calls reference them through MLIR symbol attributes.
 Result mappings name updated operand positions, including sparse descriptor
 positions. Repeated read-only operands are allowed; writable aliases of the same
-logical value are rejected. Host calls remain ordered runtime sources.
+logical value are rejected. Host calls execute in graph order, including calls with no results.
 
 `imvk/graph/Workloads.hpp` supplies `Scene`, `ComputeContext` and
-`HostContext<T>` descriptions; `imvk/graph/WorkloadRegistry.hpp` supplies the
+`HostContext` descriptions; `imvk/graph/WorkloadRegistry.hpp` supplies the
 runtime registry. Its records own context-independent contracts and factories.
 `setScene`, `setCompute` and `setHost` copy typed factories and derive their
 contracts with `sceneContract`, `computeContract` and `hostContract`.
@@ -264,15 +264,31 @@ Materialization creates an owned runtime object once per call, independent of
 later registry replacement or destruction. Borrowed captures keep their usual
 caller lifetime. Factory argument descriptions and spans are call-local.
 
-Host descriptions support `uint64_t` and `VkFormat` results, corresponding to
-`i64` and `!imvk.format` in the IR. Their factories receive a
-`RuntimeEnvironment` and `HostContext<T>::RuntimeInfo` (currently empty because
-host calls have no inputs), and return a `unique_ptr<MatHostContext<T>>`.
-`onHost(const Frame &)` evaluates the source once per call during each run.
-The runtime publishes changed results through frame-value nodes, which
-invalidate dependent images and pipelines. The convenience methods
-`setHostInteger` and `setHostFormat` adapt existing callbacks to this same
-materialization and execution path.
+Host descriptions declare ordered `inputs` and `results` lists of
+`ir::HostValueKind`, each allowing zero or more entries. The supported mappings
+are `integer` / `uint64_t` / `i64`, `imageKind` / `uint32_t` / `i32`,
+`format` / `VkFormat` / `!imvk.format`, and `extent` / `VkExtent3D` /
+`vector<3xi32>`. Signatures are fixed per declaration and checked against every
+call and registry record. Host declarations have empty image bindings and result
+maps; their function type encodes the complete host signature.
+
+Factories receive `RuntimeEnvironment` and `HostContext::RuntimeInfo`, and
+return `unique_ptr<MatHostContext>`. Runtime info contains ordered input handles
+(`MatHostInput`, a variant of existing frame-value handles) and result types.
+Copy needed handles into the returned object; the spans are borrowed only during
+the factory call. Resolve inputs with `handle->use(frame)` during execution so
+lazy derived metadata reconstructs after upstream changes.
+
+`onHost(const Frame &, std::span<HostValue>)` runs once per call during each run.
+Write every result slot with its declared C++ type. The runtime resets slots to
+`monostate` before invocation and validates the whole batch, including supported
+formats, before publishing any results. Missing or mistyped results report
+`invalidDynamicValue`; callback exceptions propagate unchanged. Result spans
+are borrowed for the invocation only. The runtime allocates slots and output
+nodes once during materialization, and publishes changed values through existing
+frame nodes to invalidate dependent images and pipelines. Publication itself
+retains the existing frame-node exception guarantees.
+`setHostInteger` and `setHostFormat` adapt single-result callbacks to this path.
 
 Custom node subclasses and pointer-name import tables are no longer supported.
 Create registered operations with `ir::GraphBuilder` and declare named workloads.

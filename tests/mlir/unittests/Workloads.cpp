@@ -1,3 +1,4 @@
+#include "../../HostWorkloads.hpp"
 #include <gtest/gtest.h>
 
 #include "imvk/graph/IR/Builders.hpp"
@@ -13,22 +14,70 @@ static_assert(!HostResult<uint32_t> && !HostResult<int64_t>);
 
 template <HostResult T> struct HostFactory {
   T value;
-  std::unique_ptr<MatHostContext<T>>
+  std::unique_ptr<SingleResultHost<T>>
   operator()(const RuntimeEnvironment &,
-             const typename HostContext<T>::RuntimeInfo &) const {
+             const typename HostContext::RuntimeInfo &) const {
     return {};
   }
 };
 
+TEST(Workloads, HostSignaturesRoundTripAndMatchAllArguments) {
+  mlir::MLIRContext context;
+  ir::GraphBuilder graph(context);
+  using K = ir::HostValueKind;
+  HostContext host{{K::integer, K::format, K::extent, K::imageKind},
+                   {K::integer, K::format, K::extent, K::imageKind},
+                   {}};
+  auto contract = hostContract(host);
+  auto declaration = graph.declareWorkload("mixed", contract);
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  auto decoded = ir::readContract(*declaration);
+  ASSERT_TRUE(mlir::succeeded(decoded));
+  EXPECT_EQ(*decoded, contract);
+  auto extent = graph.extent({8, 8, 1});
+  llvm::SmallVector<mlir::Value> inputs{graph.integer(1),
+                                        graph.format(VK_FORMAT_R32_UINT),
+                                        extent.components, extent.kind};
+  ASSERT_TRUE(mlir::succeeded(graph.call(*declaration, inputs)));
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  EXPECT_TRUE(mlir::failed(graph.call(*declaration)));
+  auto wrong = inputs;
+  wrong[0] = inputs[1];
+  EXPECT_TRUE(mlir::failed(graph.call(*declaration, wrong)));
+  auto empty = graph.declareWorkload("empty", hostContract({}));
+  ASSERT_TRUE(mlir::succeeded(empty));
+  ASSERT_TRUE(mlir::succeeded(graph.call(*empty)));
+  EXPECT_TRUE(mlir::succeeded(mlir::verify(graph.module())));
+  auto invalid = contract;
+  invalid.hostInputs.push_back(static_cast<K>(999));
+  EXPECT_TRUE(ir::invalidContract(invalid));
+  invalid = contract;
+  invalid.bindings.push_back(ir::storageImage());
+  EXPECT_TRUE(ir::invalidContract(invalid));
+  WorkloadRegistry registry;
+  host.materialize = [](const auto &,
+                        const auto &) -> std::unique_ptr<MatHostContext> {
+    return {};
+  };
+  registry.setHost("mixed", host);
+  auto call = *graph.entry().getOps<ir::HostCallOp>().begin();
+  EXPECT_TRUE(mlir::succeeded(registry.resolve(*call)));
+  host.inputs[0] = K::format;
+  registry.setHost("mixed", host);
+  EXPECT_TRUE(mlir::failed(registry.resolve(*call)));
+}
+
 TEST(Workloads, HostContractsAndFactoriesValidateResultTypes) {
-  HostContext<uint64_t> integer;
-  HostContext<VkFormat> format;
+  HostContext integer = singleHost<uint64_t>();
+  HostContext format = singleHost<VkFormat>();
   const auto integerContract = hostContract(integer);
   const auto formatContract = hostContract(format);
   EXPECT_EQ(integerContract.kind, ir::WorkloadKind::host);
-  EXPECT_EQ(integerContract.hostResult, ir::HostResultKind::integer);
+  EXPECT_EQ(integerContract.hostResults,
+            std::vector{ir::HostValueKind::integer});
   EXPECT_EQ(formatContract.kind, ir::WorkloadKind::host);
-  EXPECT_EQ(formatContract.hostResult, ir::HostResultKind::format);
+  EXPECT_EQ(formatContract.hostResults, std::vector{ir::HostValueKind::format});
   for (const auto &contract : {integerContract, formatContract}) {
     EXPECT_TRUE(contract.bindings.empty());
     EXPECT_TRUE(contract.resultBindings.empty());
@@ -41,10 +90,10 @@ TEST(Workloads, HostContractsAndFactoriesValidateResultTypes) {
   EXPECT_THROW(registry.setHostFormat("format", {}), std::invalid_argument);
   integer.materialize = HostFactory<uint64_t>{7};
   format.materialize = HostFactory<VkFormat>{VK_FORMAT_R32_UINT};
-  EXPECT_THROW(registry.setHost("integer", integerContract, format.materialize),
-               std::invalid_argument);
-  EXPECT_THROW(registry.setHost("format", formatContract, integer.materialize),
-               std::invalid_argument);
+  EXPECT_NO_THROW(
+      registry.setHost("integer", integerContract, format.materialize));
+  EXPECT_NO_THROW(
+      registry.setHost("format", formatContract, integer.materialize));
   EXPECT_THROW(
       registry.setHost("compute", computeContract({}), integer.materialize),
       std::invalid_argument);
@@ -55,10 +104,10 @@ TEST(Workloads, HostResolutionDoesNotInvokeFactoriesOrAdapterCallbacks) {
   ir::GraphBuilder graph(context);
   WorkloadRegistry registry;
   unsigned factories = 0, callbacks = 0;
-  HostContext<uint64_t> integer;
+  HostContext integer = singleHost<uint64_t>();
   integer.materialize =
       [&](const auto &,
-          const auto &) -> std::unique_ptr<MatHostContext<uint64_t>> {
+          const auto &) -> std::unique_ptr<SingleResultHost<uint64_t>> {
     ++factories;
     return {};
   };
@@ -75,8 +124,8 @@ TEST(Workloads, HostResolutionDoesNotInvokeFactoriesOrAdapterCallbacks) {
   });
   auto adapted = registry.resolve(*call);
   ASSERT_TRUE(mlir::succeeded(adapted));
-  EXPECT_TRUE(std::holds_alternative<WorkloadRegistry::HostIntegerFactory>(
-      adapted->factory));
+  EXPECT_TRUE(
+      std::holds_alternative<WorkloadRegistry::HostFactory>(adapted->factory));
   registry.setHostFormat("host", [&] {
     ++callbacks;
     return uint32_t{VK_FORMAT_R32_UINT};
@@ -92,7 +141,7 @@ TEST(Workloads, MissingAndWrongContractsFailWithoutInvokingFactories) {
   mlir::MLIRContext context;
   ir::GraphBuilder graph(context);
   ir::WorkloadContract contract{
-      ir::WorkloadKind::compute, std::nullopt, {ir::storageImage(true)}, {0}};
+      ir::WorkloadKind::compute, {}, {ir::storageImage(true)}, {0}};
   auto declaration = graph.declareWorkload("compute.writer", contract);
   ASSERT_TRUE(mlir::succeeded(declaration));
   auto image = graph.makeImage(graph.extent({8, 8, 1}), graph.format(37));
@@ -169,23 +218,27 @@ TEST(Workloads, ResolvedRecordsOwnCopiesAndSurviveRegistryReplacement) {
   mlir::MLIRContext context;
   ir::GraphBuilder graph(context);
   auto declaration = graph.declareWorkload(
-      "host", {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+      "host", {ir::WorkloadKind::host, {ir::HostValueKind::integer}, {}, {}});
   ASSERT_TRUE(mlir::succeeded(declaration));
   ASSERT_TRUE(mlir::succeeded(graph.call(*declaration)));
   auto call = *graph.entry().getOps<ir::HostCallOp>().begin();
   WorkloadRegistry registry;
-  registry.setHost("host", HostContext<uint64_t>{HostFactory<uint64_t>{7}});
+  registry.setHost("host", HostContext{singleHost<uint64_t>().results,
+                                       {},
+                                       HostFactory<uint64_t>{7}});
   auto original = registry.resolve(*call);
   ASSERT_TRUE(mlir::succeeded(original));
-  registry.setHost("host", HostContext<uint64_t>{HostFactory<uint64_t>{13}});
+  registry.setHost("host", HostContext{singleHost<uint64_t>().results,
+                                       {},
+                                       HostFactory<uint64_t>{13}});
   auto replacement = registry.resolve(*call);
   ASSERT_TRUE(mlir::succeeded(replacement));
   registry = {};
-  EXPECT_EQ(std::get<WorkloadRegistry::HostIntegerFactory>(original->factory)
+  EXPECT_EQ(std::get<WorkloadRegistry::HostFactory>(original->factory)
                 .target<HostFactory<uint64_t>>()
                 ->value,
             7u);
-  EXPECT_EQ(std::get<WorkloadRegistry::HostIntegerFactory>(replacement->factory)
+  EXPECT_EQ(std::get<WorkloadRegistry::HostFactory>(replacement->factory)
                 .target<HostFactory<uint64_t>>()
                 ->value,
             13u);
@@ -198,9 +251,9 @@ TEST(Workloads, ThrowingFactoryCopiesPreserveRecordsAndRegistry) {
       if (fail)
         throw CopyFailure{};
     }
-    std::unique_ptr<MatHostContext<uint64_t>>
+    std::unique_ptr<SingleResultHost<uint64_t>>
     operator()(const RuntimeEnvironment &,
-               const HostContext<uint64_t>::RuntimeInfo &) const {
+               const HostContext::RuntimeInfo &) const {
       return {};
     }
     bool &fail;
@@ -208,37 +261,37 @@ TEST(Workloads, ThrowingFactoryCopiesPreserveRecordsAndRegistry) {
   mlir::MLIRContext context;
   ir::GraphBuilder graph(context);
   auto declaration = graph.declareWorkload(
-      "host", {ir::WorkloadKind::host, ir::HostResultKind::integer, {}, {}});
+      "host", {ir::WorkloadKind::host, {ir::HostValueKind::integer}, {}, {}});
   ASSERT_TRUE(mlir::succeeded(declaration));
   ASSERT_TRUE(mlir::succeeded(graph.call(*declaration)));
   auto call = *graph.entry().getOps<ir::HostCallOp>().begin();
   bool fail = false;
   WorkloadRegistry registry;
-  registry.setHost("host", HostContext<uint64_t>{Factory(fail)});
+  registry.setHost(
+      "host", HostContext{singleHost<uint64_t>().results, {}, Factory(fail)});
   auto original = registry.resolve(*call);
   ASSERT_TRUE(mlir::succeeded(original));
   WorkloadRegistry::Record target{
-      {ir::WorkloadKind::host, ir::HostResultKind::format, {}, {}},
-      WorkloadRegistry::HostFormatFactory(
-          HostFactory<VkFormat>{VK_FORMAT_R32_UINT})};
+      {ir::WorkloadKind::host, {ir::HostValueKind::format}, {}, {}},
+      WorkloadRegistry::HostFactory(HostFactory<VkFormat>{VK_FORMAT_R32_UINT})};
   const auto before = target.contract;
   fail = true;
   EXPECT_THROW((void)registry.resolve(*call), CopyFailure);
   EXPECT_THROW((WorkloadRegistry(registry)), CopyFailure);
   EXPECT_THROW(target = *original, CopyFailure);
   EXPECT_EQ(target.contract, before);
-  ASSERT_TRUE(std::holds_alternative<WorkloadRegistry::HostFormatFactory>(
-      target.factory));
-  EXPECT_EQ(std::get<WorkloadRegistry::HostFormatFactory>(target.factory)
+  ASSERT_TRUE(
+      std::holds_alternative<WorkloadRegistry::HostFactory>(target.factory));
+  EXPECT_EQ(std::get<WorkloadRegistry::HostFactory>(target.factory)
                 .target<HostFactory<VkFormat>>()
                 ->value,
             VK_FORMAT_R32_UINT);
   fail = false;
   target = *original;
   EXPECT_EQ(target.contract, original->contract);
-  EXPECT_NE(std::get<WorkloadRegistry::HostIntegerFactory>(target.factory)
-                .target<Factory>(),
-            nullptr);
+  EXPECT_NE(
+      std::get<WorkloadRegistry::HostFactory>(target.factory).target<Factory>(),
+      nullptr);
   EXPECT_TRUE(mlir::succeeded(registry.resolve(*call)));
 }
 TEST(Workloads, SceneAdapterMapsAttachmentPositionsAndKeepsUnconstrainedViews) {

@@ -41,16 +41,19 @@ captures or temporary argument storage. Image resource reconstruction and
 lifetime dependencies are handled by frame object nodes. A changed allocation
 does not rematerialize a workload or invalidate its `MatImage` handles.
 
-Host workloads return a `uint64_t` integer or `VkFormat` through
-`MatHostContext<T>::onHost(const Frame &)`. Each host call owns a separate
-materialized object, even when several calls reference the same workload symbol.
-Evaluation runs in graph order on every `Runtime::run`, including calls with
-unused results. The runtime validates formats before publishing them and updates
-the corresponding frame-value node only when its value changes. These changes
-invalidate dependent resources through the existing frame-object graph.
-`setHostInteger` and `setHostFormat` wrap their callbacks in materialization
-factories; their callbacks are copied into each returned object and evaluated
-only during recording.
+Host workloads accept and produce ordered lists of integers, formats, extents
+and image kinds through `HostContext` and `MatHostContext`. Factories receive
+borrowed input-handle and result-type spans. Returned objects retain required
+handles by value and resolve them with `use(frame)` during execution. Each host
+call owns a separate materialized object, even when several calls reference the
+same symbol. Evaluation runs in graph order on every `Runtime::run`, including
+calls with zero or unused results. The runtime supplies borrowed result slots,
+resets them before every invocation, and validates all writes before publication.
+It updates frame-value nodes only when values change, invalidating dependent
+resources through the existing frame-object graph. Callback exceptions leave
+result slots unpublished and propagate unchanged. `setHostInteger` and
+`setHostFormat` copy callbacks into each returned object and evaluate them only
+during recording.
 
 Framebuffer extent metadata also resolves lazily, after its reference image has
 resolved for the frame. Use `FramebufferInfo::isSwapchain()` to choose a GUI

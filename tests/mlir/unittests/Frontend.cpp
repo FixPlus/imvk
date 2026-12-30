@@ -10,7 +10,7 @@
 namespace imvk::ir {
 namespace {
 WorkloadContract writer() {
-  return {WorkloadKind::compute, std::nullopt, {storageImage(true)}, {0}};
+  return {WorkloadKind::compute, {}, {storageImage(true)}, {0}};
 }
 TEST(Frontend, NamedOffscreenWriterSurvivesSerializationAndContextDestruction) {
   std::string text;
@@ -73,7 +73,8 @@ TEST(Frontend, DefaultRenderComputeModuleRoundTripsAndCompilesWithoutRegistry) {
         {WorkloadKind::render, {}, {colorAttachment()}, {0}});
     auto compute = graph.declareWorkload("compute.shuffle", writer());
     auto surface = graph.declareWorkload(
-        "surface.format", {WorkloadKind::host, HostResultKind::format, {}, {}});
+        "surface.format",
+        {WorkloadKind::host, {ir::HostValueKind::format}, {}, {}});
     ASSERT_TRUE(mlir::succeeded(main));
     ASSERT_TRUE(mlir::succeeded(offscreen));
     ASSERT_TRUE(mlir::succeeded(compute));
@@ -137,7 +138,7 @@ TEST(Frontend, UpdatedResultUsesItsDeclaredInputPosition) {
   GraphBuilder graph(context);
   WorkloadContract contract{
       WorkloadKind::compute,
-      std::nullopt,
+      {},
       {sampledImage(0x20), storageImage(), storageImage(true)},
       {2}};
   auto declaration = graph.declareWorkload("compute.sparse", contract);
