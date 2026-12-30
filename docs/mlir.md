@@ -516,10 +516,46 @@ result/bin/graph_editor --check-assets
 timeout 90 result/bin/graph_editor --smoke-frames 30 --smoke-editor
 ```
 
-The graph uses named scene/compute declarations and exports `color` and
-`texture`. A named host source supplies the current swapchain format; the
-compiler keeps its explicit 2D screen kind. Offscreen compute uses a separate
-RGBA image, so presentation does not replace incompatible logical metadata.
+The default **Neon Workshop** is a generated 3D gallery with metallic spheres,
+a glowing ring, steps, and an animated display. No external assets are needed.
+`Workshop.cpp` builds its ordinary MLIR source and supplies named workloads:
+
+- An animation host feeds milliseconds into a procedural pattern compute pass.
+- The original texture branches through clone/copy operations and a custom
+  command copy before a selectable compute effect. The processed texture drives
+  a real surface in the gallery.
+- The gallery renders linear RGBA32F HDR color, normals, and stored D32 depth.
+- Image extent queries and half extents drive bright extraction and two blur
+  passes. Graph resizes use nearest blits; the blur is implemented by compute.
+- A 32 x 18 luminance image samples the HDR scene. Its readback feeds a host
+  geometric-mean exposure calculation, then the final GPU composite. Exposure
+  uses integer milli-units: 1000 means 1x. This intentionally demonstrates a
+  same-frame GPU/host/GPU wait, even though readback traffic is small.
+- The composite adds bloom, tone maps, and includes a depth/normals inset.
+  Conversion to the host-provided surface format precedes presentation.
+
+Named outputs are `color`, `texture`, `original`, `hdr`, `bloom`, and
+`diagnostics`. Scene preview's output selector recompiles the display connection
+without changing the editable graph. HDR previews show the raw values; choose
+`color` for the tone-mapped result. The Experiments button lists starter edits:
+
+1. Select the shuffle workload and change it to `compute.invert` or
+   `compute.posterize`; compatible choices retain connections.
+2. Reconnect the gallery texture input to `original`, or insert another effect.
+3. Change `compute.composite` to `compute.comparison` for a before/after split.
+4. Connect the labelled manual-exposure constant to the compositor parameter.
+   Remove the exposure host and its readback node too to eliminate the host wait;
+   observable nodes continue to run even when their results are unused.
+5. Reconnect half extents to the screen extent, or insert another Half extent
+   node for quarter-resolution processing.
+6. Keep an older image connected downstream while inserting a writable effect
+   on it, then inspect the compiler's preservation copies and barriers.
+
+Apply changes to run edits. F1 shows the complete image; hold right mouse to
+look, use W/A/S/D to move, Space/Ctrl vertically, and Shift for faster motion.
+The existing `--scene NAME|PATH` option selects another glTF subject for the
+same processing graph. Arrays, volumes, and mip-chain authoring remain separate
+experiments; the default uses single-layer, single-mip 2D color/depth images.
 
 The editor uses typed draft pins and stable node IDs. Edit constants, reconnect
 pins, or create operations from the background menu, then apply the changes.

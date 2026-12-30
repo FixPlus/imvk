@@ -9,6 +9,7 @@
 #include "imvk/copy/Engine.hpp"
 #include "imvk/graph/Runtime.hpp"
 #include "imvk/graph/Workloads.hpp"
+#include "imvk/graph/WorkloadRegistry.hpp"
 #include "imvk/graphics/Engine.hpp"
 
 #include <map>
@@ -74,10 +75,14 @@ public:
       std::map<std::string,
                std::reference_wrapper<const imvk::graph::ComputeContext>>;
 
-  GraphEditor(const RuntimeEnvironment &me,
-              mlir::OwningOpRef<mlir::ModuleOp> initialModule,
-              SceneTable availableScenes = {},
-              ComputeContextTable availableComputeContexts = {});
+  // Extra records expose host/command workloads as well as typed scene/compute
+  // choices.
+  GraphEditor(
+      const RuntimeEnvironment &me,
+      mlir::OwningOpRef<mlir::ModuleOp> initialModule,
+      SceneTable availableScenes = {},
+      ComputeContextTable availableComputeContexts = {},
+      std::map<std::string, graph::WorkloadRegistry::Record> workloads = {});
   ~GraphEditor();
   class RecordingCancelled : public std::runtime_error {
   public:

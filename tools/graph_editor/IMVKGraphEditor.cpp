@@ -122,6 +122,7 @@ struct GraphEditor::Impl {
        activeOriginal = false;
   bool candidateOriginal = false, switchKeyDown = false;
   bool linearPreview = true;
+  std::string previewOutput = "color";
   bool activeFailed = false;
   VkImageUsageFlags recoveryUsage = 0;
   VkImageUsageFlags activeUsage, savedUsage;
@@ -139,7 +140,8 @@ struct GraphEditor::Impl {
   }
 
   Impl(const RuntimeEnvironment &env, mlir::ModuleOp source,
-       const SceneTable &scenes, const ComputeContextTable &computes)
+       const SceneTable &scenes, const ComputeContextTable &computes,
+       const std::map<std::string, graph::WorkloadRegistry::Record> &workloads)
       : environment(env), draft(source),
         activeUsage(env.engine().swapchainUsage()), savedUsage(activeUsage) {
     auto gui = [this](GraphScene &scene, const Frame &) { onGui(scene); };
@@ -174,6 +176,10 @@ struct GraphEditor::Impl {
       registry.setCompute(symbol, compute);
       choices.emplace(symbol, graph::computeContract(compute));
     }
+    for (const auto &[name, record] : workloads) {
+      registry.set(name, record.contract, record.factory);
+      choices.emplace(name, record.contract);
+    }
     prepare();
     if (!candidate)
       throw editorError(diagnostics);
@@ -186,8 +192,14 @@ struct GraphEditor::Impl {
     for (auto &operand : returned->getOpOperands())
       if (ir::isPresentedOperand(operand))
         presented = operand.getOperandNumber();
+    unsigned previewIndex = presented.value_or(0);
+    for (unsigned i = 0; i < entry.getNumResults(); ++i)
+      if (auto name = entry.getResultAttrOfType<mlir::StringAttr>(
+              i, "imvk.export_name");
+          name && name.getValue() == previewOutput)
+        previewIndex = i;
     mlir::Value preview = returned.getNumOperands()
-                              ? returned.getOperand(presented.value_or(0))
+                              ? returned.getOperand(previewIndex)
                               : mlir::Value{};
     auto &scene = preview ? guiPreview : guiEmpty;
     auto external = declaration(
@@ -456,6 +468,25 @@ struct GraphEditor::Impl {
           requested = true;
         if (ImGui::IsItemHovered())
           ImGui::SetTooltip("F1: switch between editor and original scene");
+        ImGui::SameLine();
+        if (ImGui::Button("Experiments"))
+          ImGui::OpenPopup("Workshop experiments");
+        if (ImGui::BeginPopup("Workshop experiments")) {
+          ImGui::TextUnformatted(
+              "1. Change compute.shuffle to invert or posterize.");
+          ImGui::TextUnformatted(
+              "2. Feed Original into the gallery texture input.");
+          ImGui::TextUnformatted(
+              "3. Change composite to comparison for a split view.");
+          ImGui::TextUnformatted(
+              "4. Replace measured exposure with 1000 (1x).");
+          ImGui::TextUnformatted("5. Reconnect Half extent to Screen extent.");
+          ImGui::TextUnformatted("6. Add a writable effect; retain its input "
+                                 "to inspect preservation.");
+          ImGui::TextUnformatted("Choose an intermediate in Scene preview. "
+                                 "Apply changes to run edits.");
+          ImGui::EndPopup();
+        }
       };
       auto preview = [&] {
         if (scene.resultBuffer()) {
@@ -470,6 +501,20 @@ struct GraphEditor::Impl {
           ImGui::TextDisabled("No exported or presented image");
       };
       auto previewControls = [&] {
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
+        if (ImGui::BeginCombo("Preview output", previewOutput.c_str())) {
+          for (const auto &node : draft.nodes())
+            if (node.terminator)
+              for (unsigned i = 0; i < node.inputs.size(); ++i) {
+                auto name = draft.outputName(i).str();
+                if (ImGui::Selectable(name.c_str(), name == previewOutput)) {
+                  previewOutput = name;
+                  requested = true;
+                }
+              }
+          ImGui::EndCombo();
+        }
+        ImGui::SameLine();
         ImGui::Checkbox("Linear filtering", &linearPreview);
       };
       if (debugUI.drawPanels(*ui, editor.get(), preview, toolbar,
@@ -665,8 +710,9 @@ struct GraphEditor::Impl {
 
 GraphEditor::GraphEditor(const RuntimeEnvironment &env,
                          mlir::OwningOpRef<mlir::ModuleOp> initial,
-                         SceneTable scenes, ComputeContextTable computes)
-    : m_impl(std::make_unique<Impl>(env, *initial, scenes, computes)) {}
+                         SceneTable scenes, ComputeContextTable computes,
+                         std::map<std::string, graph::WorkloadRegistry::Record> workloads)
+    : m_impl(std::make_unique<Impl>(env, *initial, scenes, computes, workloads)) {}
 GraphEditor::~GraphEditor() = default;
 void GraphEditor::onRecord(vkw::BufferRecorder &commands, const Frame &frame) {
   m_impl->record([&](graph::Runtime &runtime) { runtime.run(commands, frame); },

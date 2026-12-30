@@ -8,6 +8,7 @@
 #include "IMVKTexture.hpp"
 #include "IMVKWindow.hpp"
 #include "IMVKgui.hpp"
+#include "Workshop.hpp"
 
 #include "imvk/base/Context.hpp"
 #include "imvk/base/Frame.hpp"
@@ -135,75 +136,6 @@ private:
   size_t freeAcc = 0;
   size_t sizeAllocAcc = 0;
 };
-
-class MySampleWidget {
-public:
-  MySampleWidget(imvk::GraphicsEngine &engine, imvk::utils::GUI &ui) {
-    std::tie(m_imageId, m_image) = ui.addImage(imvk::NullDescriptor{engine});
-  }
-
-  void onGui(imvk::utils::Window &w) {
-    ImGui::SetNextWindowSize(ImVec2(0, 0));
-    ImGui::Begin("offscreen");
-    ImGui::Text("fps: %.2f", w.clock().fps());
-    imvk::utils::GUI::setNoAlpha();
-    ImGui::Image(m_imageId, ImVec2(300, 300));
-    imvk::utils::GUI::reset();
-    ImGui::End();
-  }
-
-  void updateImage(imvk::Descriptor desc) {
-    m_image.getSet(3).replaceDescriptor(std::move(desc), /* binding */ 0);
-  }
-
-private:
-  ImTextureID m_imageId;
-  imvk::StageSet<imvk::utils::MaterialStage> m_image;
-};
-
-static mlir::OwningOpRef<mlir::ModuleOp>
-basicModule(mlir::MLIRContext &context, const imvk::graph::Scene &mainScene,
-            const imvk::graph::Scene &offscreenScene,
-            const imvk::graph::ComputeContext &channelShuffle) {
-  imvk::ir::GraphBuilder graph(context);
-  auto main = graph.declareWorkload("scene.Main",
-                                    imvk::graph::sceneContract(mainScene));
-  auto offscreen = graph.declareWorkload(
-      "scene.Offscreen", imvk::graph::sceneContract(offscreenScene));
-  auto compute = graph.declareWorkload(
-      "compute.channel_shuffle", imvk::graph::computeContract(channelShuffle));
-  auto surfaceFormat = graph.declareWorkload("surface.format",
-                                             {imvk::ir::WorkloadKind::host,
-                                              {imvk::ir::HostValueKind::format},
-                                              {},
-                                              {}});
-  if (mlir::failed(main) || mlir::failed(offscreen) || mlir::failed(compute) ||
-      mlir::failed(surfaceFormat))
-    throw std::runtime_error("default graph workload declarations failed");
-  auto screen = graph.screenExtent();
-  auto format = graph.call(*surfaceFormat);
-  if (mlir::failed(format))
-    throw std::runtime_error("default graph surface format call failed");
-  auto color =
-      graph.assumeCompatibleFormat(graph.makeImage(screen, format->front()));
-  auto depth = graph.makeImage(screen, graph.format(VK_FORMAT_D32_SFLOAT));
-  auto offscreenImage =
-      graph.makeImage(screen, graph.format(VK_FORMAT_R8G8B8A8_UNORM));
-  auto renderedTexture = graph.call(*offscreen, offscreenImage);
-  if (mlir::failed(renderedTexture))
-    throw std::runtime_error("default graph offscreen call failed");
-  auto texture = graph.call(*compute, *renderedTexture);
-  if (mlir::failed(texture))
-    throw std::runtime_error("default graph compute call failed");
-  auto rendered = graph.call(*main, {color, depth, texture->front()});
-  if (mlir::failed(rendered))
-    throw std::runtime_error("default graph scene call failed");
-  if (mlir::failed(graph.setOutputs(
-          {{"color", graph.assumeCompatibleFormat(rendered->front()), true},
-           {"texture", texture->front()}})))
-    throw std::runtime_error("default graph export declaration failed");
-  return graph.takeModule();
-}
 
 class ChannelShuffleComputeContext final
     : public imvk::graph::MatComputeContext {
@@ -514,7 +446,7 @@ public:
             }),
         m_stage([&]() {
           auto layout = imvk::StageLayout<imvk::utils::LightingStage>(
-              engine, shaderLoader, "directional_pbr", renderingInfo);
+              engine, shaderLoader, "directional_pbr_hdr", renderingInfo);
           auto builder = imvk::StageSetBuilder{engine, layout};
           builder.addDescriptorSet(4).addDescriptor(m_uniform, 0);
           return imvk::StageSet<imvk::utils::LightingStage>(std::move(builder));
@@ -584,12 +516,24 @@ public:
             const imvk::graph::Scene::RuntimeInfo &sceneInfo)
       : m_env(env),
         m_gui(env.window(), env.engine(), env.copyEngine(), env.shaderLoader()),
-        m_offscreenWidget(env.engine(), m_gui),
+        m_displayGeometry(imvk::StageSetBuilder{
+            env.engine(), imvk::StageLayout<imvk::utils::GeometryStage>(
+                              env.engine(), env.shaderLoader(), "workshop")}),
+        m_displayMaterial([&] {
+          auto layout = imvk::StageLayout<imvk::utils::MaterialStage>(
+              env.engine(), env.shaderLoader(), "workshop",
+              vkw::RasterizationStateCreateInfo{},
+              vkw::DepthTestStateCreateInfo{VK_COMPARE_OP_LESS, true});
+          auto builder = imvk::StageSetBuilder{env.engine(), layout};
+          builder.addDescriptorSet(3).addDescriptor(
+              sceneInfo.descriptors.front().descriptor, 0);
+          return builder;
+        }()),
         m_lighting(env.engine(), env.shaderLoader(), sceneInfo.renderingInfo) {
     assert(sceneInfo.descriptors.size() == 1);
-    m_offscreenWidget.updateImage(sceneInfo.descriptors.front().descriptor);
     m_gui.updateRenderingInfo(sceneInfo.renderingInfo,
-                              sceneInfo.framebufferInfo);
+                              sceneInfo.framebufferInfo,
+                              imvk::utils::GUI::InputMode::window);
   }
   static imvk::graph::Scene get() {
     imvk::graph::Scene ret{};
@@ -598,6 +542,10 @@ public:
         imvk::ir::colorAttachment(imvk::ir::LoadOp::clear));
     ret.attachments.push_back(
         imvk::ir::depthAttachment(imvk::ir::LoadOp::clear));
+    ret.attachments.back().store = imvk::ir::StoreOp::store;
+    ret.attachments.push_back(
+        imvk::ir::colorAttachment(imvk::ir::LoadOp::clear));
+    ret.attachments.front().clear = {.012f, .018f, .035f, 1.f};
     ret.descriptors.emplace_back(imvk::ir::sampledImage());
     ret.materialize = [](const imvk::graph::RuntimeEnvironment &envBase,
                          const imvk::graph::Scene::RuntimeInfo &sceneInfo) {
@@ -612,28 +560,27 @@ public:
   }
   void onDraw(vkw::RenderPassRecorder &commands,
               const imvk::Frame &frame) override {
-    m_gui.gui([&]() {
-      ImGui::ShowDemoWindow();
-      m_offscreenWidget.onGui(m_env.window());
-      ImGui::Begin("camera controls");
-      ImGui::TextUnformatted("Hold right mouse button to look");
-      ImGui::TextUnformatted("W/A/S/D: move, Space/Ctrl: up/down");
-      ImGui::TextUnformatted("Left Shift: move faster");
-      ImGui::End();
-      m_lighting.onGui();
-    });
+    // Keep window input active in the F1 view; UI is composited by the editor
+    // after HDR processing, outside this multiple-attachment render pass.
+    m_gui.gui([] {});
     m_env.camera().update();
     imvk::utils::PipelineManager mng{m_env.pipelinePool(), commands, frame};
     m_env.model().draw(mng, commands, frame, m_env.camera().projection(),
                        m_lighting.stage());
 
-    m_gui.draw(mng, commands, frame);
+    // Each independent pipeline sequence owns its descriptor binding cache.
+    imvk::utils::PipelineManager display{m_env.pipelinePool(), commands, frame};
+    display.bind(m_displayGeometry, m_env.camera().projection(),
+                 m_displayMaterial, m_lighting.stage());
+    display.bindPipeline();
+    commands.draw(6, 1);
   }
 
 private:
   ExampleEnvironment &m_env;
   imvk::utils::GUI m_gui;
-  MySampleWidget m_offscreenWidget;
+  imvk::StageSet<imvk::utils::GeometryStage> m_displayGeometry;
+  imvk::StageSet<imvk::utils::MaterialStage> m_displayMaterial;
   DirectionalPBRLighting m_lighting;
 };
 
@@ -666,16 +613,18 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
   auto channelShuffle = ChannelShuffleComputeContext::get();
 
   mlir::MLIRContext graphCtx;
-  auto iniWf = basicModule(graphCtx, mainScene, offscreenScene, channelShuffle);
+  auto workloads = imvk::utils::workshopWorkloads();
+  auto iniWf = imvk::utils::workshopModule(graphCtx, mainScene, offscreenScene,
+                                           workloads);
 
   ExampleEnvironment matEnv{graphicsEngine, window, scene};
   imvk::utils::GraphEditor::SceneTable availableScenes{
       {"Main", std::cref(mainScene)}, {"Offscreen", std::cref(offscreenScene)}};
   imvk::utils::GraphEditor::ComputeContextTable availableComputeContexts{
       {"channel_shuffle", std::cref(channelShuffle)}};
-  imvk::utils::GraphEditor ged{matEnv, std::move(iniWf),
-                               std::move(availableScenes),
-                               std::move(availableComputeContexts)};
+  imvk::utils::GraphEditor ged{
+      matEnv, std::move(iniWf), std::move(availableScenes),
+      std::move(availableComputeContexts), std::move(workloads)};
 
   boost::scope::scope_fail flushOnFailure{[&] { graphicsEngine.flush(); }};
   //  Main application loop.

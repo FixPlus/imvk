@@ -26,7 +26,7 @@ if(BUILD_TESTING)
   endforeach()
 endif()
 
-add_executable(graph_editor main.cpp IMVKGraphEditor.cpp IMVKGraphEditor.hpp)
+add_executable(graph_editor main.cpp Workshop.cpp Workshop.hpp IMVKGraphEditor.cpp IMVKGraphEditor.hpp)
 target_link_libraries(graph_editor PRIVATE imvk_app_utils imvk_graph_editor_ui)
 install(TARGETS graph_editor RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 
