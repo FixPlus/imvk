@@ -34,3 +34,26 @@ independent background copy, and checks graphics-queue upload/readback contents.
 It skips this additional topology check on devices exposing only one usable
 family. The main copy and compute content tests remain mandatory in the GPU lane.
 See [lifetime and threading requirements](lifetimes.md) for shutdown and owner-thread rules.
+
+## Multiple batches in one frame
+
+Use `frame.submit(info)` for immediate offscreen work on the frame engine's queue.
+End its command recorder before submission. Record independent work into another
+buffer while the GPU executes the first batch. For readback, record a dependency
+from the producing device writes to HOST/HOST_READ, wait for that batch's token,
+invalidate noncoherent mapped memory, and inspect the results. Flush noncoherent
+host writes before submitting a CPU-dependent continuation. The returned callback
+submission remains the final batch; only it may access swapchain images.
+
+A submission fence's completion scope does not make dependent GPU accesses safe
+without the required memory dependencies. For host readback, fence completion
+must be combined with a device-to-host visibility dependency and, for noncoherent
+memory, invalidation; see the
+[Khronos readback example](https://docs.vulkan.org/guide/latest/synchronization_examples.html#cpu-read-back-of-data-written-by-a-compute-shader).
+The distinction between submission order and fence completion is described in the
+[frame lifetime contract](lifetimes.md#frames-and-replacement).
+Batch waits do not close the frame or restart frame-object preparation. A readback
+wait also does not prevent later device writes to that memory; host access must
+avoid racing with them. The graph runtime's borrowed-recorder `run()` remains
+unchanged; automatic graph partitioning and host readback edges need a separate
+executor change.

@@ -42,3 +42,13 @@ and driver cost. A worklist or analysis-cache change, allocator sharding or subm
 batching should be proposed only after a representative workload demonstrates a
 bottleneck. These tools impose no CI timing threshold and make no regression or
 speedup claim.
+
+The `imvk_frame_submission_cost` target measures frame batches on one transfer
+queue, with 1/4/16 submissions for the same 4 KiB/256 KiB/4 MiB copy. It reports
+aggregate submit-call time, explicit wait/drain time and total time per frame,
+including recording and flush overhead, after two warm-ups and sixteen samples.
+Its host-continuation rows wait and read back after each batch, then feed the
+read value into the next region's upload. Buffers and command buffers are reused;
+fence storage is warmed before timing. Every output word is checked. Build it
+with `IMVK_BUILD_BENCHMARKS=ON`; run it with an external timeout and retain CSV
+and device metadata using the same methodology as the streaming benchmark.

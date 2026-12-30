@@ -20,8 +20,8 @@ void graphLifetimeExample(imvk::Context &context) {
     if (mlir::failed(plan))
       throw std::runtime_error("graph compilation failed");
     imvk::graph::WorkloadRegistry registry;
-    auto execution = imvk::graph::materializeGraph(environment, std::move(*plan),
-                                                  registry);
+    auto execution =
+        imvk::graph::materializeGraph(environment, std::move(*plan), registry);
     vkw::PrimaryCommandBuffer commands{engine.commandPool()};
     engine.submitFrame([&](const imvk::Frame &frame) {
       {
@@ -69,10 +69,44 @@ void uploadOnGraphicsQueue(imvk::GraphicsEngine &graphics,
   completed.get();
 }
 
+// Workloads record the appropriate device-to-host visibility dependency.
+// The caller retains their resources and invalidates mapped memory in onHost.
+void frameReadbackExample(imvk::GraphicsEngine &engine,
+                          const imvk::CopyEngine::Workload &readback,
+                          const imvk::CopyEngine::Workload &continuation,
+                          const std::function<void()> &onHost) {
+  vkw::PrimaryCommandBuffer first{engine.commandPool()};
+  vkw::PrimaryCommandBuffer second{engine.commandPool()};
+  // Borrowed command buffers must survive exceptions after an early submit.
+  boost::scope::scope_exit complete{[&] { engine.flush(); }};
+  engine.submitFrame([&](const imvk::Frame &frame) {
+    {
+      vkw::BufferRecorder recorder{first,
+                                   VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+      auto transfer = recorder.beginTransferPass();
+      readback.record(transfer);
+    }
+    vkw::SubmitInfo info;
+    info.addCommands(first);
+    frame.wait(frame.submit(std::move(info)));
+    onHost();
+    {
+      vkw::BufferRecorder recorder{second,
+                                   VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+      auto transfer = recorder.beginTransferPass();
+      continuation.record(transfer);
+    }
+    vkw::SubmitInfo tail;
+    tail.addCommands(second);
+    return tail;
+  });
+}
+
 int main() {
   // Link/compile acceptance only. GPU execution is covered by the runtime lane.
   auto volatile graph = &graphLifetimeExample;
   auto volatile copy = &copyCompletionExample;
   auto volatile upload = &uploadOnGraphicsQueue;
-  return graph && copy && upload ? 0 : 1;
+  auto volatile readback = &frameReadbackExample;
+  return graph && copy && upload && readback ? 0 : 1;
 }

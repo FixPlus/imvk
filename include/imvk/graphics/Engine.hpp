@@ -88,6 +88,9 @@ public:
   const Swapchain &swapchain() const { return m_swapchain; }
   VkImageUsageFlags swapchainUsage() const { return m_swapchainUsage; }
   void submitFrame(auto &&frameRecord) {
+    if (isRecording())
+      throw std::logic_error("recursive frame recording is not allowed");
+    m_recreateSwapchainIfNeeded();
     if (!m_swapchainFactory) {
       FramedEngine::submitFrame(
           [&](const Frame &frame) -> std::optional<vkw::SubmitInfo> {
@@ -102,22 +105,23 @@ public:
           if (!m_aquireSwapchainImage(frame))
             return std::nullopt;
           const auto &imageReady = m_prepareSwapchainImage(frame);
+          // Prepare recovery synchronization before invoking user code.
           vkw::SubmitInfo submitInfo;
+          submitInfo.addWaitCondition(imageReady,
+                                      VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+          submitInfo.addSignalTo(m_renderComplete->use(frame));
           try {
-            submitInfo = std::invoke(
+            auto finalInfo = std::invoke(
                 std::forward<decltype(frameRecord)>(frameRecord), frame);
+            finalInfo.addWaitCondition(imageReady,
+                                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+            finalInfo.addSignalTo(m_renderComplete->use(frame));
+            submitInfo = std::move(finalInfo);
           } catch (...) {
-            // Consume the acquired image/semaphore even when recording fails.
-            // No failed command buffer is submitted; ordinary presentation and
-            // fence retirement make the frame reusable before rethrowing.
+            // Early offscreen work remains owned. Consume acquisition and
+            // present the unchanged image, then rethrow the original failure.
             recordingFailure = std::current_exception();
           }
-          submitInfo.addWaitCondition(
-              imageReady,
-              // Graphs can first touch the acquired image in a layout
-              // transition, transfer, compute pass, or recovery GUI pass.
-              VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
-          submitInfo.addSignalTo(m_renderComplete->use(frame));
           return submitInfo;
         });
     if (recordingFailure)
@@ -146,6 +150,7 @@ public:
 private:
   void postSubmit(const Frame &frame) final;
 
+  void m_recreateSwapchainIfNeeded();
   bool m_aquireSwapchainImage(const Frame &frame);
   const vkw::Semaphore &m_prepareSwapchainImage(const Frame &frame);
   bool m_surface_minimized();

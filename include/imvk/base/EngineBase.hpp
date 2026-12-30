@@ -163,29 +163,34 @@ public:
     return new T(*this, std::forward<Args>(args)...);
   }
 
-  /// @brief Fetches next retired frame and sets it in recording state. Calls a
-  /// frameRecord callback on frame and expects either valid submit info or
-  /// null. If valid submit info is returned the frame is submitted otherwise it
-  /// is reset to retired state.
-  /// @param frameRecord callback that returns submit info or null.
+  /// Record a frame. The optional returned submission is its final batch.
+  /// Earlier frame.submit() batches survive an empty return or an exception.
   void submitFrame(auto &&frameRecord) {
+    if (m_recording)
+      throw std::logic_error("recursive frame recording is not allowed");
     auto &nextFrame = getNextFrame();
-    boost::scope::scope_exit resetRecording{[&nextFrame] {
-      // A submitted frame stays owned, including when postSubmit throws.
-      if (nextFrame.status() == FrameInfo::stat::recd)
-        nextFrame.reset();
+    m_recording = true;
+    boost::scope::scope_exit closeRecording{[&]() noexcept {
+      nextFrame.close();
+      m_recording = false;
     }};
     auto submitOpt = std::invoke(
         std::forward<decltype(frameRecord)>(frameRecord), nextFrame.frame());
-    if (submitOpt && nextFrame.status() == FrameInfo::stat::recd) {
-      submit(*std::move(submitOpt), nextFrame);
+    if (submitOpt)
+      submit(*std::move(submitOpt), nextFrame, false);
+    nextFrame.close();
+    publishRetirement();
+    if (nextFrame.submissionCount())
       postSubmit(nextFrame.frame());
-    }
   }
 
-  /// @brief waits for all submitted frames to retire and resets all frames -
-  /// any frames that were in recording state become retired and cannot be used
-  /// for submission.
+  bool isRecording() const noexcept { return m_recording; }
+  SubmissionID submit(const Frame &frame, vkw::SubmitInfo info);
+  bool wait(const Frame &frame, SubmissionID submission, uint64_t timeoutNs);
+  bool isComplete(const Frame &frame, SubmissionID submission);
+  void waitSubmitted(const Frame &frame);
+
+  /// Wait for closed frames and collect resources. Rejects active recording.
   void flush();
 
   /// @brief waits for all submitted frames with ordinal less or equal of given
@@ -320,49 +325,71 @@ private:
   class FrameInfo final {
   public:
     enum class stat { init, recd, subd };
-    FrameInfo(FramedEngine &e, FrameID index)
-        : m_frame(e, index),
-          m_fence(e.context().device(), /* create signaled */ true),
-          m_status(stat::init) {}
-    FrameInfo(FrameInfo &&another)
-        : m_frame(std::move(another.m_frame)),
-          m_fence(std::move(another.m_fence)),
-          m_status(std::exchange(another.m_status, stat::init)) {}
-    FrameInfo &operator=(FrameInfo &&another) {
-      if (this == &another)
-        return *this;
-      std::swap(m_frame, another.m_frame);
-      std::swap(m_fence, another.m_fence);
-      std::swap(m_status, another.m_status);
-      return *this;
+    FrameInfo(FramedEngine &e, FrameID index) : m_frame(e, index) {
+      prepare(2);
     }
+    FrameInfo(FrameInfo &&other) noexcept
+        : m_frame(std::move(other.m_frame)),
+          m_fences(std::move(other.m_fences)), m_used(other.m_used),
+          m_completed(other.m_completed),
+          m_status(std::exchange(other.m_status, stat::init)) {}
+    FrameInfo &operator=(FrameInfo &&) = delete;
     ~FrameInfo() { reset(); }
-    void reset() {
-      if (m_status == stat::init)
-        return;
-      auto &progress = m_frame.engine().m_progress;
-      if (m_status == stat::subd) {
-        m_fence.wait();
-        progress.complete(m_frame.ordinal());
-      } else {
-        progress.cancel(m_frame.ordinal());
-      }
-      m_status = stat::init;
-    }
 
+    void prepare(size_t count) {
+      m_fences.reserve(count);
+      while (m_fences.size() < count)
+        m_fences.emplace_back(m_frame.engine().context().device());
+    }
+    void close() noexcept {
+      if (m_status != stat::recd)
+        return;
+      const bool pending = m_completed < m_used;
+      m_status = pending ? stat::subd : stat::init;
+      m_frame.engine().m_progress.close(m_frame.ordinal(), pending,
+                                        m_used != 0);
+    }
+    void reset() {
+      close();
+      if (m_status == stat::subd) {
+        lastFence().wait();
+        m_completed = m_used;
+        m_frame.engine().m_progress.complete(m_frame.ordinal());
+        m_status = stat::init;
+      }
+    }
     void record(FrameID ordinal) {
       assert(m_status == stat::init);
-      m_fence.reset();
+      m_used = m_completed = 0;
       m_frame.ordinal() = ordinal;
       m_status = stat::recd;
     }
-
-    void submit(vkw::Queue &queue, vkw::SubmitInfo &si) {
-      assert(m_status == stat::recd);
-      queue.submit(si, m_fence);
-      m_status = stat::subd;
-      m_frame.engine().m_progress.submit(m_frame.ordinal());
+    size_t submissionCount() const { return m_used; }
+    size_t submit(vkw::Queue &queue, vkw::SubmitInfo &si) {
+      assert(m_status == stat::recd && m_used < m_fences.size());
+      auto &fence = m_fences[m_used];
+      fence.reset();
+      queue.submit(si, fence);
+      return m_used++;
     }
+    bool wait(size_t index, uint64_t timeout) {
+      if (index < m_completed)
+        return true;
+      if (!m_fences[index].wait(timeout))
+        return false;
+      m_completed = index + 1;
+      return true;
+    }
+    bool isComplete(size_t index) {
+      if (index < m_completed)
+        return true;
+      if (!m_fences[index].signaled())
+        return false;
+      m_completed = index + 1;
+      return true;
+    }
+    vkw::Fence &lastFence() { return m_fences[m_used - 1]; }
+    const vkw::Fence &lastFence() const { return m_fences[m_used - 1]; }
 
     const Frame &frame() const { return m_frame; }
     bool isRetired() const { return m_status == stat::init; }
@@ -384,7 +411,7 @@ private:
       auto fences =
           submitted | std::views::transform(
                           [](const FrameInfo &frame) -> const vkw::Fence & {
-                            return frame.m_fence;
+                            return frame.lastFence();
                           });
       if (!std::ranges::empty(fences))
         vkw::Fence::wait_any(std::begin(fences), std::end(fences));
@@ -402,7 +429,7 @@ private:
       auto fences =
           submitted | std::views::transform(
                           [](const FrameInfo &frame) -> const vkw::Fence & {
-                            return frame.m_fence;
+                            return frame.lastFence();
                           });
       if (!std::ranges::empty(fences))
         vkw::Fence::wait_all(std::begin(fences), std::end(fences));
@@ -418,7 +445,7 @@ private:
       auto fences =
           submitted | std::views::transform(
                           [](const FrameInfo &frame) -> const vkw::Fence & {
-                            return frame.m_fence;
+                            return frame.lastFence();
                           });
       if (!std::ranges::empty(fences))
         vkw::Fence::wait_all(std::begin(fences), std::end(fences));
@@ -430,23 +457,31 @@ private:
     void retireIfSignaled() {
       if (m_status != stat::subd)
         return;
-      if (m_fence.signaled()) {
+      if (lastFence().signaled()) {
+        m_completed = m_used;
         m_frame.engine().m_progress.complete(m_frame.ordinal());
         m_status = stat::init;
       }
     }
     Frame m_frame;
-    vkw::Fence m_fence;
-    stat m_status;
+    std::vector<vkw::Fence> m_fences;
+    size_t m_used = 0;
+    size_t m_completed = 0;
+    stat m_status = stat::init;
   };
 
   FrameInfo &getNextFrame();
 
-  void submit(vkw::SubmitInfo &&info, FrameInfo &frame) {
-    frame.submit(queue().acquire().get(), info);
-    if (!m_freeList.empty())
-      m_gc.trySubmit(m_freeList);
+  FrameInfo &activeFrame(const Frame &frame);
+  FrameInfo &validateSubmission(const Frame &frame, SubmissionID submission);
+  void publishRetirement();
+  size_t submit(vkw::SubmitInfo &&info, FrameInfo &frame, bool early) {
+    // Leave a prepared record for finalization/recovery after every early
+    // batch.
+    frame.prepare(frame.submissionCount() + (early ? 2 : 1));
+    return frame.submit(queue().acquire().get(), info);
   }
+  bool m_recording = false;
   detail::FrameProgress m_progress;
   std::vector<FrameInfo> m_frames;
   FreeList m_freeList;

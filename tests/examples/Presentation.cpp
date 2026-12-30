@@ -29,8 +29,12 @@ TEST(Presentation, EmptyAndCancelledFirstFramesSurviveSwapchainRecreation) {
     while (!recorded && std::chrono::steady_clock::now() < deadline) {
       window.pollEvents();
       try {
-        engine.submitFrame([&](const Frame &) -> vkw::SubmitInfo {
+        engine.submitFrame([&](const Frame &frame) -> vkw::SubmitInfo {
           recorded = true;
+          EXPECT_THROW(engine.flush(), std::logic_error);
+          auto early = frame.submit({});
+          frame.submit({});
+          EXPECT_TRUE(frame.wait(early));
           if (cancel)
             throw CancelRecording{};
           return {};

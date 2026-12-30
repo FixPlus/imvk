@@ -510,8 +510,10 @@ Compilation and registry errors keep the active runtime. A candidate is promoted
 after its first successful recording. If that recording fails, its commands are
 discarded and the previous runtime remains active. With a swapchain, the engine
 consumes the acquired semaphore and presents without those command buffers
-before rethrowing the recording error. Pending callback/resource ownership still
-retires with the engine's frame fence.
+before rethrowing the recording error. GPU payload retirement requires recording
+to have closed and completion of the frame's submissions to have been observed;
+its final submission fence covers earlier commands on that queue. This does not
+prove presentation completion; see the [frame lifetime contract](lifetimes.md#frames-and-replacement).
 
 `--smoke-editor` requires at least 18 smoke frames and exercises a disconnected
 edit, repair, failed callback recording, presentation-mode changes, compatible
