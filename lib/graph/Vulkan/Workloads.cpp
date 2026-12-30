@@ -16,7 +16,8 @@ VkAttachmentLoadOp loadOp(ir::LoadOp load) {
 }
 } // namespace
 void Runtime::addWorkload(mlir::Operation &operation,
-                          const WorkloadRegistry &registry) {
+                          const WorkloadRegistry &registry,
+                          llvm::ArrayRef<bool> presentationSources) {
   auto symbol = operation.getAttrOfType<mlir::FlatSymbolRefAttr>("callee")
                     .getValue()
                     .str();
@@ -35,7 +36,7 @@ void Runtime::addWorkload(mlir::Operation &operation,
           },
           value);
     }
-    std::vector<MatHostInput> outputs;
+    std::vector<MatHostScalar> outputs;
     outputs.reserve(operation.getNumResults());
     for (auto [result, kind] :
          llvm::zip(operation.getResults(), record.contract.hostResults)) {
@@ -46,6 +47,9 @@ void Runtime::addWorkload(mlir::Operation &operation,
         outputs.emplace_back(std::move(value));
       };
       switch (kind) {
+      case ir::HostValueKind::readback:
+        throw RuntimeError(RuntimeError::Code::invalidWorkflow,
+                           "readback host results are unsupported");
       case ir::HostValueKind::integer:
         add(uint64_t{0});
         break;
@@ -109,8 +113,21 @@ void Runtime::addWorkload(mlir::Operation &operation,
             },
             results[i]);
     });
+    for (const auto &input : inputs)
+      if (auto snapshot = std::get_if<MatReadback>(&input))
+        m_jobs.back().readbacks.push_back(*snapshot);
     return;
   }
+  std::vector<MatHostInput> parameters;
+  for (auto operand :
+       operation.getOperands().drop_front(record.contract.bindings.size()))
+    std::visit(
+        [&](const auto &handle) {
+          using T = std::decay_t<decltype(handle)>;
+          if constexpr (!std::same_as<T, std::monostate>)
+            parameters.emplace_back(handle);
+        },
+        m_values.at(operand));
   std::vector<MatImage> images;
   std::vector<MatImageView> views;
   boost::container::small_vector<MatDescriptor, 2> descriptors;
@@ -137,8 +154,13 @@ void Runtime::addWorkload(mlir::Operation &operation,
       views.emplace_back();
   }
   if (record.contract.kind == ir::WorkloadKind::command) {
-    auto action = std::get<WorkloadRegistry::CommandFactory>(record.factory)(
-        m_environment, std::span<const MatImage>(images));
+    MatNode action;
+    if (auto legacy =
+            std::get_if<WorkloadRegistry::CommandFactory>(&record.factory))
+      action = (*legacy)(m_environment, std::span<const MatImage>(images));
+    else
+      action = std::get<WorkloadRegistry::ParameterizedCommandFactory>(
+          record.factory)(m_environment, {images, parameters});
     if (!action)
       throw RuntimeError(RuntimeError::Code::missingCallback,
                          "command factory returned no recorder: @" + symbol);
@@ -147,6 +169,7 @@ void Runtime::addWorkload(mlir::Operation &operation,
   }
   if (record.contract.kind == ir::WorkloadKind::compute) {
     ComputeContext::RuntimeInfo info;
+    info.parameters = parameters;
     info.descriptors = std::move(descriptors);
     auto context = std::get<WorkloadRegistry::ComputeFactory>(record.factory)(
         m_environment, info);
@@ -175,7 +198,10 @@ void Runtime::addWorkload(mlir::Operation &operation,
   Scene::RuntimeInfo runtimeInfo;
   boost::container::small_vector<ir::AttachmentContract, 2> attachmentBindings;
   boost::container::small_vector<MatFormat, 2> formats;
+  bool presentationSource = false;
   for (size_t i = 0; i != attachmentCount; ++i) {
+    presentationSource |=
+        presentationSources[*ir::storageId(operation.getOperand(i))];
     runtimeInfo.attachments.push_back({images[i]});
     formats.push_back(
         host<MatFormat>(ir::imageMetadata(operation.getOperand(i)).format));
@@ -185,7 +211,9 @@ void Runtime::addWorkload(mlir::Operation &operation,
   runtimeInfo.renderingInfo = RenderingInfo(
       engine, std::span<const MatFormat>(formats),
       std::span<const ir::AttachmentContract>(attachmentBindings));
-  runtimeInfo.framebufferInfo = FramebufferInfo(engine, reference);
+  runtimeInfo.framebufferInfo =
+      FramebufferInfo(engine, reference, presentationSource);
+  runtimeInfo.parameters = parameters;
   runtimeInfo.descriptors = std::move(descriptors);
   auto scene = std::get<WorkloadRegistry::RenderFactory>(record.factory)(
       m_environment, runtimeInfo);

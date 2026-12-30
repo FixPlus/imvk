@@ -11,6 +11,33 @@
 #include <mlir/Pass/PassManager.h>
 
 namespace imvk::graph::vulkan_detail {
+namespace {
+llvm::SmallVector<bool> presentationSources(mlir::func::FuncOp entry,
+                                            size_t storageCount) {
+  llvm::SmallVector<bool> sources(storageCount, false);
+  for (auto &operand :
+       entry.getBody().front().getTerminator()->getOpOperands()) {
+    if (!ir::isPresentedOperand(operand))
+      continue;
+    auto image = operand.get();
+    while (image) {
+      sources[*ir::storageId(image)] = true;
+      auto result = mlir::cast<mlir::OpResult>(image);
+      auto *operation = result.getOwner();
+      if (mlir::isa<ir::CopyImageOp, ir::BlitImageOp>(operation))
+        image = operation->getOperand(0);
+      else if (mlir::isa<ir::BarrierOp, ir::AssumeCompatibleFormatOp,
+                         ir::AssumeCompatibleExtentsOp>(operation)) {
+        auto version = mlir::cast<ir::ImageVersionOpInterface>(operation);
+        image = operation->getOperand(
+            version.getUpdatedOperand(result.getResultNumber()));
+      } else
+        break;
+    }
+  }
+  return sources;
+}
+} // namespace
 Runtime::Runtime(const RuntimeEnvironment &environment, CompiledModule compiled,
                  const WorkloadRegistry &registry)
     : m_compiled(std::move(compiled)), m_environment(environment) {
@@ -36,19 +63,33 @@ Runtime::Runtime(const RuntimeEnvironment &environment, CompiledModule compiled,
   if (mlir::failed(resources))
     throw RuntimeError(RuntimeError::Code::invalidWorkflow, diagnostics,
                        diagnosticSource);
+  auto execution = ir::readExecutionPlan(entry);
+  if (mlir::failed(execution))
+    throw RuntimeError(RuntimeError::Code::invalidWorkflow, diagnostics);
+  m_executionPlan = std::move(*execution);
+  size_t bufferCount = 1;
+  for (const auto &step : m_executionPlan)
+    if (step.batch >= 0)
+      bufferCount = (std::max)(bufferCount, static_cast<size_t>(step.batch) +
+                                                (step.submitAfter ? 2 : 1));
+  m_tokens.resize(bufferCount);
+  m_commands = FONodeView<CommandBuffers>(m_environment.engine(), bufferCount);
   m_storage.resize(resources->size());
+  auto presented = presentationSources(entry, resources->size());
   for (auto &operation : entry.getBody().front()) {
     try {
       if (mlir::isa<ir::MakeImageOp, ir::CloneImageOp>(operation)) {
         auto result = operation.getResult(0);
         addImage(result, (*resources)[*ir::storageId(result)]);
-      } else if (auto barrier = mlir::dyn_cast<ir::BarrierOp>(operation))
+      } else if (auto readback = mlir::dyn_cast<ir::ReadbackImageOp>(operation))
+        addReadback(readback);
+      else if (auto barrier = mlir::dyn_cast<ir::BarrierOp>(operation))
         addBarrier(barrier);
       else if (mlir::isa<ir::CopyImageOp, ir::BlitImageOp>(operation))
         addTransfer(operation);
       else if (mlir::isa<ir::HostCallOp, ir::RenderPassOp, ir::ComputePassOp,
                          ir::CommandCallOp>(operation))
-        addWorkload(operation, registry);
+        addWorkload(operation, registry, presented);
       else if (auto returned =
                    mlir::dyn_cast<mlir::func::ReturnOp>(operation)) {
         for (auto [i, value] : llvm::enumerate(returned.getOperands()))
@@ -109,6 +150,13 @@ MatImageView Runtime::view(mlir::Value value, VkImageViewType type,
   return view;
 }
 void Runtime::run(vkw::BufferRecorder &recorder, const Frame &frame) {
+  if (!m_readbacks.empty())
+    throw RuntimeError(RuntimeError::Code::unsupportedExecution,
+                       "graphs with readbacks require execute(frame)");
+  runJobs(frame, [&](Job &job) { std::invoke(job.callback, recorder, frame); });
+}
+void Runtime::runJobs(const Frame &frame,
+                      boost::compat::function_ref<void(Job &)> dispatch) {
   if (&frame.engine() != &m_environment.engine())
     throw RuntimeError(RuntimeError::Code::invalidWorkflow,
                        "graph frame belongs to a different engine");
@@ -129,6 +177,13 @@ void Runtime::run(vkw::BufferRecorder &recorder, const Frame &frame) {
   if (profiling)
     for (size_t i = 0; i != m_jobs.size(); ++i)
       current.stages[i] = m_jobs[i].stage;
+  current.acceptedBatchCount = 0;
+  current.lastAcceptedSource = 0;
+  current.lastAcceptedOperation = 0;
+  current.finalTailRecorded = false;
+  current.submitMilliseconds = current.waitMilliseconds =
+      current.hostMilliseconds = 0;
+  current.readbackBytes = current.stagingLiveBytes = 0;
   current.frame = statistics().frame + 1;
   current.succeeded = false;
   current.stagesMeasured = profiling;
@@ -168,13 +223,114 @@ void Runtime::run(vkw::BufferRecorder &recorder, const Frame &frame) {
       }
     });
     try {
-      std::invoke(job.callback, recorder, frame);
+      dispatch(job);
     } catch (RuntimeError &error) {
       error.attachContext(job.stage.source, job.stage.operation);
       throw;
     }
   }
   current.succeeded = true;
+}
+
+vkw::SubmitInfo Runtime::execute(const Frame &frame) {
+  if (&frame.engine() != &m_environment.engine() || m_running)
+    throw RuntimeError(RuntimeError::Code::invalidWorkflow,
+                       "invalid owning execution scope");
+  frame.engine().claimExecution(frame);
+  auto &buffers = m_commands->use(frame);
+  std::fill(m_tokens.begin(), m_tokens.end(), SubmissionID{});
+  std::optional<vkw::BufferRecorder> recorder;
+  size_t batch = 0;
+  bool pending = false;
+  auto &current = m_statistics[m_statisticsIndex ^ 1];
+  using Clock = std::chrono::steady_clock;
+  auto ensureRecorder = [&]() -> vkw::BufferRecorder & {
+    if (!recorder) {
+      m_currentCommands = buffers.at(batch);
+      recorder.emplace(buffers[batch],
+                       VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+    }
+    return *recorder;
+  };
+  auto submit = [&](const Job &job) {
+    recorder.reset();
+    if (!pending)
+      return;
+    vkw::SubmitInfo info;
+    info.addCommands(buffers[batch]);
+    auto start = Clock::now();
+    auto measure = boost::scope::scope_exit([&]() noexcept {
+      current.submitMilliseconds +=
+          std::chrono::duration<double, std::milli>(Clock::now() - start)
+              .count();
+    });
+    m_tokens[batch] = frame.submit(std::move(info));
+    ++current.acceptedBatchCount;
+    current.lastAcceptedSource = job.stage.source;
+    current.lastAcceptedOperation = job.stage.operation;
+    ++batch;
+    pending = false;
+  };
+  auto resetCommands = boost::scope::scope_exit(
+      [&]() noexcept { m_currentCommands = VK_NULL_HANDLE; });
+  runJobs(frame, [&](Job &job) {
+    if (!job.step.waits.empty()) {
+      // The compiler placed a cut on the last independent GPU job before this
+      // host call.
+      if (pending)
+        throw RuntimeError(RuntimeError::Code::invalidWorkflow,
+                           "missing host dependency boundary");
+      auto producer =
+          *std::max_element(job.step.waits.begin(), job.step.waits.end());
+      if (!m_tokens.at(producer).engine)
+        throw RuntimeError(RuntimeError::Code::invalidWorkflow,
+                           "readback producer was not submitted");
+      auto start = Clock::now();
+      auto measure = boost::scope::scope_exit([&]() noexcept {
+        current.waitMilliseconds +=
+            std::chrono::duration<double, std::milli>(Clock::now() - start)
+                .count();
+      });
+      if (!frame.wait(m_tokens[producer]))
+        throw RuntimeError(RuntimeError::Code::unsupportedExecution,
+                           "readback fence wait timed out");
+    }
+    auto hide = boost::scope::scope_exit([&]() noexcept {
+      for (const auto &snapshot : job.readbacks)
+        snapshot->hide(frame);
+    });
+    for (const auto &snapshot : job.readbacks)
+      snapshot->makeReadable(frame);
+    if (job.step.kind != ir::ExecutionKind::host &&
+        static_cast<size_t>(job.step.batch) != batch)
+      throw RuntimeError(RuntimeError::Code::invalidWorkflow,
+                         "execution batch mismatch");
+    {
+      auto hostStart = job.step.kind == ir::ExecutionKind::host
+                           ? Clock::now()
+                           : Clock::time_point{};
+      auto measureHost = boost::scope::scope_exit([&]() noexcept {
+        if (job.step.kind == ir::ExecutionKind::host)
+          current.hostMilliseconds += std::chrono::duration<double, std::milli>(
+                                          Clock::now() - hostStart)
+                                          .count();
+      });
+      std::invoke(job.callback, ensureRecorder(), frame);
+    }
+    if (job.step.kind != ir::ExecutionKind::host)
+      pending = true;
+    if (job.snapshot)
+      current.readbackBytes += job.snapshot->byteSize(frame);
+    if (job.step.submitAfter)
+      submit(job);
+  });
+  recorder.reset();
+  vkw::SubmitInfo tail;
+  if (pending) {
+    tail.addCommands(buffers[batch]);
+    current.finalTailRecorded = true;
+  }
+  return tail;
 }
 
 void Runtime::finishStatistics(RuntimeStatistics &frame, uint64_t allocations,
@@ -190,13 +346,19 @@ void Runtime::finishStatistics(RuntimeStatistics &frame, uint64_t allocations,
     }
   frame.allocations -= allocations;
   frame.reallocations -= reallocations;
+  for (const auto &readback : m_readbacks)
+    frame.stagingLiveBytes +=
+        readback.telemetry->get()->liveBytes.load(std::memory_order_relaxed);
   frame.peakBytes = (std::max)(statistics().peakBytes, frame.liveBytes);
 }
 void Runtime::addJob(mlir::Operation &operation, MatNode job) {
-  m_jobs.emplace_back(
-      std::move(job),
-      StageStatistics{m_operation, debug::sourceNode(operation.getLoc()),
-                      operation.getName().getStringRef().str(), 0});
+  m_jobs.push_back(
+      Job{std::move(job),
+          StageStatistics{m_operation, debug::sourceNode(operation.getLoc()),
+                          operation.getName().getStringRef().str(), 0},
+          m_executionPlan[m_operation],
+          {},
+          {}});
 }
 void Runtime::dumpResourcePlan(std::ostream &stream) const {
   std::string text;

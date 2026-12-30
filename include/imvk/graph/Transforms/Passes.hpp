@@ -17,6 +17,7 @@ std::unique_ptr<mlir::Pass> createLowerHalfExtentPass();
 std::unique_ptr<mlir::Pass> createPlanImageStoragePass();
 std::unique_ptr<mlir::Pass> createPlanImageBarriersPass();
 std::unique_ptr<mlir::Pass> createCombineImageBarriersPass();
+std::unique_ptr<mlir::Pass> createPlanExecutionPass();
 std::unique_ptr<mlir::Pass> createVerifyMaterializablePass();
 void buildCompilationPipeline(mlir::OpPassManager &manager);
 void registerImvkPasses();

@@ -10,6 +10,9 @@ namespace imvk::graph {
 struct CompileOptions {
   std::string entry = "frame";
   bool verifyEach = true;
+  // Nonzero overrides the entry's imvk.batch_budget. Zero preserves an explicit
+  // source budget; without one, optional cuts are disabled.
+  unsigned maxGpuWorkloadsPerBatch = 0;
 };
 
 // Owns a frozen clone and its selected entry. The MLIR context is borrowed and

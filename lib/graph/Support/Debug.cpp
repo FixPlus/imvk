@@ -137,6 +137,8 @@ std::string bindingName(const ir::BindingContract &binding) {
 ValueKind valueKind(mlir::Type type) {
   if (mlir::isa<ir::ImageType>(type))
     return ValueKind::image;
+  if (mlir::isa<ir::ReadbackType>(type))
+    return ValueKind::readback;
   if (type.isInteger(64))
     return ValueKind::integer;
   if (auto vector = mlir::dyn_cast<mlir::VectorType>(type);
@@ -160,12 +162,18 @@ std::string pinLabel(llvm::StringRef operation, bool output, unsigned index,
     return name;
   };
   if (contract) {
-    if (contract->kind == ir::WorkloadKind::host) {
+    if (contract->kind == ir::WorkloadKind::host ||
+        (!output && index >= contract->bindings.size())) {
+      if (contract->kind != ir::WorkloadKind::host)
+        index -= contract->bindings.size();
       const auto &types = output ? contract->hostResults : contract->hostInputs;
       if (index >= types.size())
         return fallback();
       std::string label;
       switch (types[index]) {
+      case ir::HostValueKind::readback:
+        label = "Readback";
+        break;
       case ir::HostValueKind::integer:
         label = "Value";
         break;
@@ -210,6 +218,8 @@ std::string pinLabel(llvm::StringRef operation, bool output, unsigned index,
       return at({"Source", "Destination"});
     if (operation == "imvk.clone_image")
       return "Source";
+    if (operation == "imvk.readback_image")
+      return "Image";
     if (operation == "imvk.resize_image")
       return at({"Image", "Extent", "Image kind"});
     if (operation == "imvk.convert_format")
@@ -241,6 +251,8 @@ std::string pinLabel(llvm::StringRef operation, bool output, unsigned index,
       return "Updated destination";
     if (operation == "imvk.clone_image")
       return "Clone";
+    if (operation == "imvk.readback_image")
+      return "Readback";
     if (operation == "imvk.resize_image")
       return "Resized image";
     if (operation == "imvk.convert_format" ||

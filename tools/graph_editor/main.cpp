@@ -136,28 +136,6 @@ private:
   size_t sizeAllocAcc = 0;
 };
 
-class MyCommandBufferImpl
-    : public imvk::FONode<vkw::PrimaryCommandBuffer, imvk::fon_type::swap_mut,
-                          MyCommandBufferImpl> {
-public:
-  MyCommandBufferImpl(imvk::FramedEngine &engine)
-      : imvk::FONode<vkw::PrimaryCommandBuffer, imvk::fon_type::swap_mut,
-                     MyCommandBufferImpl>(engine, [&](imvk::FrameID id) {
-          return vkw::PrimaryCommandBuffer(engine.commandPool());
-        }) {}
-
-  void onUseAction(const imvk::Frame &frame, vkw::PrimaryCommandBuffer &obj) {
-    // do nothing
-  }
-};
-
-class MyCommandBuffer : public imvk::FONodeView<MyCommandBufferImpl> {
-public:
-  MyCommandBuffer(auto &&...args)
-      : imvk::FONodeView<MyCommandBufferImpl>(
-            std::forward<decltype(args)>(args)...) {}
-};
-
 class MySampleWidget {
 public:
   MySampleWidget(imvk::GraphicsEngine &engine, imvk::utils::GUI &ui) {
@@ -699,7 +677,6 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
                                std::move(availableScenes),
                                std::move(availableComputeContexts)};
 
-  auto commands = MyCommandBuffer(graphicsEngine);
   boost::scope::scope_fail flushOnFailure{[&] { graphicsEngine.flush(); }};
   //  Main application loop.
   unsigned renderedFrames = 0;
@@ -723,22 +700,17 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
       window.pollEvents();
       resizeRequested = true;
     }
-    if (smokeEditor && editStep < 8 && renderedFrames >= 2 + editStep * 2)
+    if (smokeEditor && editStep < 14 && renderedFrames >= 2 + editStep * 2)
       ged.requestValidationEdit(editStep++);
     try {
       graphicsEngine.submitFrame([&](const imvk::Frame &frame) {
-        auto &cb = commands->use(frame);
-        vkw::BufferRecorder recorder{
-            cb, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-        ged.onRecord(recorder, frame);
+        auto tail = ged.execute(frame);
         recorded = true;
-        vkw::SubmitInfo ret{};
-        ret.addCommands(cb);
-        return ret;
+        return tail;
       });
     } catch (const imvk::utils::GraphEditor::RecordingCancelled &) {
-      // The editor retains the previous runtime; the failed commands were not
-      // submitted. The engine consumes the acquired image before rethrowing.
+      // Keep the previous runtime for the next frame. Already accepted batches
+      // remain owned; only the unsubmitted tail is discarded during recovery.
     }
     if (recorded) {
       if (resizeRequested) {
@@ -752,12 +724,12 @@ int app(std::string_view scene, unsigned smokeFrames, bool smokeEditor) try {
   }
   graphicsEngine.flush();
   if (smokeEditor)
-    ged.requestValidationEdit(8);
+    ged.requestValidationEdit(14);
   if (smokeFrames && renderedFrames != smokeFrames)
     throw std::runtime_error("Window closed before smoke frames completed");
   if (smokeFrames)
     std::cout << "Rendered " << renderedFrames << " smoke frames\n";
-  if (smokeEditor && editStep != 8)
+  if (smokeEditor && editStep != 14)
     throw std::runtime_error("editor smoke did not complete all edits");
   if (smokeEditor && !resizeObserved)
     throw std::runtime_error(
@@ -816,9 +788,9 @@ int main(int argc, char **argv) try {
     }
   }
   if (smokeEditor) {
-    if (smokeFrames < 18)
+    if (smokeFrames < 30)
       throw std::runtime_error(
-          "--smoke-editor requires --smoke-frames 18 or more");
+          "--smoke-editor requires --smoke-frames 30 or more");
   }
   imvk::utils::checkAssets();
   if (assetsOnly) {

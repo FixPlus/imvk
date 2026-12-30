@@ -14,7 +14,7 @@
 namespace imvk::ir {
 class ExternOp;
 enum class WorkloadKind { host, render, compute, command };
-enum class HostValueKind { integer, format, imageKind, extent };
+enum class HostValueKind { integer, format, imageKind, extent, readback };
 
 // Context-independent descriptions. Registries own these rather than borrowing
 // attributes from an editable module or a separately owned MLIR context.

@@ -1,5 +1,6 @@
 #include "imvk/graph/IR/ImvkDialect.hpp"
 #include "imvk/graph/IR/ImvkOps.hpp"
+#include "imvk/graph/Transforms/Execution.hpp"
 #include "imvk/graph/Transforms/Metadata.hpp"
 #include "imvk/graph/Transforms/Passes.hpp"
 #include "imvk/graph/Transforms/Storage.hpp"
@@ -36,7 +37,8 @@ bool supportedConstant(mlir::arith::ConstantOp constant) {
          extentType(type);
 }
 mlir::LogicalResult verifyEntry(mlir::func::FuncOp entry) {
-  if (mlir::failed(verifyBarrierPlan(entry)))
+  if (mlir::failed(verifyExecutionPlan(entry)) ||
+      mlir::failed(verifyBarrierPlan(entry)))
     return mlir::failure();
   auto resources = readResourcePlan(entry);
   if (mlir::failed(resources))
@@ -52,10 +54,10 @@ mlir::LogicalResult verifyEntry(mlir::func::FuncOp entry) {
     bool supported =
         mlir::isa<FormatOp, FormatExplicitOp, ScreenExtentOp, InferImageKindOp,
                   MakeImageOp, CloneImageOp, CopyImageOp, BlitImageOp,
-                  BarrierOp, ImageExtentOp, ImageKindOp, ImageFormatOp,
-                  ImageLayersOp, ImageMipsOp, HostCallOp, RenderPassOp,
-                  ComputePassOp, CommandCallOp, mlir::func::ReturnOp>(
-            operation);
+                  ReadbackImageOp, BarrierOp, ImageExtentOp, ImageKindOp,
+                  ImageFormatOp, ImageLayersOp, ImageMipsOp, HostCallOp,
+                  RenderPassOp, ComputePassOp, CommandCallOp,
+                  mlir::func::ReturnOp>(operation);
     if (auto constant = mlir::dyn_cast<mlir::arith::ConstantOp>(operation))
       supported = supportedConstant(constant);
     if (mlir::isa<mlir::arith::DivUIOp, mlir::arith::MaxUIOp>(operation))
@@ -212,9 +214,11 @@ void buildCompilationPipeline(mlir::OpPassManager &manager) {
   manager.addPass(createPlanImageStoragePass());
   manager.addPass(createPlanImageBarriersPass());
   manager.addPass(createCombineImageBarriersPass());
+  manager.addPass(createPlanExecutionPass());
   manager.addPass(createVerifyMaterializablePass());
 }
 void registerMaterializationPasses() {
+  mlir::registerPass(createPlanExecutionPass);
   mlir::registerPass(createVerifyMaterializablePass);
   mlir::PassPipelineRegistration<>("imvk-compile",
                                    "Compile a logical graph into a verified "

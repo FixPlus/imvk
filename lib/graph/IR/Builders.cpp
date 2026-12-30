@@ -92,6 +92,10 @@ mlir::Value GraphBuilder::makeImage(ExtentValue extent, mlir::Value format,
       m_location, ImageType::get(m_builder.getContext()), extent.components,
       format, layers, mips, extent.kind);
 }
+mlir::Value GraphBuilder::readbackImage(mlir::Value image) {
+  return m_builder.create<ReadbackImageOp>(
+      m_location, ReadbackType::get(m_builder.getContext()), image);
+}
 mlir::Value GraphBuilder::cloneImage(mlir::Value image) {
   return m_builder.create<CloneImageOp>(m_location, image.getType(), image);
 }

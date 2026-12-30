@@ -90,6 +90,13 @@ void WorkloadRegistry::set(llvm::StringRef name, ir::WorkloadContract contract,
   m_records.insert_or_assign(name.str(),
                              Record{std::move(contract), std::move(factory)});
 }
+void WorkloadRegistry::setParameterizedCommand(
+    llvm::StringRef name, ir::WorkloadContract contract,
+    ParameterizedCommandFactory factory) {
+  set(name, std::move(contract),
+      Factory{std::in_place_type<ParameterizedCommandFactory>,
+              std::move(factory)});
+}
 void WorkloadRegistry::setHostInteger(llvm::StringRef name,
                                       HostInteger callback) {
   setHost(name, callbackHostContext<uint64_t>(std::move(callback)));

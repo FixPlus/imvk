@@ -1,10 +1,13 @@
 #include "imvk/graph/Compilation.hpp"
 #include "imvk/graph/IR/Builders.hpp"
+#include "imvk/graph/Transforms/Execution.hpp"
 #include "imvk/graph/Transforms/Metadata.hpp"
 #include "imvk/graph/Transforms/Storage.hpp"
 #include <gtest/gtest.h>
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <mlir/IR/Diagnostics.h>
+#include <mlir/IR/Verifier.h>
+#include <mlir/Parser/Parser.h>
 #include <type_traits>
 
 namespace imvk::graph {
@@ -136,6 +139,96 @@ TEST(Compilation, RepresentableFormatsStillRequireRuntimeSupport) {
             "format must be uncompressed single-plane color or pure depth"),
         std::string::npos)
         << diagnostic;
+  }
+}
+mlir::Value executionImage(ir::GraphBuilder &source) {
+  auto contract = ir::WorkloadContract{
+      ir::WorkloadKind::render, {}, {ir::colorAttachment()}, {0}};
+  auto declaration = source.declareWorkload("clear", contract);
+  return source
+      .call(*declaration,
+            source.makeImage(source.extent({4, 4, 1}), source.format(37)))
+      ->front();
+}
+TEST(Compilation, ReadbackPlanPreservesSourceAndRoundtrips) {
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  auto image = executionImage(source);
+  auto readback = source.readbackImage(image);
+  ir::WorkloadContract host{ir::WorkloadKind::host,
+                            {ir::HostValueKind::integer},
+                            {},
+                            {},
+                            {ir::HostValueKind::readback}};
+  auto declaration = source.declareWorkload("decode", host);
+  ASSERT_TRUE(mlir::succeeded(source.call(*declaration, readback)));
+  auto before = text(source.module());
+  auto parsed = mlir::parseSourceString<mlir::ModuleOp>(before, &context);
+  ASSERT_TRUE(parsed);
+  ASSERT_TRUE(mlir::succeeded(mlir::verify(*parsed)));
+  auto compiled = compile(source.module());
+  ASSERT_TRUE(mlir::succeeded(compiled));
+  EXPECT_EQ(text(source.module()), before);
+  auto plan = ir::readExecutionPlan(compiled->entry());
+  ASSERT_TRUE(mlir::succeeded(plan));
+  unsigned cuts = 0, waits = 0;
+  for (const auto &step : *plan) {
+    cuts += step.submitAfter;
+    waits += !step.waits.empty();
+  }
+  EXPECT_EQ(cuts, 1u);
+  EXPECT_EQ(waits, 1u);
+  auto repeated = compile(compiled->module());
+  ASSERT_TRUE(mlir::succeeded(repeated));
+  compiled->entry()->setAttr("imvk.execution_plan",
+                             source.builder().getArrayAttr({}));
+  EXPECT_TRUE(mlir::failed(ir::verifyExecutionPlan(compiled->entry())));
+  EXPECT_TRUE(mlir::failed(compile(compiled->module())));
+}
+TEST(Compilation, ReadbackRejectsUndefinedPixelsAndHostResults) {
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  source.readbackImage(
+      source.makeImage(source.extent({4, 4, 1}), source.format(37)));
+  EXPECT_TRUE(mlir::failed(compile(source.module())));
+  ir::WorkloadContract invalid{
+      ir::WorkloadKind::host, {ir::HostValueKind::readback}, {}, {}};
+  EXPECT_TRUE(ir::invalidContract(invalid).has_value());
+}
+TEST(Compilation, PerformanceCutsAreOptInAndDoNotSplitPresentedStorage) {
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  auto image = executionImage(source);
+  ASSERT_TRUE(mlir::succeeded(source.setOutputs({{"image", image, true}})));
+  auto ordinary = compile(source.module());
+  ASSERT_TRUE(mlir::succeeded(ordinary));
+  auto unsplit = ir::readExecutionPlan(ordinary->entry());
+  ASSERT_TRUE(mlir::succeeded(unsplit));
+  for (const auto &step : *unsplit)
+    EXPECT_FALSE(step.submitAfter);
+  CompileOptions options;
+  options.maxGpuWorkloadsPerBatch = 1;
+  auto split = compile(source.module(), options);
+  ASSERT_TRUE(mlir::succeeded(split));
+  auto plan = ir::readExecutionPlan(split->entry());
+  ASSERT_TRUE(mlir::succeeded(plan));
+  bool cut = false, presented = false;
+  for (const auto &step : *plan) {
+    cut |= step.submitAfter;
+    if (step.final) {
+      presented = true;
+      EXPECT_FALSE(step.submitAfter);
+    }
+  }
+  EXPECT_TRUE(cut);
+  EXPECT_TRUE(presented);
+  for (auto invalid : {mlir::Attribute(source.builder().getStringAttr("1")),
+                       mlir::Attribute(source.builder().getI32IntegerAttr(1)),
+                       mlir::Attribute(source.builder().getI64IntegerAttr(-1)),
+                       mlir::Attribute(source.builder().getIntegerAttr(
+                           source.builder().getIntegerType(128), 1))}) {
+    source.entry()->setAttr("imvk.batch_budget", invalid);
+    EXPECT_TRUE(mlir::failed(compile(source.module())));
   }
 }
 } // namespace

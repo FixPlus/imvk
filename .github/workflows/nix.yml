@@ -117,7 +117,7 @@ jobs:
               vulkaninfo > "$IMVK_CI_LOGS/vulkaninfo.txt" 2>&1
               cd "$RUNNER_TEMP"
               export VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT
-              timeout 90 "$IMVK_CI_TOOL" --smoke-frames 18 --smoke-editor
+              timeout 90 "$IMVK_CI_TOOL" --smoke-frames 30 --smoke-editor
             ' 2>&1 | tee ci-logs/render.log
           if grep -E '\[(ERROR|WARNING)\]' ci-logs/render.log; then exit 1; fi
       - name: Report rendering evidence

@@ -5,6 +5,7 @@
 #include <boost/compat/move_only_function.hpp>
 #include <cassert>
 #include <concepts>
+#include <cstddef>
 #include <functional>
 #include <span>
 #include <utility>
@@ -122,11 +123,15 @@ struct FramebufferInfoFields {
 class FramebufferInfoImpl
     : public FONode<FramebufferInfoFields, fon_type::cow, FramebufferInfoImpl> {
 public:
-  FramebufferInfoImpl(FramedEngine &ge, MatImage refAttachment);
+  FramebufferInfoImpl(FramedEngine &ge, MatImage refAttachment,
+                      bool presentationSource = false);
+
+  bool isPresentationSource() const { return m_presentationSource; }
 
   FramebufferInfoFields constructNew(FramedEngine &);
 
 private:
+  bool m_presentationSource;
   FramebufferInfoFields doConstructNew(FramedEngine &ge,
                                        MatImage refAttachment);
 };
@@ -138,6 +143,9 @@ public:
   }
   // Target kind is known before first use; its extent resolves with the image.
   bool isSwapchain() const;
+  // Pixels feed a presented output through aliases/copies/blits. This does not
+  // imply swapchain storage or permission to record swapchain commands early.
+  bool isPresentationSource() const;
 };
 
 // Attachment formats resolve from their host-value nodes for the frame.
@@ -179,7 +187,38 @@ public:
 /// Values written into host result slots; monostate denotes an unwritten slot.
 using HostValue =
     std::variant<std::monostate, uint64_t, VkFormat, uint32_t, VkExtent3D>;
-using MatHostInput = std::variant<MatCount, MatFormat, MatKind, MatExtents>;
+using MatHostScalar = std::variant<MatCount, MatFormat, MatKind, MatExtents>;
+struct ReadbackMip {
+  VkDeviceSize offset = 0, bytes = 0;
+  VkExtent3D extent{};
+};
+struct ReadbackView {
+  std::span<const std::byte> bytes;
+  VkFormat format = VK_FORMAT_UNDEFINED;
+  uint32_t layers = 0;
+  std::span<const ReadbackMip> mips;
+};
+class MatReadbackBase {
+public:
+  virtual FOReconstructible &node() = 0;
+  // Valid only during a host callback that declares this snapshot as input.
+  virtual ReadbackView read(const Frame &frame) const = 0;
+  virtual void record(vkw::BufferRecorder &recorder, const Frame &frame,
+                      VkCommandBuffer commands) = 0;
+  virtual void makeReadable(const Frame &frame) = 0;
+  virtual void hide(const Frame &frame) noexcept = 0;
+  virtual VkDeviceSize byteSize(const Frame &frame) const = 0;
+  virtual ~MatReadbackBase() = default;
+};
+inline void intrusive_ptr_add_ref(MatReadbackBase *p) {
+  intrusive_ptr_add_ref(&p->node());
+}
+inline void intrusive_ptr_release(MatReadbackBase *p) {
+  intrusive_ptr_release(&p->node());
+}
+using MatReadback = Ref<MatReadbackBase>;
+using MatHostInput =
+    std::variant<MatCount, MatFormat, MatKind, MatExtents, MatReadback>;
 
 class MatHostContext {
 public:

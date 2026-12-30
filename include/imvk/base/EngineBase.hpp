@@ -185,6 +185,8 @@ public:
   }
 
   bool isRecording() const noexcept { return m_recording; }
+  // Reserve the one owning executor allowed in a frame recording scope.
+  void claimExecution(const Frame &frame);
   SubmissionID submit(const Frame &frame, vkw::SubmitInfo info);
   bool wait(const Frame &frame, SubmissionID submission, uint64_t timeoutNs);
   bool isComplete(const Frame &frame, SubmissionID submission);
@@ -361,9 +363,11 @@ private:
     void record(FrameID ordinal) {
       assert(m_status == stat::init);
       m_used = m_completed = 0;
+      executionClaimed = false;
       m_frame.ordinal() = ordinal;
       m_status = stat::recd;
     }
+    bool executionClaimed = false;
     size_t submissionCount() const { return m_used; }
     size_t submit(vkw::Queue &queue, vkw::SubmitInfo &si) {
       assert(m_status == stat::recd && m_used < m_fences.size());

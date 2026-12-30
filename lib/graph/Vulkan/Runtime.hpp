@@ -7,16 +7,18 @@
 
 #include "imvk/graph/Compilation.hpp"
 #include "imvk/graph/IR/ImvkOps.hpp"
+#include "imvk/graph/Transforms/Execution.hpp"
 #include "imvk/graph/Transforms/Storage.hpp"
 #include <array>
 #include <atomic>
+#include <boost/compat/function_ref.hpp>
 #include <chrono>
 #include <llvm/ADT/DenseMap.h>
 #include <unordered_map>
 
 namespace imvk::graph::vulkan_detail {
-using HostValue =
-    std::variant<std::monostate, MatCount, MatKind, MatFormat, MatExtents>;
+using HostValue = std::variant<std::monostate, MatCount, MatKind, MatFormat,
+                               MatExtents, MatReadback>;
 struct ImageSources {
   MatExtents extent;
   MatKind kind;
@@ -51,6 +53,22 @@ MatDescriptor createDescriptor(GraphicsEngine &engine, MatImage image,
                                MatImageView view,
                                const ir::DescriptorContract &binding);
 
+MatReadback createReadback(GraphicsEngine &engine, MatImage image,
+                           AllocationTelemetryRef telemetry);
+class CommandBuffers final
+    : public FONode<std::vector<vkw::PrimaryCommandBuffer>, fon_type::swap_mut,
+                    CommandBuffers> {
+public:
+  CommandBuffers(FramedEngine &engine, size_t count)
+      : FONode(engine, [&](FrameID) {
+          std::vector<vkw::PrimaryCommandBuffer> result;
+          result.reserve(count);
+          for (size_t i = 0; i != count; ++i)
+            result.emplace_back(engine.commandPool());
+          return result;
+        }) {}
+  void onUseAction(const Frame &, std::vector<vkw::PrimaryCommandBuffer> &) {}
+};
 class Runtime final : public graph::Runtime {
 public:
   Runtime(const RuntimeEnvironment &environment, CompiledModule compiled,
@@ -64,6 +82,7 @@ public:
                     VkImageViewType type = VK_IMAGE_VIEW_TYPE_MAX_ENUM,
                     bool singleMip = false);
   void run(vkw::BufferRecorder &recorder, const Frame &frame) override;
+  vkw::SubmitInfo execute(const Frame &frame) override;
   void dumpResourcePlan(std::ostream &stream) const override;
   void setProfilingEnabled(bool enabled) override { m_profiling = enabled; }
   const RuntimeStatistics &statistics() const override {
@@ -80,10 +99,11 @@ private:
   }
   void addHostOperation(mlir::Operation &operation);
   void addImage(mlir::OpResult value, const ir::PlannedStorage &plan);
+  void addReadback(ir::ReadbackImageOp operation);
   void addBarrier(ir::BarrierOp operation);
   void addTransfer(mlir::Operation &operation);
-  void addWorkload(mlir::Operation &operation,
-                   const WorkloadRegistry &registry);
+  void addWorkload(mlir::Operation &operation, const WorkloadRegistry &registry,
+                   llvm::ArrayRef<bool> presentationSources);
   WorkloadRegistry::Record
   resolveWorkload(mlir::Operation &operation,
                   const WorkloadRegistry &registry) const;
@@ -101,8 +121,23 @@ private:
   struct Job {
     MatNode callback;
     StageStatistics stage;
+    ir::ExecutionStep step;
+    std::vector<MatReadback> readbacks;
+    MatReadback snapshot;
   };
   std::vector<Job> m_jobs;
+  llvm::SmallVector<ir::ExecutionStep> m_executionPlan;
+  struct ReadbackStorage {
+    MatReadback snapshot;
+    AllocationTelemetryRef telemetry;
+  };
+  std::vector<ReadbackStorage> m_readbacks;
+  FONodeView<CommandBuffers> m_commands{nullptr};
+  std::vector<SubmissionID> m_tokens;
+  VkCommandBuffer m_currentCommands = VK_NULL_HANDLE;
+  void runJobs(const Frame &frame,
+               boost::compat::function_ref<void(Job &)> dispatch);
+
   size_t m_operation = 0;
   bool m_profiling = false;
   std::array<RuntimeStatistics, 2> m_statistics;

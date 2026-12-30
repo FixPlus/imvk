@@ -498,12 +498,23 @@ void GraphDebugUI::drawCompilation() {
 }
 void GraphDebugUI::drawRuntime() {
   ImGui::Checkbox("Collect CPU stage timings", &profiling);
-  ImGui::TextDisabled("CPU command recording and callbacks. GPU execution "
-                      "timing is not measured.");
-  ImGui::Text("Frame interval %.3f ms | CPU recording %.3f ms | %s frame %llu",
-              runtime.frameIntervalMilliseconds, runtime.cpuMilliseconds,
-              runtime.succeeded ? "completed" : "failed / pending",
-              static_cast<unsigned long long>(runtime.frame));
+  ImGui::TextDisabled(
+      "CPU recording, host callbacks and submission waits. GPU execution "
+      "timing is not measured.");
+  ImGui::Text(
+      "Frame interval %.3f ms | CPU execution %.3f ms | %s execution %llu",
+      runtime.frameIntervalMilliseconds, runtime.cpuMilliseconds,
+      runtime.succeeded ? "recorded" : "failed",
+      static_cast<unsigned long long>(runtime.frame));
+  ImGui::Text("Early submissions %llu | final tail %s",
+              static_cast<unsigned long long>(runtime.acceptedBatchCount),
+              runtime.finalTailRecorded ? "recorded" : "empty");
+  ImGui::Text("Submit %.3f ms | wait %.3f ms | host %.3f ms",
+              runtime.submitMilliseconds, runtime.waitMilliseconds,
+              runtime.hostMilliseconds);
+  ImGui::TextUnformatted("Live readback staging:");
+  ImGui::SameLine();
+  bytes(runtime.stagingLiveBytes);
   ImGui::Text("This frame: %llu allocations, %llu replacements",
               static_cast<unsigned long long>(runtime.allocations),
               static_cast<unsigned long long>(runtime.reallocations));
@@ -527,7 +538,7 @@ void GraphDebugUI::drawRuntime() {
     ImGui::PlotLines("Frame interval (ms)", intervals.data(),
                      static_cast<int>(intervals.size()), 0, nullptr, 0, FLT_MAX,
                      ImVec2(0, 45));
-    ImGui::PlotLines("CPU recording (ms)", recording.data(),
+    ImGui::PlotLines("CPU execution (ms)", recording.data(),
                      static_cast<int>(recording.size()), 0, nullptr, 0, FLT_MAX,
                      ImVec2(0, 45));
     ImGui::PlotHistogram("Allocations / frame", allocations.data(),

@@ -56,8 +56,12 @@ result slots unpublished and propagate unchanged. `setHostInteger` and
 during recording.
 
 Framebuffer extent metadata also resolves lazily, after its reference image has
-resolved for the frame. Use `FramebufferInfo::isSwapchain()` to choose a GUI
-platform during materialization without capturing an unresolved extent.
+resolved for the frame. `FramebufferInfo::isPresentationSource()` identifies an
+attachment feeding a presented output through copies, blits and identity aliases;
+use it to select window input for GUI rendered into intermediate storage.
+`isSwapchain()` identifies physical swapchain storage. Both queries are available
+during materialization without capturing an unresolved extent. Logical
+presentation does not change the image's layout or synchronization requirements.
 
 Rendering-format metadata is a frame node that depends on attachment format
 values, so image size/layer changes do not force pipeline reconstruction.
@@ -190,6 +194,30 @@ The policies are: `cow` for replaceable immutable storage, `swap` for
 reconstructible per-slot storage, `swap_mut` for mutable per-slot objects, `ext`
 for externally indexed objects, and `mut` for a single mutable object. The policy
 does not make handle operations thread safe.
+
+## Automatic graph execution
+
+`Runtime::execute(frame)` owns command-buffer boundaries inside the existing frame
+scope and returns its final submit description to the caller. Only one owning
+execution may claim a frame, including across distinct runtimes. Accepted early
+batches and readback staging are protected by ordinary frame nodes and FOUses;
+destroying a failed runtime releases engine-thread handles, while their pending
+Vulkan payloads remain with the engine collector. There is no independent future
+or second retirement queue for graph batches.
+
+Readback handles own snapshot resources, but returned views borrow their storage
+and metadata only for the consuming host callback. Retaining a handle does not
+make a view valid outside that invocation. Staging storage is distinct for live
+snapshots and frame slots. Source metadata resolves after `use(frame)`; later
+reconstruction cannot change a recorded snapshot's copied layout description.
+Factories run once at materialization, even when execution has several batches.
+
+GPU parameters resolve host-value handles after their producer callback publishes
+validated results. They do not restart frame preparation or authorize changing
+memory still used by another batch. An execution that throws after a successful
+submit cannot be rolled back or replayed in that frame. The final tail is only
+recorded when `execute` returns; the engine's frame callback must return it for
+submission. See [automatic graph transfers](transfers.md#automatic-graph-readback-and-continuations).
 
 ## Completion and shutdown
 

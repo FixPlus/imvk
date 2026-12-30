@@ -7,6 +7,14 @@ namespace imvk::ir {
 static ImageOperandAccess rawImageOperandAccess(mlir::OpOperand &operand) {
   auto *operation = operand.getOwner();
   auto index = operand.getOperandNumber();
+  if (mlir::isa<ReadbackImageOp>(operation))
+    return {{VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+             VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL},
+            {},
+            {},
+            ViewType::any,
+            false};
   if (mlir::isa<CopyImageOp, BlitImageOp>(operation)) {
     if (index == 0)
       return {{VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT,

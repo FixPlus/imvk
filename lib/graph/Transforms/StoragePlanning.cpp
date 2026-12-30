@@ -154,7 +154,13 @@ struct StoragePlanner {
               ids.lookup(operand.get()) == id &&
               imageOperandAccess(operand).descriptor)
             descriptor = true;
-      if (!descriptor)
+      auto budget =
+          entry->getAttrOfType<mlir::IntegerAttr>("imvk.batch_budget");
+      bool split =
+          budget && budget.getType().isInteger(64) && budget.getInt() > 0;
+      for (auto &operation : entry.getBody().front())
+        split |= mlir::isa<ReadbackImageOp>(operation);
+      if (!descriptor && !split)
         continue;
       rewriter.setInsertionPoint(returned);
       auto clone = rewriter.create<CloneImageOp>(returned->getLoc(),

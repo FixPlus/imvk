@@ -43,6 +43,7 @@ public:
   ExtentValue imageExtent(mlir::Value image);
   mlir::Value makeImage(ExtentValue extent, mlir::Value format,
                         mlir::Value layers = {}, mlir::Value mips = {});
+  mlir::Value readbackImage(mlir::Value image);
   mlir::Value cloneImage(mlir::Value image);
   mlir::Value copyImage(mlir::Value source, mlir::Value destination);
   mlir::Value resizeImage(mlir::Value image, ExtentValue extent);

@@ -32,7 +32,8 @@ public:
       std::tie(m_resultID, std::ignore) =
           m_gui.addImage(sceneInfo.descriptors.front().descriptor);
     m_gui.updateRenderingInfo(sceneInfo.renderingInfo,
-                              sceneInfo.framebufferInfo);
+                              sceneInfo.framebufferInfo,
+                              GUI::InputMode::window);
   }
   static imvk::graph::Scene get(auto &&onGui, bool preview = true) {
     imvk::graph::Scene ret;
@@ -83,6 +84,7 @@ public:
     using std::runtime_error::runtime_error;
   };
   void onRecord(vkw::BufferRecorder &commands, const Frame &frame);
+  vkw::SubmitInfo execute(const Frame &frame);
   // Bounded example acceptance exercises the same editor commit/swap path.
   void requestValidationEdit(unsigned step);
 

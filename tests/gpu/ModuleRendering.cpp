@@ -78,6 +78,7 @@ TEST_F(VulkanRenderTest, MlirColorClearAndLoadPreserveAllPixels) {
         ir::WorkloadKind::render, {}, {load}, {0}};
     auto factory = [&](const auto &, const graph::Scene::RuntimeInfo &info) {
       ++factories;
+      EXPECT_FALSE(info.framebufferInfo.isPresentationSource());
       EXPECT_EQ(info.attachments.size(), 1u);
       EXPECT_TRUE(info.descriptors.empty());
       EXPECT_EQ(info.attachments.front().image->info().extent.width, width);

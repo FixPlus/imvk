@@ -103,6 +103,13 @@ def Imvk_AssumeCompatibleFormatOp : Imvk_ImageOp<"assume_compatible_format", [Pu
 def Imvk_AssumeCompatibleExtentsOp : Imvk_ImageOp<"assume_compatible_extents", [Pure]> {
   let arguments = (ins Imvk_Image:$image);
 }
+def Imvk_ReadbackImageOp : Imvk_Op<"readback_image", [
+  DeclareOpInterfaceMethods<MemoryEffectsOpInterface>]> {
+  let arguments = (ins Imvk_Image:$image);
+  let results = (outs Imvk_Readback:$result);
+  let assemblyFormat = "$image attr-dict `:` functional-type(operands, results)";
+}
+
 def Imvk_BarrierOp : Imvk_Op<"barrier", [
   DeclareOpInterfaceMethods<Imvk_ImageMetadataOpInterface>,
   DeclareOpInterfaceMethods<Imvk_ImageVersionOpInterface>,
