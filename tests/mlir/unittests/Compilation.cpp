@@ -2,12 +2,14 @@
 #include "imvk/graph/IR/Builders.hpp"
 #include "imvk/graph/Transforms/Execution.hpp"
 #include "imvk/graph/Transforms/Metadata.hpp"
+#include "imvk/graph/Transforms/Passes.hpp"
 #include "imvk/graph/Transforms/Storage.hpp"
 #include <gtest/gtest.h>
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <mlir/IR/Diagnostics.h>
 #include <mlir/IR/Verifier.h>
 #include <mlir/Parser/Parser.h>
+#include <mlir/Pass/PassManager.h>
 #include <type_traits>
 
 namespace imvk::graph {
@@ -149,6 +151,117 @@ mlir::Value executionImage(ir::GraphBuilder &source) {
       .call(*declaration,
             source.makeImage(source.extent({4, 4, 1}), source.format(37)))
       ->front();
+}
+TEST(Compilation, DelayedOldReadbackSurvivesCompilationAndSerialization) {
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  auto original = executionImage(source);
+  auto declaration = source.declareWorkload(
+      "mutate", {ir::WorkloadKind::compute, {}, {ir::storageImage(true)}, {0}});
+  ASSERT_TRUE(mlir::succeeded(declaration));
+  auto updated = source.call(*declaration, original);
+  ASSERT_TRUE(mlir::succeeded(updated));
+  source.readbackImage(original);
+  ASSERT_TRUE(
+      mlir::succeeded(source.setOutputs({{"updated", updated->front()}})));
+  auto before = text(source.module());
+  auto compiled = compile(source.module());
+  ASSERT_TRUE(mlir::succeeded(compiled));
+  EXPECT_EQ(text(source.module()), before);
+  EXPECT_EQ(compiled->entry()
+                ->getAttrOfType<mlir::IntegerAttr>("imvk.planned_version")
+                .getInt(),
+            2);
+  auto entry = compiled->entry();
+  auto render = *entry.getOps<ir::RenderPassOp>().begin();
+  auto compute = *entry.getOps<ir::ComputePassOp>().begin();
+  auto copy = *entry.getOps<ir::CopyImageOp>().begin();
+  auto snapshot = *entry.getOps<ir::ReadbackImageOp>().begin();
+  EXPECT_EQ(snapshot.getOperand(), copy.getSource());
+  EXPECT_NE(snapshot.getOperand(), render.getResult(0));
+  EXPECT_EQ(*ir::storageId(snapshot.getOperand()),
+            *ir::storageId(render.getResult(0)));
+  EXPECT_NE(*ir::storageId(compute.getResult(0)),
+            *ir::storageId(render.getResult(0)));
+  auto serialized = text(compiled->module());
+  auto parsed = mlir::parseSourceString<mlir::ModuleOp>(serialized, &context);
+  ASSERT_TRUE(parsed);
+  auto repeated = compile(*parsed);
+  ASSERT_TRUE(mlir::succeeded(repeated));
+  EXPECT_EQ(text(repeated->module()), serialized);
+
+  snapshot.setOperand(render.getResult(0));
+  auto damaged = text(compiled->module());
+  EXPECT_TRUE(mlir::succeeded(mlir::verify(compiled->module())));
+  EXPECT_TRUE(mlir::succeeded(ir::verifyStoragePlan(entry)));
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  EXPECT_TRUE(mlir::failed(ir::verifyExecutionPlan(entry)));
+  EXPECT_TRUE(mlir::failed(compile(compiled->module(), {"frame", false})));
+  EXPECT_EQ(text(compiled->module()), damaged);
+  // Direct execution planning must also reject it without cached metadata.
+  entry->removeAttr("imvk.execution_plan");
+  entry->removeAttr("imvk.execution_version");
+  for (auto pass :
+       {ir::createPlanImageBarriersPass, ir::createCombineImageBarriersPass,
+        ir::createPlanExecutionPass, ir::createVerifyMaterializablePass}) {
+    mlir::PassManager manager(&context);
+    manager.enableVerifier(false);
+    manager.addPass(pass());
+    EXPECT_TRUE(mlir::failed(manager.run(compiled->module())));
+  }
+}
+
+TEST(Compilation, LegacyAndUnsupportedFrozenPlansRequireLogicalRecompilation) {
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  output(source);
+  auto compiled = compile(source.module());
+  ASSERT_TRUE(mlir::succeeded(compiled));
+  std::string diagnostic;
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [&](mlir::Diagnostic &message) {
+        llvm::raw_string_ostream stream(diagnostic);
+        message.print(stream);
+        return mlir::success();
+      });
+  for (int version : {0, 1, 3}) {
+    compiled->entry()->setAttr("imvk.planned_version",
+                               source.builder().getI32IntegerAttr(version));
+    auto before = text(compiled->module());
+    EXPECT_TRUE(mlir::failed(compile(compiled->module())));
+    EXPECT_EQ(text(compiled->module()), before);
+  }
+  compiled->entry()->removeAttr("imvk.planned_version");
+  EXPECT_TRUE(mlir::failed(compile(compiled->module())));
+  EXPECT_NE(diagnostic.find("recompile logical IR"), std::string::npos)
+      << diagnostic;
+}
+
+TEST(Compilation, CombiningAPlannedCloneRebuildsExecutionMetadata) {
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  auto a = source.makeImage(source.extent({4, 4, 1}), source.format(37));
+  auto b = source.cloneImage(a);
+  auto x = source.barrier(a, 0, 1), y = source.barrier(b, 0, 1);
+  ASSERT_TRUE(mlir::succeeded(source.setOutputs({{"a", x}, {"b", y}})));
+  mlir::PassManager manager(&context);
+  manager.addPass(ir::createPlanImageStoragePass());
+  manager.addPass(ir::createPlanImageBarriersPass());
+  manager.addPass(ir::createPlanExecutionPass());
+  manager.addPass(ir::createVerifyMaterializablePass());
+  ASSERT_TRUE(mlir::succeeded(manager.run(source.module())));
+  auto before = text(source.module());
+  auto compiled = compile(source.module());
+  ASSERT_TRUE(mlir::succeeded(compiled));
+  EXPECT_EQ(text(source.module()), before);
+  auto plan = ir::readExecutionPlan(compiled->entry());
+  ASSERT_TRUE(mlir::succeeded(plan));
+  EXPECT_EQ(plan->size() + 1,
+            source.entry()
+                ->getAttrOfType<mlir::ArrayAttr>("imvk.execution_plan")
+                .size());
+  EXPECT_TRUE(mlir::succeeded(ir::verifyImageStates(compiled->entry())));
 }
 TEST(Compilation, ReadbackPlanPreservesSourceAndRoundtrips) {
   mlir::MLIRContext context;

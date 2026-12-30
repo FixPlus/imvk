@@ -46,6 +46,66 @@ mlir::Value clear(ir::GraphBuilder &source, graph::WorkloadRegistry &registry,
 } // namespace
 
 TEST_F(AutomaticExecution,
+       DelayedOldAndUpdatedReadbacksPreserveEveryPixelAcrossFrames) {
+  GraphicsEngine engine(state->context, {});
+  graph::RuntimeEnvironment environment(engine);
+  mlir::MLIRContext context;
+  ir::GraphBuilder source(context);
+  graph::WorkloadRegistry registry;
+  unsigned factories = 0, checks = 0;
+  auto original = clear(source, registry, factories);
+  auto attachment = ir::colorAttachment();
+  attachment.format = r32Constraint();
+  attachment.clear = {std::bit_cast<float>(uint32_t{71}), 0, 0, 0};
+  ir::WorkloadContract contract{
+      ir::WorkloadKind::render, {}, {attachment}, {0}};
+  registry.setRender("overwrite", contract, [&](const auto &, const auto &) {
+    ++factories;
+    return std::make_unique<ClearOnly>();
+  });
+  auto declaration = source.declareWorkload("overwrite", contract);
+  auto updated = source.call(*declaration, original);
+  ASSERT_TRUE(mlir::succeeded(updated));
+  auto oldSnapshot = source.readbackImage(original);
+  auto newSnapshot = source.readbackImage(updated->front());
+  graph::HostContext inspect{
+      {}, {ir::HostValueKind::readback, ir::HostValueKind::readback}, {}};
+  inspect.materialize = [&](const auto &, const auto &info) {
+    ++factories;
+    auto oldPixels = std::get<graph::MatReadback>(info.inputs[0]);
+    auto newPixels = std::get<graph::MatReadback>(info.inputs[1]);
+    return std::make_unique<TestHostBatchContext>(
+        [&, oldPixels, newPixels](const Frame &frame, auto) {
+          auto oldView = oldPixels->read(frame),
+               newView = newPixels->read(frame);
+          ASSERT_EQ(oldView.bytes.size(), 32u * 3u * sizeof(uint32_t));
+          ASSERT_EQ(newView.bytes.size(), oldView.bytes.size());
+          for (unsigned i = 0; i < 32u * 3u; ++i) {
+            EXPECT_EQ(word(oldView, i), 23u);
+            EXPECT_EQ(word(newView, i), 71u);
+          }
+          ++checks;
+        });
+  };
+  registry.setHost("inspect", inspect);
+  auto host = source.declareWorkload("inspect", graph::hostContract(inspect));
+  ASSERT_TRUE(mlir::succeeded(source.call(*host, {oldSnapshot, newSnapshot})));
+  auto runtime =
+      graph::materializeGraph(environment, source.module(), registry);
+  EXPECT_EQ(factories, 3u);
+  for (unsigned iteration = 0; iteration < 8; ++iteration) {
+    engine.submitFrame(
+        [&](const Frame &frame) { return runtime->execute(frame); });
+    EXPECT_EQ(runtime->statistics().acceptedBatchCount, 2u);
+    EXPECT_TRUE(runtime->statistics().succeeded);
+    EXPECT_EQ(factories, 3u);
+  }
+  engine.flush();
+  EXPECT_EQ(checks, 8u);
+  EXPECT_EQ(factories, 3u);
+}
+
+TEST_F(AutomaticExecution,
        ImageReadbackFeedsDynamicGpuContinuationWithoutRematerialization) {
   GraphicsEngine engine(state->context, {});
   graph::RuntimeEnvironment environment(engine);

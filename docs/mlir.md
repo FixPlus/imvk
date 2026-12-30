@@ -218,8 +218,8 @@ aliases and descriptions, then run the exhaustive format round-trip tests.
 IR version **2** replaces version 1's numeric `imvk.format_constant
 #imvk.format<N>` syntax. Migrate saved modules to semantic descriptions or
 explicit enum names and change `imvk.ir_version` to `2 : i32`. Version 1 is
-rejected. The independent physical-plan schema (`imvk.planned_version`) remains
-version 1. C++ `GraphBuilder::format(uint32_t)` retains numeric identity input
+rejected. The independent physical-plan schema (`imvk.planned_version`) is
+version 2. C++ `GraphBuilder::format(uint32_t)` retains numeric identity input
 but emits semantic or explicit operations; `formatExplicit(StringRef)` accepts
 an enum name.
 
@@ -353,7 +353,7 @@ on that returned value when using a dynamic swapchain format.
 
 `imvk-compile` runs the conversion passes, storage planning, barrier planning,
 barrier combining and final materializability verification. The resulting entry has
-`imvk.plan_stage = "materializable"` and `imvk.planned_version = 1 : i32`.
+`imvk.plan_stage = "materializable"` and `imvk.planned_version = 2 : i32`.
 `imvk.resource_plan` records allocation IDs, usage, required views and presented
 storage. Per-result `imvk.storage_ids` and `imvk.storage_roots` arrays use -1 for
 non-images and non-roots. Dynamic metadata remains in ordinary SSA operands.
@@ -380,6 +380,28 @@ access masks; an unused final transition uses bottom-of-pipe with no access.
 Depth attachment contracts include writes at both early and late fragment tests.
 Explicit user transitions remain in the plan. Memory effects additionally name
 the allocation root through the `imvk.image_storage` resource.
+
+Every planned image operand must belong to its storage's current barrier epoch.
+Each barrier, including a same-layout dependency, consumes incoming states and
+starts a new epoch for each affected storage. Its results preserve pixel contents;
+ordinary writer results inherit the epoch while producing a new content version.
+Unrelated storages keep their epochs. Values within the same epoch can fan out to
+multiple readers; read-only operations need no artificial linear threading.
+
+The planner rebinds later commands, metadata queries, clone metadata inputs and
+returns to equivalent post-barrier states. Content liveness follows barrier aliases
+so older pixels remain protected from later writers. Metadata alone does not force
+a preservation copy. Scalar metadata already computed and readback snapshots stay
+valid across later image barriers. MemoryEffects references keep naming the canonical
+allocation root, even when actual operands must use newer state values.
+
+Epochs are transient compiler analysis, with no serialized epoch attributes or
+runtime state walk. Independent verification rejects stale operands at barrier-pass
+outputs, execution planning and materialization. Legacy frozen plans must be
+recompiled from logical IR; changing their version marker is not a migration.
+The logical IR version remains 2, and resource/execution attribute formats are
+unchanged. Barrier motion rethreads crossed metadata and invalidates derived
+execution metadata when the operation sequence changes.
 
 `imvk.barrier` takes variadic image operands and returns one corresponding image
 version per operand. `old_layouts` and `new_layouts` are `array<i32>` attributes

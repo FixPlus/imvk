@@ -161,6 +161,41 @@ mlir::LogicalResult planBarriers(mlir::func::FuncOp entry) {
   if (mlir::failed(resources))
     return mlir::failure();
   llvm::SmallVector<AccessState> states(resources->size());
+  struct ImageState {
+    uint64_t epoch;
+    mlir::Value content;
+  };
+  llvm::DenseMap<mlir::Value, ImageState> definitions;
+  llvm::SmallVector<uint64_t> epochs(resources->size(), 0);
+  llvm::SmallVector<mlir::Value> representatives(resources->size());
+  auto rebind = [&](mlir::Operation &operation) -> mlir::LogicalResult {
+    for (auto &operand : operation.getOpOperands()) {
+      auto image = operand.get();
+      if (!mlir::isa<ImageType>(image.getType()))
+        continue;
+      auto id = *storageId(image);
+      auto definition = definitions.find(image);
+      if (definition == definitions.end())
+        return operation.emitOpError("image state is not defined before use");
+      if (definition->second.epoch == epochs[id])
+        continue;
+      auto replacement = representatives[id];
+      if (readsImageContents(operand) &&
+          definition->second.content != definitions.lookup(replacement).content)
+        return operation.emitOpError("storage/content planning error: no "
+                                     "equivalent current image state");
+      operand.set(replacement);
+    }
+    return mlir::success();
+  };
+  auto publishBarrier = [&](BarrierOp barrier) {
+    for (auto [input, result] :
+         llvm::zip(barrier.getImages(), barrier.getResults())) {
+      auto id = *storageId(input);
+      definitions[result] = {++epochs[id], definitions.lookup(input).content};
+      representatives[id] = result;
+    }
+  };
   mlir::IRRewriter rewriter(entry.getContext());
   auto barrierBefore = [&](mlir::OpOperand &operand,
                            uint32_t destination) -> mlir::LogicalResult {
@@ -173,18 +208,19 @@ mlir::LogicalResult planBarriers(mlir::func::FuncOp entry) {
     rewriter.setInsertionPoint(operation);
     auto barrier = rewriter.create<BarrierOp>(
         operation->getLoc(), mlir::TypeRange{operand.get().getType()},
-        mlir::ValueRange{operand.get()},
+        mlir::ValueRange{representatives[id]},
         rewriter.getDenseI32ArrayAttr({static_cast<int32_t>(state.layout)}),
         rewriter.getDenseI32ArrayAttr({static_cast<int32_t>(destination)}),
         mlir::ArrayAttr{}, mlir::ArrayAttr{});
     barrier->setAttr("imvk.storage_ids", rewriter.getDenseI64ArrayAttr({id}));
     barrier->setAttr("imvk.storage_roots", rewriter.getDenseI64ArrayAttr({-1}));
-    rewriter.modifyOpInPlace(operation,
-                             [&] { operand.set(barrier.getResult(0)); });
+    publishBarrier(barrier);
     state = transitioned(destination);
-    return mlir::success();
+    return rebind(*operation);
   };
   for (auto &operation : llvm::make_early_inc_range(entry.getBody().front())) {
+    if (mlir::failed(rebind(operation)))
+      return mlir::failure();
     if (auto barrier = mlir::dyn_cast<BarrierOp>(operation)) {
       llvm::DenseSet<int64_t> ids;
       for (unsigned i = 0; i < barrier.getNumOperands(); ++i) {
@@ -204,6 +240,7 @@ mlir::LogicalResult planBarriers(mlir::func::FuncOp entry) {
           return mlir::failure();
         state = transitioned(barrier.getNewLayout(i));
       }
+      publishBarrier(barrier);
       continue;
     }
     if (mlir::failed(checkCallLayouts(&operation)))
@@ -218,7 +255,17 @@ mlir::LogicalResult planBarriers(mlir::func::FuncOp entry) {
         return mlir::failure();
       recordAccess(states[id], access);
     }
+    // Writers publish only after every input has been consumed. Read-only
+    // results within an epoch may still fan out without artificial threading.
+    for (auto result : operation.getResults())
+      if (mlir::isa<ImageType>(result.getType())) {
+        auto id = *storageId(result);
+        definitions[result] = {epochs[id], result};
+        representatives[id] = result;
+      }
   }
+  entry->removeAttr("imvk.execution_plan");
+  entry->removeAttr("imvk.execution_version");
   // Barrier placement delimits the destination access groups. Resolve them in
   // reverse, then replay forwards to preserve precise source scopes as well.
   auto destinations = collectDestinationScopes(entry, resources->size());
@@ -346,6 +393,19 @@ mlir::Operation *mergePoint(BarrierOp earlier, BarrierOp later) {
         !definition->isBeforeInBlock(point))
       return nullptr;
   }
+  // Hoisting invalidates incoming state handles in the crossed interval.
+  // Only immutable metadata can be rebound across this motion; pixel effects
+  // remain boundaries even if a future operation advertises itself as pure.
+  for (auto *between = point; between != later;
+       between = between->getNextNode()) {
+    if (between == earlier)
+      continue;
+    for (auto &operand : between->getOpOperands())
+      if (mlir::isa<ImageType>(operand.get().getType()) &&
+          right.contains(*storageId(operand.get())) &&
+          imageUseKind(operand) != ImageUseKind::metadata)
+        return nullptr;
+  }
   // Moving the earlier barrier must keep every replacement result dominating
   // its users, including metadata-only users which have no memory effects.
   for (auto result : earlier.getResults())
@@ -391,8 +451,20 @@ BarrierOp combineBarriers(BarrierOp earlier, BarrierOp later,
   merged->setAttr("imvk.storage_ids", rewriter.getDenseI64ArrayAttr(ids));
   merged->setAttr("imvk.storage_roots", rewriter.getDenseI64ArrayAttr(roots));
   auto leftCount = earlier.getNumResults();
+  auto *end = later->getNextNode();
   rewriter.replaceOp(earlier, merged.getResults().take_front(leftCount));
   rewriter.replaceOp(later, merged.getResults().drop_front(leftCount));
+  // Repair only the hoisted resources in the interval whose epoch changed.
+  // The next candidate therefore sees consistent SSA without a global repair.
+  for (auto *operation = merged->getNextNode(); operation != end;
+       operation = operation->getNextNode())
+    for (auto &operand : operation->getOpOperands())
+      if (mlir::isa<ImageType>(operand.get().getType())) {
+        auto id = *storageId(operand.get());
+        for (unsigned i = leftCount; i < ids.size(); ++i)
+          if (ids[i] == id)
+            operand.set(merged.getResult(i));
+      }
   return merged;
 }
 
@@ -413,6 +485,7 @@ struct CombineImageBarriers
       if (mlir::failed(verifyBarrierPlan(entry)))
         return signalPassFailure();
       mlir::IRRewriter rewriter(entry.getContext());
+      bool changed = false;
       for (auto &operation :
            llvm::make_early_inc_range(entry.getBody().front())) {
         auto current = mlir::dyn_cast<BarrierOp>(operation);
@@ -420,6 +493,7 @@ struct CombineImageBarriers
           continue;
         if (current.getImages().empty()) {
           rewriter.eraseOp(current);
+          changed = true;
           continue;
         }
         auto *before = current->getPrevNode();
@@ -427,6 +501,7 @@ struct CombineImageBarriers
           if (auto previous = mlir::dyn_cast<BarrierOp>(before)) {
             if (auto *point = mergePoint(previous, current)) {
               current = combineBarriers(previous, current, point, rewriter);
+              changed = true;
               before = current->getPrevNode();
               continue;
             }
@@ -435,6 +510,10 @@ struct CombineImageBarriers
           before = before->getPrevNode();
         }
       }
+      if (changed) {
+        entry->removeAttr("imvk.execution_plan");
+        entry->removeAttr("imvk.execution_version");
+      }
       if (mlir::failed(verifyBarrierPlan(entry)))
         return signalPassFailure();
     }
@@ -442,7 +521,8 @@ struct CombineImageBarriers
 };
 } // namespace
 mlir::LogicalResult verifyBarrierPlan(mlir::func::FuncOp entry) {
-  if (mlir::failed(verifyStoragePlan(entry)))
+  if (mlir::failed(verifyStoragePlan(entry)) ||
+      mlir::failed(verifyImageStates(entry)))
     return mlir::failure();
   auto resources = readResourcePlan(entry);
   if (mlir::failed(resources))

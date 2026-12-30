@@ -37,17 +37,15 @@ bool supportedConstant(mlir::arith::ConstantOp constant) {
          extentType(type);
 }
 mlir::LogicalResult verifyEntry(mlir::func::FuncOp entry) {
-  if (mlir::failed(verifyExecutionPlan(entry)) ||
-      mlir::failed(verifyBarrierPlan(entry)))
+  // Execution verification includes storage, epoch and physical barrier checks.
+  bool execution = entry->hasAttr("imvk.execution_plan") ||
+                   entry->hasAttr("imvk.execution_version");
+  if (mlir::failed(execution ? verifyExecutionPlan(entry)
+                             : verifyBarrierPlan(entry)))
     return mlir::failure();
   auto resources = readResourcePlan(entry);
   if (mlir::failed(resources))
     return mlir::failure();
-  if (auto version = entry->getAttr("imvk.planned_version")) {
-    auto integer = mlir::dyn_cast<mlir::IntegerAttr>(version);
-    if (!integer || !integer.getType().isInteger(32) || integer.getInt() != 1)
-      return entry.emitOpError("unsupported planned image schema version");
-  }
   for (auto &operation : entry.getBody().front()) {
     if (operation.hasAttr("imvk.placeholder"))
       return operation.emitOpError("editor placeholders are not executable");
@@ -197,7 +195,7 @@ struct VerifyMaterializable
                      mlir::StringAttr::get(&getContext(), "materializable"));
       entry->setAttr(
           "imvk.planned_version",
-          mlir::IntegerAttr::get(mlir::IntegerType::get(&getContext(), 32), 1));
+          mlir::IntegerAttr::get(mlir::IntegerType::get(&getContext(), 32), 2));
     }
   }
 };
