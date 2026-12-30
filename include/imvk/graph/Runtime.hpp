@@ -71,6 +71,12 @@ public:
   // Recursive recording is rejected. Independent runtimes may record into the
   // same frame; callbacks must not destroy their active runtime.
   virtual void run(vkw::BufferRecorder &recorder, const Frame &frame) = 0;
+  // One owning graph execution per frame callback. Return its final tail to
+  // the engine; accepted earlier batches remain owned even if execution fails.
+  virtual vkw::SubmitInfo execute(const Frame &) {
+    throw RuntimeError(RuntimeError::Code::unsupportedExecution,
+                       "this runtime does not support owning execution");
+  }
   virtual const RuntimeEnvironment &env() const = 0;
   virtual void dumpResourcePlan(std::ostream &os) const = 0;
   virtual void setProfilingEnabled(bool enabled) = 0;

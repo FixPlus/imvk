@@ -16,11 +16,16 @@ class GUIPlatform;
 
 class GUI final {
 public:
+  enum class InputMode { automatic, window };
   GUI(Window &window, GraphicsEngine &engine, CopyEngine &ce,
       ShaderLoader &loader);
 
+  // Window UI keeps its input when rendering into an intermediate image.
+  // Automatic mode follows the logical presentation source, including final
+  // copies from offscreen storage. Embedded scene previews stay noninteractive.
   void updateRenderingInfo(const imvk::graph::RenderingInfo &info,
-                           const imvk::graph::FramebufferInfo &fbInfo);
+                           const imvk::graph::FramebufferInfo &fbInfo,
+                           InputMode input = InputMode::automatic);
 
   template <typename ImageDescriptor>
   std::pair<ImTextureID, StageSet<MaterialStage>>

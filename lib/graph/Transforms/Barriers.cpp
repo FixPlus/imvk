@@ -286,6 +286,8 @@ bool disjoint(const StorageSet &a, const StorageSet &b) {
 bool canCross(mlir::Operation *operation, const StorageSet &moving) {
   // Regions, unknown effects and observable runtime/command effects are motion
   // boundaries. Pure metadata queries do not access the image's pixel storage.
+  if (mlir::isa<ReadbackImageOp>(operation))
+    return false;
   if (operation->getNumRegions() ||
       operation->hasTrait<mlir::OpTrait::IsTerminator>())
     return false;

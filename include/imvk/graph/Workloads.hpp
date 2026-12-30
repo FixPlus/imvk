@@ -27,6 +27,7 @@ struct Scene final {
     FramebufferInfo framebufferInfo;
     boost::container::small_vector<MatImageAttachment, 2> attachments;
     boost::container::small_vector<MatDescriptor, 2> descriptors;
+    std::span<const MatHostInput> parameters;
   };
 
   boost::container::small_vector<ir::AttachmentContract, 2> attachments;
@@ -34,6 +35,7 @@ struct Scene final {
   std::function<std::unique_ptr<MatScene>(const RuntimeEnvironment &,
                                           const RuntimeInfo &)>
       materialize;
+  std::vector<ir::HostValueKind> parameters;
 };
 
 /// @brief ComputeContext describes a named compute workload and
@@ -42,12 +44,14 @@ struct Scene final {
 struct ComputeContext final {
   struct RuntimeInfo {
     boost::container::small_vector<MatDescriptor, 2> descriptors;
+    std::span<const MatHostInput> parameters;
   };
 
   boost::container::small_vector<ir::DescriptorContract, 2> descriptors;
   std::function<std::unique_ptr<MatComputeContext>(const RuntimeEnvironment &,
                                                    const RuntimeInfo &)>
       materialize;
+  std::vector<ir::HostValueKind> parameters;
 };
 
 ir::WorkloadContract sceneContract(const Scene &scene);

@@ -147,6 +147,8 @@ PinIconStyle pinIconStyle(graph::debug::ValueKind kind) {
   switch (kind) {
   case K::image:
     return {PinIconShape::square, IM_COL32(51, 150, 215, 255)};
+  case K::readback:
+    return {PinIconShape::roundSquare, IM_COL32(68, 201, 156, 255)};
   case K::integer:
     return {PinIconShape::circle, IM_COL32(68, 201, 156, 255)};
   case K::extent:
@@ -937,6 +939,8 @@ void GraphEditorUI::createMenu() {
     append(image);
   if (ImGui::MenuItem("Clone image"))
     append(prototype.cloneImage(image));
+  if (ImGui::MenuItem("Readback image"))
+    append(prototype.readbackImage(image));
   if (ImGui::MenuItem("Copy image"))
     append(prototype.copyImage(image, prototype.cloneImage(image)));
   if (ImGui::MenuItem("Resize image"))
@@ -978,6 +982,25 @@ void GraphEditorUI::createMenu() {
         llvm::SmallVector<mlir::Value> inputs;
         for (size_t i = 0; i != contract.bindings.size(); ++i)
           inputs.push_back(prototype.makeImage(extent, format));
+        for (auto parameter : contract.hostInputs) {
+          switch (parameter) {
+          case ir::HostValueKind::integer:
+            inputs.push_back(prototype.integer(1));
+            break;
+          case ir::HostValueKind::format:
+            inputs.push_back(format);
+            break;
+          case ir::HostValueKind::imageKind:
+            inputs.push_back(extent.kind);
+            break;
+          case ir::HostValueKind::extent:
+            inputs.push_back(extent.components);
+            break;
+          case ir::HostValueKind::readback:
+            inputs.push_back(prototype.readbackImage(image));
+            break;
+          }
+        }
         auto result = prototype.call(*external, inputs);
         if (mlir::succeeded(result)) {
           auto *operation =

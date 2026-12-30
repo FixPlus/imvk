@@ -19,8 +19,14 @@ public:
   using ComputeFactory = decltype(ComputeContext::materialize);
   using CommandFactory = std::function<MatNode(const RuntimeEnvironment &,
                                                std::span<const MatImage>)>;
-  using Factory =
-      std::variant<HostFactory, RenderFactory, ComputeFactory, CommandFactory>;
+  struct CommandRuntimeInfo {
+    std::span<const MatImage> images;
+    std::span<const MatHostInput> parameters;
+  };
+  using ParameterizedCommandFactory = std::function<MatNode(
+      const RuntimeEnvironment &, const CommandRuntimeInfo &)>;
+  using Factory = std::variant<HostFactory, RenderFactory, ComputeFactory,
+                               CommandFactory, ParameterizedCommandFactory>;
   struct Record {
     ir::WorkloadContract contract;
     Factory factory;
@@ -50,6 +56,10 @@ public:
                   ComputeFactory factory);
   void setCommand(llvm::StringRef name, ir::WorkloadContract contract,
                   CommandFactory factory);
+
+  void setParameterizedCommand(llvm::StringRef name,
+                               ir::WorkloadContract contract,
+                               ParameterizedCommandFactory factory);
 
   // Resolves the call's declaration and checks the registered contract.
   // Returns an owned copy, independent of later registry replacement.

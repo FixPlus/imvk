@@ -1,4 +1,6 @@
 #pragma once
+#include "Test.hpp"
+
 #include "imvk/graph/Workloads.hpp"
 namespace imvk::graph {
 template <typename T>

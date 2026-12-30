@@ -491,7 +491,7 @@ glslang fork. The Nix package supplies matching tools and complete example data:
 ```sh
 nix build .#imvk-tools -L --no-write-lock-file
 result/bin/graph_editor --check-assets
-timeout 90 result/bin/graph_editor --smoke-frames 18 --smoke-editor
+timeout 90 result/bin/graph_editor --smoke-frames 30 --smoke-editor
 ```
 
 The graph uses named scene/compute declarations and exports `color` and
@@ -515,12 +515,15 @@ to have closed and completion of the frame's submissions to have been observed;
 its final submission fence covers earlier commands on that queue. This does not
 prove presentation completion; see the [frame lifetime contract](lifetimes.md#frames-and-replacement).
 
-`--smoke-editor` requires at least 18 smoke frames and exercises a disconnected
+`--smoke-editor` requires at least 30 smoke frames and exercises a disconnected
 edit, repair, failed callback recording, presentation-mode changes, compatible
 scene selection, a window resize with swapchain reconstruction, and named output
 metadata. It also renders the independent editor recovery view and reapplies
-the source graph before exiting. The opt-in GPU/display CTest lane
-runs this sequence with synchronization validation and a 90-second timeout.
+the source graph, then adds a readback and verifies window keyboard/mouse input
+after recompilation moves the editor rendering offscreen. It switches through the
+F1 original-scene path and back, checking keyboard/mouse delivery in both views.
+The opt-in GPU/display CTest lane runs this sequence with synchronization
+validation and a 90-second timeout.
 
 With examples and `BUILD_TESTING` enabled, `imvk_graph_editor_ui_tests` also runs
 without a GPU or display. It submits pointer and keyboard events across frames
@@ -625,3 +628,27 @@ SDK. `-Tools` checks installed resources from an unrelated working directory;
 `-Render` additionally runs the bounded editor smoke on a suitable Vulkan
 driver and interactive desktop. Cross-linking alone does not establish runtime
 support.
+
+## Execution plans and readback values
+
+The compiler emits `imvk.execution_version = 1 : i32` and an
+`imvk.execution_plan` entry array alongside the image resource plan. Each source
+operation has a host/GPU/readback classification, producer batch ID, cut flag,
+wait-batch list and final-suffix flag. `imvk-plan-execution` builds this plan after
+storage and barrier planning; materializability verification checks it against
+the lowered operations and rejects stale or unknown execution metadata. The
+already-planned compile path also checks execution plans. Compiler-only users do
+not acquire Vulkan runtime dependencies.
+
+`imvk.readback_image` takes an image version and produces `!imvk.readback`.
+It declares a transfer-source pixel access; host calls may consume the snapshot,
+but cannot produce one. Readbacks participate in version preservation and usage
+planning, and block barrier motion across their visibility boundary. The runtime
+owns their staging layout and synchronization. Scalar host operands on GPU calls
+follow image operands and do not alter the resource result-binding map.
+
+Required readback cuts are automatic. Optional `CompileOptions` batch budgets
+produce additional offscreen boundaries, leaving the presented-storage suffix
+intact. The plan dump is the frozen compiled IR, so batch IDs and host waits can
+be inspected directly. Execution retains fixed topology; host values can change
+resource metadata and recording parameters without rematerializing workloads.

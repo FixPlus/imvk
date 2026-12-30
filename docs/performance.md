@@ -52,3 +52,12 @@ read value into the next region's upload. Buffers and command buffers are reused
 fence storage is warmed before timing. Every output word is checked. Build it
 with `IMVK_BUILD_BENCHMARKS=ON`; run it with an external timeout and retain CSV
 and device metadata using the same methodology as the streaming benchmark.
+
+The `imvk_graph_execution_cost` benchmark compares the same graph with extra batch
+budgets 0/4/16, using 4/16/64 render workloads and either delayed final readback or
+a host-dependent extent continuation. It verifies every returned R32_UINT texel.
+Compilation and materialization are measured separately. CPU execution, submit,
+wait, host callback and total frame/drain time are averaged over twelve samples
+after two warm-ups. Staging bytes include live allocator storage across slots;
+GPU timestamps are not measured. Run with an external timeout and retain device
+metadata/CSV. Extra splits are opt-in and may increase end-to-end time.

@@ -49,7 +49,7 @@ imvk_add_component(copy copy/Engine.cpp "${imvk_header_root}/copy/Engine.hpp")
 imvk_add_component(graph
   graph/Runtime.cpp graph/Workloads.cpp graph/WorkloadRegistry.cpp
   graph/Vulkan/Framebuffer.cpp graph/Vulkan/Runtime.cpp graph/Vulkan/Images.cpp
-  graph/Vulkan/Transfers.cpp graph/Vulkan/Descriptors.cpp graph/Vulkan/Workloads.cpp
+  graph/Vulkan/Transfers.cpp graph/Vulkan/Descriptors.cpp graph/Vulkan/Workloads.cpp graph/Vulkan/Readbacks.cpp
   "${imvk_header_root}/graph/Runtime.hpp"
   "${imvk_header_root}/graph/RuntimeObjects.hpp"
   "${imvk_header_root}/graph/Support/Statistics.hpp"
@@ -70,7 +70,7 @@ add_library(imvk_graph_ir STATIC
   graph/Compilation.cpp graph/Support/Debug.cpp
   graph/Transforms/Metadata.cpp graph/Transforms/Conversions.cpp
   graph/Transforms/StorageAccess.cpp graph/Transforms/StoragePlanning.cpp
-  graph/Transforms/Barriers.cpp graph/Transforms/VerifyMaterializable.cpp
+  graph/Transforms/Barriers.cpp graph/Transforms/Execution.cpp graph/Transforms/VerifyMaterializable.cpp
   "${imvk_header_root}/graph/Compilation.hpp"
   "${imvk_header_root}/graph/Support/Debug.hpp"
   "${imvk_header_root}/graph/IR/Builders.hpp"
@@ -83,6 +83,7 @@ add_library(imvk_graph_ir STATIC
   "${imvk_header_root}/graph/IR/ImvkTypes.hpp"
   "${imvk_header_root}/graph/Transforms/Metadata.hpp"
   "${imvk_header_root}/graph/Transforms/Passes.hpp"
+  "${imvk_header_root}/graph/Transforms/Execution.hpp"
   "${imvk_header_root}/graph/Transforms/Storage.hpp")
 add_library(imvk::graph_ir ALIAS imvk_graph_ir)
 set_target_properties(imvk_graph_ir PROPERTIES EXPORT_NAME graph_ir)

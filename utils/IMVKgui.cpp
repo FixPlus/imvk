@@ -328,10 +328,11 @@ GUI::Lightings::Lightings(GraphicsEngine &engine, ShaderLoader &sl,
 }
 
 void GUI::updateRenderingInfo(const imvk::graph::RenderingInfo &info,
-                              const imvk::graph::FramebufferInfo &fbInfo) {
+                              const imvk::graph::FramebufferInfo &fbInfo,
+                              InputMode input) {
 
   m_lightings.emplace(m_engine, m_sl, info);
-  if (fbInfo.isSwapchain())
+  if (input == InputMode::window || fbInfo.isPresentationSource())
     m_platform = std::make_unique<GLFWPlatform>(m_ctx.get(), m_window);
   else
     m_platform = std::make_unique<OffscreenPlatform>(m_ctx.get(), fbInfo);

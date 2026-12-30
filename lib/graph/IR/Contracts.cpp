@@ -70,12 +70,17 @@ std::optional<std::string> invalidContract(const WorkloadContract &contract) {
     for (const auto *types : {&contract.hostInputs, &contract.hostResults})
       for (auto type : *types)
         if (type != HostValueKind::integer && type != HostValueKind::format &&
-            type != HostValueKind::imageKind && type != HostValueKind::extent)
+            type != HostValueKind::imageKind && type != HostValueKind::extent &&
+            !(types == &contract.hostInputs && type == HostValueKind::readback))
           return "unsupported host value type";
     return std::nullopt;
   }
-  if (!contract.hostResults.empty() || !contract.hostInputs.empty())
-    return "image workloads cannot declare host values";
+  if (!contract.hostResults.empty())
+    return "image workloads cannot declare host results";
+  for (auto type : contract.hostInputs)
+    if (type != HostValueKind::integer && type != HostValueKind::format &&
+        type != HostValueKind::imageKind && type != HostValueKind::extent)
+      return "image workload parameters require scalar host values";
   if (contract.bindings.size() >
       static_cast<size_t>(std::numeric_limits<int32_t>::max()))
     return "too many workload bindings";
@@ -172,14 +177,16 @@ mlir::FunctionType contractType(mlir::MLIRContext *context,
       return FormatType::get(context);
     case HostValueKind::imageKind:
       return mlir::IntegerType::get(context, 32);
+    case HostValueKind::readback:
+      return ReadbackType::get(context);
     case HostValueKind::extent:
       return mlir::VectorType::get({3}, mlir::IntegerType::get(context, 32));
     }
     llvm_unreachable("invalid host type");
   };
+  for (auto kind : contract.hostInputs)
+    inputs.push_back(hostType(kind));
   if (contract.kind == WorkloadKind::host) {
-    for (auto kind : contract.hostInputs)
-      inputs.push_back(hostType(kind));
     for (auto kind : contract.hostResults)
       results.push_back(hostType(kind));
   }
@@ -277,13 +284,15 @@ mlir::FailureOr<WorkloadContract> readContract(ExternOp declaration) {
   WorkloadContract contract;
   contract.kind = *kind;
   auto type = declaration.getFunctionType();
-  if (*kind == WorkloadKind::host) {
+  {
     auto decodeTypes = [&](mlir::TypeRange types, auto &output) {
       for (auto type : types) {
         if (type.isSignlessInteger(64))
           output.push_back(HostValueKind::integer);
         else if (type.isSignlessInteger(32))
           output.push_back(HostValueKind::imageKind);
+        else if (mlir::isa<ReadbackType>(type))
+          output.push_back(HostValueKind::readback);
         else if (mlir::isa<FormatType>(type))
           output.push_back(HostValueKind::format);
         else if (auto vector = mlir::dyn_cast<mlir::VectorType>(type);
@@ -296,8 +305,13 @@ mlir::FailureOr<WorkloadContract> readContract(ExternOp declaration) {
       }
       return true;
     };
-    if (!decodeTypes(type.getInputs(), contract.hostInputs) ||
-        !decodeTypes(type.getResults(), contract.hostResults))
+    auto imageCount = declaration.getBindings().size();
+    if (type.getNumInputs() < imageCount)
+      return declaration.emitOpError("missing image operands"), mlir::failure();
+    if (!decodeTypes(type.getInputs().drop_front(imageCount),
+                     contract.hostInputs) ||
+        (*kind == WorkloadKind::host &&
+         !decodeTypes(type.getResults(), contract.hostResults)))
       return declaration.emitOpError("unsupported host value type"),
              mlir::failure();
   }

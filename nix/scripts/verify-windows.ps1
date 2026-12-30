@@ -41,7 +41,7 @@ if ($Tools) {
       $renderRoot = Join-Path $ConsumerBuildRoot ('imvk-render-' + [guid]::NewGuid())
       New-Item -ItemType Directory -Path $renderRoot | Out-Null
       $metadata = Get-Content -Raw -LiteralPath (Join-Path $Tools 'share/imvk/build-info/source.json') | ConvertFrom-Json
-      $arguments = if ($metadata.mlir) { '--smoke-frames 18 --smoke-editor' } else { '--smoke-frames 3' }
+      $arguments = if ($metadata.mlir) { '--smoke-frames 30 --smoke-editor' } else { '--smoke-frames 3' }
       $cmakeExecutable = $exe.Replace('\', '/')
       @"
 add_test(imvk.packaged.render [==[$cmakeExecutable]==] $arguments)

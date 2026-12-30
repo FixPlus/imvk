@@ -102,11 +102,70 @@ void frameReadbackExample(imvk::GraphicsEngine &engine,
   });
 }
 
+// Requires a Vulkan 1.3 device with dynamicRendering enabled.
+void automaticGraphReadbackExample(imvk::Context &context) {
+  namespace g = imvk::graph;
+  namespace ir = imvk::ir;
+  imvk::GraphicsEngine engine{context, {}};
+  g::RuntimeEnvironment environment{engine};
+  mlir::MLIRContext mlirContext;
+  ir::GraphBuilder source{mlirContext};
+  g::WorkloadRegistry registry;
+  struct Clear final : g::MatScene {
+    void onDraw(vkw::RenderPassRecorder &, const imvk::Frame &) override {}
+  };
+  ir::WorkloadContract render{
+      ir::WorkloadKind::render, {}, {ir::colorAttachment()}, {0}};
+  registry.setRender("clear", render, [](const auto &, const auto &) {
+    return std::make_unique<Clear>();
+  });
+  struct ExtentFromPixels final : g::MatHostContext {
+    explicit ExtentFromPixels(g::MatReadback input) : input(std::move(input)) {}
+    void onHost(const imvk::Frame &frame,
+                std::span<g::HostValue> results) override {
+      auto view = input->read(frame);
+      auto width = 1u + std::to_integer<unsigned>(view.bytes.front()) % 16;
+      results[0] = VkExtent3D{width, 8, 1};
+    }
+    g::MatReadback input;
+  };
+  g::HostContext host{
+      {ir::HostValueKind::extent}, {ir::HostValueKind::readback}, {}};
+  host.materialize = [](const auto &, const auto &info) {
+    return std::make_unique<ExtentFromPixels>(
+        std::get<g::MatReadback>(info.inputs.front()));
+  };
+  registry.setHost("extent", host);
+  auto clear = source.declareWorkload("clear", render);
+  auto decode = source.declareWorkload("extent", g::hostContract(host));
+  auto image = source.makeImage(source.extent({8, 8, 1}),
+                                source.format(VK_FORMAT_R8G8B8A8_UNORM));
+  auto first = source.call(*clear, image);
+  if (mlir::failed(first))
+    throw std::runtime_error("invalid initial render");
+  auto snapshot = source.readbackImage(first->front());
+  auto extent = source.call(*decode, snapshot);
+  if (mlir::failed(extent))
+    throw std::runtime_error("invalid host continuation");
+  auto continuation =
+      source.makeImage({extent->front(), source.kind(ir::ImageKind::twoD)},
+                       source.format(VK_FORMAT_R8G8B8A8_UNORM));
+  auto last = source.call(*clear, continuation);
+  if (mlir::failed(last) ||
+      mlir::failed(source.setOutputs({{"image", last->front()}})))
+    throw std::runtime_error("invalid final render");
+  auto runtime = g::materializeGraph(environment, source.module(), registry);
+  engine.submitFrame(
+      [&](const imvk::Frame &frame) { return runtime->execute(frame); });
+  engine.flush();
+}
+
 int main() {
   // Link/compile acceptance only. GPU execution is covered by the runtime lane.
   auto volatile graph = &graphLifetimeExample;
   auto volatile copy = &copyCompletionExample;
   auto volatile upload = &uploadOnGraphicsQueue;
   auto volatile readback = &frameReadbackExample;
-  return graph && copy && upload && readback ? 0 : 1;
+  auto volatile automatic = &automaticGraphReadbackExample;
+  return graph && copy && upload && readback && automatic ? 0 : 1;
 }

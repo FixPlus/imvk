@@ -7,6 +7,11 @@ def Imvk_Image : TypeDef<Imvk_Dialect, "Image"> {
   let mnemonic = "image";
   let summary = "A logical image version with immutable metadata";
 }
+def Imvk_Readback : TypeDef<Imvk_Dialect, "Readback"> {
+  let mnemonic = "readback";
+  let summary = "An immutable image snapshot, readable by host consumers";
+}
+
 def Imvk_Format : TypeDef<Imvk_Dialect, "Format"> {
   let mnemonic = "format";
   let summary = "A runtime-capable Vulkan format value";

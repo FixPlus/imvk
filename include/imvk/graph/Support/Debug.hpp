@@ -20,7 +20,15 @@ Source source(mlir::ModuleOp module);
 Source source(const ir::editor::GraphDraft &draft);
 
 enum class NodeKind { source, allocation, barrier, transfer, generated };
-enum class ValueKind { image, integer, extent, format, imageKind, other };
+enum class ValueKind {
+  image,
+  integer,
+  extent,
+  format,
+  imageKind,
+  other,
+  readback
+};
 ValueKind valueKind(mlir::Type type);
 // Shared source/compiled labels; result labels follow workload result bindings.
 std::string pinLabel(llvm::StringRef operation, bool output, unsigned index,

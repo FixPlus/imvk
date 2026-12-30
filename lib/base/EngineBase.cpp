@@ -87,6 +87,12 @@ FramedEngine::validateSubmission(const Frame &frame, SubmissionID submission) {
     throw std::logic_error("submission does not belong to this active frame");
   return info;
 }
+void FramedEngine::claimExecution(const Frame &frame) {
+  auto &info = activeFrame(frame);
+  if (info.executionClaimed)
+    throw std::logic_error("only one owning execution is allowed per frame");
+  info.executionClaimed = true;
+}
 SubmissionID FramedEngine::submit(const Frame &frame, vkw::SubmitInfo info) {
   auto &active = activeFrame(frame);
   auto index = submit(std::move(info), active, true);

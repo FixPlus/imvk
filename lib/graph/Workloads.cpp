@@ -3,6 +3,7 @@
 namespace imvk::graph {
 ir::WorkloadContract sceneContract(const Scene &scene) {
   ir::WorkloadContract result{ir::WorkloadKind::render, {}, {}, {}};
+  result.hostInputs = scene.parameters;
   for (const auto &binding : scene.attachments) {
     if (ir::bindingWrites(binding))
       result.resultBindings.push_back(
@@ -15,6 +16,7 @@ ir::WorkloadContract sceneContract(const Scene &scene) {
 }
 ir::WorkloadContract computeContract(const ComputeContext &context) {
   ir::WorkloadContract result{ir::WorkloadKind::compute, {}, {}, {}};
+  result.hostInputs = context.parameters;
   for (const auto &binding : context.descriptors) {
     if (binding.writable)
       result.resultBindings.push_back(

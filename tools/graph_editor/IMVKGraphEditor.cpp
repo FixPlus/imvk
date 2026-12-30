@@ -325,26 +325,29 @@ struct GraphEditor::Impl {
       showOriginal = activeOriginal;
     }
   }
-  void onRecord(vkw::BufferRecorder &commands, const Frame &frame) {
+  void record(auto &&recordRuntime, const Frame &frame) {
     bool key =
         glfwGetKey(environment.window().rawHandle(), GLFW_KEY_F1) == GLFW_PRESS;
     if (key && !switchKeyDown) {
-      showOriginal = !showOriginal;
-      requested = true;
+      switchView();
     }
     switchKeyDown = key;
     if (candidate) {
       try {
         candidate->setProfilingEnabled(debugUI.profiling);
-        candidate->run(commands, frame);
+        recordRuntime(*candidate);
       } catch (const graph::RuntimeError &error) {
+        const bool committed = candidate->statistics().acceptedBatchCount != 0;
         debugUI.recordRuntime(candidate->statistics());
         GraphDiagnostic diagnostic{"First recording", error.what(), ""};
         diagnostic.source = error.sourceNode();
         diagnostic.operation = error.operation();
         debugUI.addDiagnostic(std::move(diagnostic));
         debugUI.status =
-            "Candidate recording failed; previous graph remains active.";
+            committed
+                ? "Candidate failed after submission; previous graph resumes "
+                  "next frame."
+                : "Candidate recording failed; previous graph remains active.";
         candidate.reset();
         environment.engine().setSwapchainUsage(activeFailed ? recoveryUsage
                                                             : activeUsage);
@@ -368,12 +371,12 @@ struct GraphEditor::Impl {
       debugUI.status = dirty ? "Latest Apply is active; draft has newer edits."
                              : "Latest Apply is active.";
     } else if (activeFailed) {
-      recovery->run(commands, frame);
+      recordRuntime(*recovery);
       ++validationRecoveryFrames;
     } else {
       active->setProfilingEnabled(debugUI.profiling);
       try {
-        active->run(commands, frame);
+        recordRuntime(*active);
         debugUI.recordRuntime(active->statistics());
       } catch (const graph::RuntimeError &error) {
         debugUI.recordRuntime(active->statistics());
@@ -491,6 +494,23 @@ struct GraphEditor::Impl {
     }
     ImGui::End();
   }
+  void switchView() {
+    showOriginal = !showOriginal;
+    requested = true;
+  }
+  void validationInput(int action) {
+    // Exercise the window's installed event dispatch, rather than injecting
+    // directly into ImGui: an offscreen input backend would drop these.
+    auto *window = environment.window().rawHandle();
+    auto key = glfwSetKeyCallback(window, nullptr);
+    glfwSetKeyCallback(window, key);
+    auto button = glfwSetMouseButtonCallback(window, nullptr);
+    glfwSetMouseButtonCallback(window, button);
+    if (!key || !button)
+      throw editorError("editor input callbacks are missing");
+    key(window, GLFW_KEY_F8, 0, action, 0);
+    button(window, GLFW_MOUSE_BUTTON_5, action, 0);
+  }
   void validationEdit(unsigned step) {
     if (step == 0) {
       for (const auto &node : draft.nodes())
@@ -584,6 +604,61 @@ struct GraphEditor::Impl {
                              candidate || validationPromotions < 7)) {
       throw editorError(
           "editor recovery view did not reapply the source graph");
+    } else if (step == 8) {
+      ir::GraphBuilder prototype(*draft.context());
+      auto image =
+          prototype.makeImage(prototype.extent({16, 16, 1}),
+                              prototype.format(VK_FORMAT_R8G8B8A8_UNORM));
+      auto snapshot =
+          draft.append(*prototype.readbackImage(image).getDefiningOp());
+      for (const auto &node : draft.nodes())
+        if (node.terminator && !node.inputs.empty() && node.inputs.front()) {
+          if (!draft.connect(snapshot, 0, *node.inputs.front()))
+            throw editorError(
+                "editor readback acceptance could not connect its source");
+          changed();
+          requested = true;
+          return;
+        }
+      throw editorError(
+          "editor readback acceptance requires an exported image");
+    } else if (step == 9) {
+      if (candidate || validationPromotions < 8 ||
+          finalText.find("imvk.readback_image") == std::string::npos ||
+          !active->statistics().acceptedBatchCount)
+        throw editorError("editor readback did not reach the active plan");
+      validationInput(GLFW_PRESS);
+    } else if (step == 10) {
+      bool received = ImGui::IsKeyDown(ImGuiKey_F8) &&
+                      ImGui::GetIO().MouseDown[GLFW_MOUSE_BUTTON_5];
+      validationInput(GLFW_RELEASE);
+      if (!received)
+        throw editorError(
+            "editor window input was lost after readback recompilation");
+      switchView();
+    } else if (step == 11) {
+      if (!activeOriginal || candidate)
+        throw editorError("F1 acceptance did not activate the original scene");
+      validationInput(GLFW_PRESS);
+    } else if (step == 12) {
+      bool received = ImGui::IsKeyDown(ImGuiKey_F8) &&
+                      ImGui::GetIO().MouseDown[GLFW_MOUSE_BUTTON_5];
+      validationInput(GLFW_RELEASE);
+      if (!received)
+        throw editorError("original scene window input was lost after readback "
+                          "recompilation");
+      switchView();
+    } else if (step == 13) {
+      if (activeOriginal || candidate)
+        throw editorError("F1 acceptance did not return to the editor");
+      validationInput(GLFW_PRESS);
+    } else if (step == 14) {
+      bool received = ImGui::IsKeyDown(ImGuiKey_F8) &&
+                      ImGui::GetIO().MouseDown[GLFW_MOUSE_BUTTON_5];
+      validationInput(GLFW_RELEASE);
+      if (!received)
+        throw editorError(
+            "editor input was lost after returning from the original scene");
     }
   }
 };
@@ -594,7 +669,14 @@ GraphEditor::GraphEditor(const RuntimeEnvironment &env,
     : m_impl(std::make_unique<Impl>(env, *initial, scenes, computes)) {}
 GraphEditor::~GraphEditor() = default;
 void GraphEditor::onRecord(vkw::BufferRecorder &commands, const Frame &frame) {
-  m_impl->onRecord(commands, frame);
+  m_impl->record([&](graph::Runtime &runtime) { runtime.run(commands, frame); },
+                 frame);
+}
+vkw::SubmitInfo GraphEditor::execute(const Frame &frame) {
+  vkw::SubmitInfo tail;
+  m_impl->record(
+      [&](graph::Runtime &runtime) { tail = runtime.execute(frame); }, frame);
+  return tail;
 }
 void GraphEditor::requestValidationEdit(unsigned step) {
   m_impl->validationEdit(step);

@@ -72,6 +72,7 @@ IMVK_TRANSFORM_EFFECTS(ConvertResizeImageOp)
     commandEffects(effects);                                                   \
     imageEffects(*this, effects);                                              \
   }
+IMVK_COMMAND_EFFECTS(ReadbackImageOp)
 IMVK_COMMAND_EFFECTS(CopyImageOp)
 IMVK_COMMAND_EFFECTS(BlitImageOp)
 IMVK_COMMAND_EFFECTS(BarrierOp)

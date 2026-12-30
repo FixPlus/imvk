@@ -59,7 +59,7 @@ install(FILES "${IMVK_TOOL_ASSET_DIR}/Default/glTF/Default.gltf"
 
 if(BUILD_TESTING AND IMVK_BUILD_GPU_TESTS)
   add_test(NAME imvk.gpu.editor.smoke
-    COMMAND graph_editor --smoke-frames 18 --smoke-editor)
+    COMMAND graph_editor --smoke-frames 30 --smoke-editor)
   set_tests_properties(imvk.gpu.editor.smoke PROPERTIES
     LABELS "gpu;validation;editor;display" TIMEOUT 90
     ENVIRONMENT "VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT"

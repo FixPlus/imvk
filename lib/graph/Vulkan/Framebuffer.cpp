@@ -21,9 +21,17 @@ vkw::RenderingFormatInfo RenderingInfoImpl::constructNew(FramedEngine &) {
 }
 
 FramebufferInfoImpl::FramebufferInfoImpl(FramedEngine &ge,
-                                         MatImage refAttachment)
+                                         MatImage refAttachment,
+                                         bool presentationSource)
     : FONode<FramebufferInfoFields, fon_type::cow, FramebufferInfoImpl>(
-          ge, FOUses{&refAttachment->node()}) {}
+          ge, FOUses{&refAttachment->node()}),
+      m_presentationSource(presentationSource) {}
+
+bool FramebufferInfo::isPresentationSource() const {
+  return static_cast<const FramebufferInfoImpl &>(**this)
+             .isPresentationSource() ||
+         isSwapchain();
+}
 
 bool FramebufferInfo::isSwapchain() const {
   auto *image = dynamic_cast<const MatImageBase *>(&(*this)->getUseRaw(0));
