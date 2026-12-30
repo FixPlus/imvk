@@ -528,9 +528,13 @@ void GUI::draw(PipelineManager &pipeMngr, vkw::RenderPassRecorder &commands,
       scissorRect.extent.height =
           (uint32_t)(pcmd->ClipRect.w - pcmd->ClipRect.y);
       commands.setScissors({&scissorRect, 1}, 0);
-      commands.drawIndexed(pcmd->ElemCount, 1, indexOffset, vertexOffset, 0);
-      indexOffset += pcmd->ElemCount;
+      // ImGui restarts 16-bit indices within large draw lists. Each command
+      // carries its own offsets, including after node-editor channel merging.
+      commands.drawIndexed(pcmd->ElemCount, 1, indexOffset + pcmd->IdxOffset,
+                           vertexOffset + static_cast<int32_t>(pcmd->VtxOffset),
+                           0);
     }
+    indexOffset += cmd_list->IdxBuffer.Size;
     vertexOffset += cmd_list->VtxBuffer.Size;
   }
   ImGui::GetPlatformIO().Renderer_RenderState = nullptr;
