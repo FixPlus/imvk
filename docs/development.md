@@ -166,6 +166,11 @@ persistent installations. Existing local presets can instead inherit
 
 The dependency template puts the selected vkw `bin` directory on the preset's
 `PATH`, so CTest and CMake Tools' Run/Debug find the matching `vkwrt.dll`.
+Windows builds also copy the graph editor's runtime DLL dependencies beside
+`graph_editor.exe` after linking, using the selected configuration's imported
+targets. Direct launches therefore use the matching `vkwrt.dll` even when an
+older installation is on the system `PATH`. Loading an older runtime can leave
+`OpCapability Linkage` in linked shaders and fail Vulkan validation.
 Reserve `.ideenv/` for IDE development state. Use `deps/` for installed Debug
 and Release libraries/headers, `tools/` for native helper executables and the
 offline lit runtime, and `src/` for any dependency sources needed by the IDE
