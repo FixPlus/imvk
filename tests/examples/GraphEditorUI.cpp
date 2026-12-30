@@ -5,6 +5,7 @@
 #include "imvk/graph/Compilation.hpp"
 #include "imvk/graph/IR/Builders.hpp"
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -72,6 +73,9 @@ public:
 };
 class GraphDebugUITestAccess {
 public:
+  static auto compiledAlgorithm(const GraphDebugUI &ui) {
+    return ui.compiledLayout;
+  }
   static void compiledTab(GraphDebugUI &ui) { ui.requestGraphTab = 1; }
   static void graphTab(GraphDebugUI &ui, int tab) { ui.requestGraphTab = tab; }
   static void runtimeTab(GraphDebugUI &ui) { ui.requestDiagnostics = false; }
@@ -1316,7 +1320,84 @@ TEST_F(GraphEditorUIFrame, FooterControlsTargetActiveGraphAndPreview) {
   EXPECT_NE(renderedText.find("Linear filtering"), std::string::npos);
   EXPECT_EQ(edits, 0u);
 }
-TEST_F(GraphEditorUIFrame, CompactUntangleUsesMeasuredBoundsAndPreservesPositions) {
+TEST_F(GraphEditorUIFrame,
+       LayoutSelectorTargetsActiveViewAndSurvivesRecreation) {
+  workspace = std::make_unique<GraphDebugUI>();
+  workspaceToolbar = true;
+  auto committed = draft->commit();
+  ASSERT_TRUE(mlir::succeeded(committed));
+  auto compiled = graph::compile(**committed);
+  ASSERT_TRUE(mlir::succeeded(compiled));
+  workspace->setCompilation(graph::debug::inspect(compiled->module()));
+  GraphDebugUITestAccess::compiledTab(*workspace);
+  settle();
+  auto *compiledEditor = GraphDebugUITestAccess::editor(*workspace);
+  auto compiledNode = GraphDebugUITestAccess::node(*workspace, 0);
+  const ImVec2 custom{40000, 30000};
+  GraphDebugUITestAccess::position(*workspace, 0, custom);
+  GraphDebugUITestAccess::graphTab(*workspace, 0);
+  settle();
+  auto select = [&](GraphLayoutAlgorithm algorithm) {
+    auto padding = ImGui::GetStyle().FramePadding;
+    auto spacing = ImGui::GetStyle().ItemSpacing.x;
+    float x = footerEnd.x + spacing;
+    for (const char *name : {"Untangle", "Fit"})
+      x += ImGui::CalcTextSize(name).x + 2 * padding.x + spacing;
+    click({x + 15, footerEnd.y - ImGui::GetFrameHeight() / 2});
+    auto *menu = popup();
+    ASSERT_NE(menu, nullptr);
+    float row = algorithm == GraphLayoutAlgorithm::compact ? .5F : 1.5F;
+    click(menu->Pos + ImGui::GetStyle().WindowPadding +
+          ImVec2(20, ImGui::GetTextLineHeightWithSpacing() * row));
+  };
+  select(GraphLayoutAlgorithm::original);
+  EXPECT_EQ(ui->layoutAlgorithm(), GraphLayoutAlgorithm::original);
+  EXPECT_EQ(GraphDebugUITestAccess::compiledAlgorithm(*workspace),
+            GraphLayoutAlgorithm::compact);
+  ed::SetCurrentEditor(compiledEditor);
+  EXPECT_EQ(ed::GetNodePosition(compiledNode).x, custom.x);
+  ed::SetCurrentEditor(editor);
+  auto sourceNode = find("imvk.make_image");
+  auto sourcePosition = ed::GetNodePosition(Access::node(*ui, sourceNode));
+  EXPECT_FLOAT_EQ(std::fmod(sourcePosition.x, 420.F), 0);
+  GraphDebugUITestAccess::compiledTab(*workspace);
+  settle();
+  select(GraphLayoutAlgorithm::original);
+  EXPECT_EQ(GraphDebugUITestAccess::compiledAlgorithm(*workspace),
+            GraphLayoutAlgorithm::original);
+  ed::SetCurrentEditor(compiledEditor);
+  EXPECT_NE(ed::GetNodePosition(compiledNode).x, custom.x);
+  ed::SetCurrentEditor(editor);
+  EXPECT_EQ(ed::GetNodePosition(Access::node(*ui, sourceNode)).x,
+            sourcePosition.x);
+  GraphDebugUITestAccess::graphTab(*workspace, 0);
+  settle();
+  select(GraphLayoutAlgorithm::compact);
+  EXPECT_EQ(ui->layoutAlgorithm(), GraphLayoutAlgorithm::compact);
+  EXPECT_EQ(GraphDebugUITestAccess::compiledAlgorithm(*workspace),
+            GraphLayoutAlgorithm::original);
+  select(GraphLayoutAlgorithm::original);
+  // Imports replace the source UI, and materialization replaces ImGui state.
+  ui = std::make_unique<GraphEditorUI>(*draft, choices);
+  ImGui::DestroyContext(imgui);
+  initImGui();
+  settle();
+  EXPECT_EQ(ui->layoutAlgorithm(), GraphLayoutAlgorithm::original);
+  EXPECT_EQ(GraphDebugUITestAccess::compiledAlgorithm(*workspace),
+            GraphLayoutAlgorithm::original);
+  workspace->setCompilation(graph::debug::inspect(compiled->module()));
+  GraphDebugUITestAccess::compiledTab(*workspace);
+  settle();
+  EXPECT_EQ(GraphDebugUITestAccess::compiledAlgorithm(*workspace),
+            GraphLayoutAlgorithm::original);
+  GraphDebugUITestAccess::graphTab(*workspace, 2);
+  captureText = true;
+  settle();
+  EXPECT_EQ(renderedText.find("Compact"), std::string::npos);
+  EXPECT_EQ(edits, 0u);
+}
+TEST_F(GraphEditorUIFrame,
+       CompactUntangleUsesMeasuredBoundsAndPreservesPositions) {
   ui->untangle();
   settle();
   std::map<EditorID, ImVec2> positions;

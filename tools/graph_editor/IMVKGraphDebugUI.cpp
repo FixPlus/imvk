@@ -378,8 +378,11 @@ void GraphDebugUI::drawCompiled() {
       edges.push_back({edge.producer, edge.consumer});
     if (measured) {
       auto screen = ed::GetScreenSize();
-      auto positions = compactGraphLayout(nodes, edges,
-                                          screen.x / (std::max)(screen.y, 1.F));
+      auto positions =
+          compiledLayout == GraphLayoutAlgorithm::compact
+              ? compactGraphLayout(nodes, edges,
+                                   screen.x / (std::max)(screen.y, 1.F))
+              : originalGraphLayout(nodes, edges, GraphLayoutView::compiled);
       for (size_t i = 0; i < handles.size(); ++i)
         ed::SetNodePosition(handles[i].node, {positions[i].x, positions[i].y});
       layoutCompiled = false;
@@ -602,6 +605,8 @@ bool GraphDebugUI::drawPanels(GraphEditorUI &ui, ed::EditorContext *editor,
                               const std::function<void()> &preview,
                               const std::function<void()> &toolbar,
                               const std::function<void()> &previewControls) {
+  // Keep the source preference when imports replace its disposable UI object.
+  ui.setLayoutAlgorithm(sourceLayout);
   // Materialization (including swapchain resize) recreates the GUI context.
   // Keep the user's tabs in the workspace, outside that disposable context.
   bool restoreTabs = ImGui::GetFrameCount() == 1;
@@ -726,6 +731,29 @@ bool GraphDebugUI::drawPanels(GraphEditorUI &ui, ed::EditorContext *editor,
             ui.fit();
           else
             fitCompiled = true;
+        }
+        ImGui::SameLine();
+        auto &algorithm = activeGraphTab == 0 ? sourceLayout : compiledLayout;
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
+        if (ImGui::BeginCombo("Layout",
+                              algorithm == GraphLayoutAlgorithm::compact
+                                  ? "Compact"
+                                  : "Original")) {
+          for (auto value : {GraphLayoutAlgorithm::compact,
+                             GraphLayoutAlgorithm::original}) {
+            if (ImGui::Selectable(value == GraphLayoutAlgorithm::compact
+                                      ? "Compact"
+                                      : "Original",
+                                  algorithm == value) &&
+                algorithm != value) {
+              algorithm = value;
+              if (activeGraphTab == 0)
+                ui.setLayoutAlgorithm(value);
+              else
+                layoutCompiled = true;
+            }
+          }
+          ImGui::EndCombo();
         }
       }
     }

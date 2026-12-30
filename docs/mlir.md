@@ -599,8 +599,15 @@ SDK-only and compiler-only builds do not depend on the example UI libraries.
 
 ### Graph editor debugging workspace
 
-Untangle uses the same compact layout engine in the editable and compiled
-views. It groups allocation, metadata, arithmetic and barrier nodes near their
+The Layout selector offers **Compact** (default) and **Original** independently
+for the editable and compiled graph tabs. Changing it immediately rearranges
+the active graph; Untangle reuses that tab's selected algorithm. Preferences
+survive imports, recompilation, and GUI-context recreation during the session.
+Original restores dependency columns: fixed 420-pixel columns for source nodes,
+and measured column widths for compiled nodes. It retains the old vertical
+stacking and does not fold long chains into rows. Fit only adjusts the view.
+
+Compact uses the same layout engine in the editable and compiled views. It groups allocation, metadata, arithmetic and barrier nodes near their
 consumers, orders branches to reduce crossings, and uses measured node bounds
 for spacing. Long chains and wide ranks fold into multiple rows, with alternate
 rows flowing in opposite directions; follow the directed links across a fold.
