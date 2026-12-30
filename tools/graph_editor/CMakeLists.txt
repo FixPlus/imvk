@@ -28,6 +28,14 @@ endif()
 
 add_executable(graph_editor main.cpp Workshop.cpp Workshop.hpp Shadow.hpp IMVKGraphEditor.cpp IMVKGraphEditor.hpp)
 target_link_libraries(graph_editor PRIVATE imvk_app_utils imvk_graph_editor_ui)
+if(WIN32)
+  # Direct launches must use the runtime matching the linked headers/import
+  # library. An older vkwrt.dll on PATH can leave Linkage in final shaders.
+  add_custom_command(TARGET graph_editor POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+      "$<TARGET_RUNTIME_DLLS:graph_editor>" "$<TARGET_FILE_DIR:graph_editor>"
+    COMMAND_EXPAND_LISTS VERBATIM)
+endif()
 install(TARGETS graph_editor RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 
 if(IMVK_BUILD_SHADERS)
