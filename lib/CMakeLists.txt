@@ -69,7 +69,7 @@ add_library(imvk_graph_ir STATIC
   graph/IR/WorkloadOps.cpp graph/IR/Builders.cpp graph/IR/ImvkEffects.cpp graph/Support/Draft.cpp
   graph/Compilation.cpp graph/Support/Debug.cpp
   graph/Transforms/Metadata.cpp graph/Transforms/Conversions.cpp
-  graph/Transforms/StorageAccess.cpp graph/Transforms/StoragePlanning.cpp
+  graph/Transforms/StorageAccess.cpp graph/Transforms/StoragePlanning.cpp graph/Transforms/ImageState.cpp
   graph/Transforms/Barriers.cpp graph/Transforms/Execution.cpp graph/Transforms/VerifyMaterializable.cpp
   "${imvk_header_root}/graph/Compilation.hpp"
   "${imvk_header_root}/graph/Support/Debug.hpp"

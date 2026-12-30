@@ -197,6 +197,16 @@ does not make handle operations thread safe.
 
 ## Automatic graph execution
 
+Compiled image SSA values have a state validity interval delimited by barriers on
+their physical storage. A barrier consumes the incoming epoch and returns a new
+state for the same allocation and contents, even if its layout is unchanged.
+All actual image operands, including metadata and exports, use the current epoch;
+same-epoch values may fan out to readers. This is separate from allocation/frame
+lifetime, content versions and submission completion. Scalar metadata and readback
+snapshots retain their existing lifetimes across later image barriers. Analysis
+references to canonical allocation roots stay stable. These rules are verified
+during compilation and add no frame-time traversal or retention mechanism.
+
 `Runtime::execute(frame)` owns command-buffer boundaries inside the existing frame
 scope and returns its final submit description to the caller. Only one owning
 execution may claim a frame, including across distinct runtimes. Accepted early

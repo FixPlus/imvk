@@ -11,7 +11,7 @@ namespace imvk::ir {
 namespace {
 mlir::FailureOr<llvm::SmallVector<ExecutionStep>>
 analyze(mlir::func::FuncOp entry) {
-  if (mlir::failed(verifyStoragePlan(entry)))
+  if (mlir::failed(verifyBarrierPlan(entry)))
     return mlir::failure();
   auto resources = readResourcePlan(entry);
   if (mlir::failed(resources))
@@ -145,6 +145,20 @@ mlir::ArrayAttr encode(mlir::MLIRContext *context,
          b.getNamedAttr("waits", b.getDenseI64ArrayAttr(step.waits))}));
   return b.getArrayAttr(items);
 }
+mlir::LogicalResult verifyEncodedPlan(mlir::func::FuncOp entry,
+                                      llvm::ArrayRef<ExecutionStep> steps) {
+  auto version =
+      entry->getAttrOfType<mlir::IntegerAttr>("imvk.execution_version");
+  auto plan = entry->getAttr("imvk.execution_plan");
+  if (!entry->hasAttr("imvk.execution_version") && !plan)
+    return mlir::success();
+  if (!version || !version.getType().isInteger(32) || version.getInt() != 1 ||
+      !plan)
+    return entry.emitOpError("unsupported execution plan schema");
+  if (encode(entry.getContext(), steps) != plan)
+    return entry.emitOpError("execution plan is stale or malformed");
+  return mlir::success();
+}
 struct PlanExecution
     : mlir::PassWrapper<PlanExecution, mlir::OperationPass<mlir::ModuleOp>> {
   MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(PlanExecution)
@@ -153,10 +167,8 @@ struct PlanExecution
     for (auto entry : getOperation().getOps<mlir::func::FuncOp>()) {
       if (!entry->hasAttr("imvk.entry"))
         continue;
-      if (mlir::failed(verifyExecutionPlan(entry)))
-        return signalPassFailure();
       auto steps = analyze(entry);
-      if (mlir::failed(steps))
+      if (mlir::failed(steps) || mlir::failed(verifyEncodedPlan(entry, *steps)))
         return signalPassFailure();
       mlir::Builder b(&getContext());
       entry->setAttr("imvk.execution_version", b.getI32IntegerAttr(1));
@@ -166,26 +178,20 @@ struct PlanExecution
 };
 } // namespace
 mlir::LogicalResult verifyExecutionPlan(mlir::func::FuncOp entry) {
-  auto version =
-      entry->getAttrOfType<mlir::IntegerAttr>("imvk.execution_version");
   auto plan = entry->getAttr("imvk.execution_plan");
   if (!entry->hasAttr("imvk.execution_version") && !plan)
     return mlir::success();
-  if (!version || !version.getType().isInteger(32) || version.getInt() != 1 ||
-      !plan)
-    return entry.emitOpError("unsupported execution plan schema");
   auto expected = analyze(entry);
   if (mlir::failed(expected))
     return mlir::failure();
-  if (encode(entry.getContext(), *expected) != plan)
-    return entry.emitOpError("execution plan is stale or malformed");
-  return mlir::success();
+  return verifyEncodedPlan(entry, *expected);
 }
 mlir::FailureOr<llvm::SmallVector<ExecutionStep>>
 readExecutionPlan(mlir::func::FuncOp entry) {
-  if (mlir::failed(verifyExecutionPlan(entry)))
+  auto steps = analyze(entry);
+  if (mlir::failed(steps) || mlir::failed(verifyEncodedPlan(entry, *steps)))
     return mlir::failure();
-  return analyze(entry);
+  return steps;
 }
 std::unique_ptr<mlir::Pass> createPlanExecutionPass() {
   return std::make_unique<PlanExecution>();

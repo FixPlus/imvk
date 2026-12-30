@@ -46,9 +46,10 @@ struct StoragePlanner {
   llvm::DenseMap<mlir::Value, int64_t> ids;
   llvm::SmallVector<mlir::Value> knownImages;
   llvm::SmallVector<Storage> storages;
+  ImageContentLiveness liveness;
 
   explicit StoragePlanner(mlir::func::FuncOp entry)
-      : entry(entry), rewriter(entry.getContext()) {}
+      : entry(entry), rewriter(entry.getContext()), liveness(entry) {}
   int64_t addRoot(mlir::Value image) {
     auto id = static_cast<int64_t>(storages.size());
     storages.push_back({image});
@@ -61,7 +62,7 @@ struct StoragePlanner {
   }
   bool needsPreservation(int64_t id, mlir::Operation *writer) {
     return llvm::any_of(knownImages, [&](mlir::Value image) {
-      return ids.lookup(image) == id && hasLaterImageUse(image, writer);
+      return ids.lookup(image) == id && liveness.hasLaterUse(image, writer);
     });
   }
   mlir::Value cloneForWrite(mlir::Value image, mlir::Operation *writer) {
@@ -133,7 +134,7 @@ struct StoragePlanner {
             return operation.emitOpError("invalid updated image operand");
           auto id = ids.lookup(operation.getOperand(updated));
           bind(image, id);
-          if (!mlir::isa<BarrierOp>(operation))
+          if (imageResultKind(image) == ImageResultKind::pixelUpdate)
             storages[id].defined = true;
         }
       }
@@ -227,8 +228,7 @@ struct StoragePlanner {
     entry->setAttr("imvk.plan_stage", rewriter.getStringAttr("storage"));
   }
   mlir::LogicalResult run() {
-    if (mlir::failed(lowerConversions(entry, rewriter)) ||
-        mlir::failed(assignStorage()))
+    if (mlir::failed(assignStorage()))
       return mlir::failure();
     isolatePresentationDescriptors();
     annotate();
@@ -270,7 +270,9 @@ struct PlanImageStorage
                                   "require an intact logical source");
             return signalPassFailure();
           }
-        if (mlir::failed(StoragePlanner(entry).run()))
+        mlir::IRRewriter rewriter(entry.getContext());
+        if (mlir::failed(lowerConversions(entry, rewriter)) ||
+            mlir::failed(StoragePlanner(entry).run()))
           return signalPassFailure();
       }
   }

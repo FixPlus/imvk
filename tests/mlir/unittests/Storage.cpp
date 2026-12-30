@@ -1,5 +1,6 @@
 #include "imvk/graph/Transforms/Storage.hpp"
 #include "imvk/graph/IR/Builders.hpp"
+#include "imvk/graph/Transforms/Execution.hpp"
 #include "imvk/graph/Transforms/Metadata.hpp"
 #include "imvk/graph/Transforms/Passes.hpp"
 #include <gtest/gtest.h>
@@ -131,6 +132,184 @@ TEST(Storage, IgnoredWriterResultsStillExecuteAndPreserveOlderReaders) {
   EXPECT_EQ(count<ComputePassOp>(graph), 2u);
   EXPECT_EQ(count<CloneImageOp>(graph), 1u);
   EXPECT_EQ(count<CopyImageOp>(graph), 1u);
+}
+
+TEST(Storage, DelayedReadbackUsesThePreservedContentsCurrentEpoch) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto original = write(graph, fresh(graph));
+  auto updated = write(graph, original);
+  auto snapshot =
+      graph.readbackImage(original).getDefiningOp<ReadbackImageOp>();
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"updated", updated}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  ASSERT_EQ(count<CopyImageOp>(graph), 1u);
+  auto copy = *graph.entry().getOps<CopyImageOp>().begin();
+  auto state = copy.getSource().getDefiningOp<BarrierOp>();
+  ASSERT_TRUE(state);
+  EXPECT_EQ(snapshot.getOperand(), copy.getSource());
+  EXPECT_EQ(*storageId(snapshot.getOperand()), *storageId(original));
+  EXPECT_NE(*storageId(original), *storageId(updated));
+  EXPECT_TRUE(mlir::succeeded(verifyImageStates(graph.entry())));
+
+  // Physical layouts/scopes and ordinary dominance still accept this wiring.
+  snapshot.setOperand(original);
+  EXPECT_TRUE(mlir::succeeded(mlir::verify(graph.module())));
+  EXPECT_TRUE(mlir::succeeded(verifyStoragePlan(graph.entry())));
+  std::string diagnostic;
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [&](mlir::Diagnostic &message) {
+        llvm::raw_string_ostream stream(diagnostic);
+        message.print(stream);
+        return mlir::success();
+      });
+  EXPECT_TRUE(mlir::failed(verifyBarrierPlan(graph.entry())));
+  EXPECT_NE(diagnostic.find("stale image state at operand 0 for storage 0"),
+            std::string::npos)
+      << diagnostic;
+}
+
+TEST(Storage, SameLayoutBarriersAdvanceEpochsAndCheckIncomingOperands) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto original = write(graph, fresh(graph));
+  auto first = graph.barrier(original, VK_IMAGE_LAYOUT_GENERAL,
+                             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  auto second = graph.barrier(first, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                              VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  auto snapshot = graph.readbackImage(first).getDefiningOp<ReadbackImageOp>();
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  EXPECT_EQ(snapshot.getOperand(), second);
+  snapshot.setOperand(first);
+  EXPECT_TRUE(mlir::succeeded(mlir::verify(graph.module())));
+  EXPECT_TRUE(mlir::succeeded(verifyStoragePlan(graph.entry())));
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  EXPECT_TRUE(mlir::failed(verifyImageStates(graph.entry())));
+  snapshot.setOperand(second);
+  second.getDefiningOp()->setOperand(0, original);
+  EXPECT_TRUE(mlir::failed(verifyBarrierPlan(graph.entry())));
+}
+
+TEST(Storage, ExplicitLayoutReconciliationChainsThroughBothNewEpochs) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto original = write(graph, fresh(graph));
+  auto requested = graph.barrier(original, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                 VK_IMAGE_LAYOUT_GENERAL);
+  auto extent = graph.imageExtent(original);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"image", original}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  auto explicitBarrier = requested.getDefiningOp<BarrierOp>();
+  auto reconciliation =
+      explicitBarrier.getOperand(0).getDefiningOp<BarrierOp>();
+  ASSERT_TRUE(reconciliation);
+  EXPECT_EQ(reconciliation.getOldLayout(), VK_IMAGE_LAYOUT_GENERAL);
+  EXPECT_EQ(reconciliation.getNewLayout(),
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  EXPECT_EQ(reconciliation.getOperand(0), original);
+  EXPECT_EQ(extent.components.getDefiningOp()->getOperand(0), requested);
+  EXPECT_EQ(graph.entry().getBody().front().getTerminator()->getOperand(0),
+            requested);
+  EXPECT_TRUE(mlir::succeeded(verifyImageStates(graph.entry())));
+}
+
+TEST(Storage, ContentReadersThroughLaterBarrierAliasesForcePreservation) {
+  for (bool barrierBeforeWriter : {false, true}) {
+    SCOPED_TRACE(barrierBeforeWriter);
+    mlir::MLIRContext context;
+    GraphBuilder graph(context);
+    auto original = write(graph, fresh(graph));
+    mlir::Value alias;
+    if (barrierBeforeWriter)
+      alias = graph.barrier(original, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_IMAGE_LAYOUT_GENERAL);
+    auto updated = write(graph, original);
+    if (!barrierBeforeWriter)
+      alias = graph.barrier(original, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_IMAGE_LAYOUT_GENERAL);
+    graph.readbackImage(alias);
+    ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"updated", updated}})));
+    ASSERT_TRUE(mlir::succeeded(plan(graph)));
+    EXPECT_EQ(count<CopyImageOp>(graph), 1u);
+    EXPECT_NE(*storageId(original), *storageId(updated));
+    EXPECT_TRUE(mlir::succeeded(verifyImageStates(graph.entry())));
+  }
+}
+
+TEST(Storage, StorageVerificationFindsReadersHiddenByBarrierAliases) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto original = write(graph, fresh(graph));
+  auto updated = write(graph, original);
+  auto alias =
+      graph.barrier(original, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+  graph.readbackImage(alias);
+  ASSERT_TRUE(mlir::succeeded(plan(graph, false)));
+  auto *writer = updated.getDefiningOp();
+  // Corrupt preservation without changing the later reader's barrier edge.
+  writer->setOperand(0, original);
+  writer->setAttr("imvk.storage_ids",
+                  graph.builder().getDenseI64ArrayAttr({0}));
+  std::string diagnostic;
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [&](mlir::Diagnostic &message) {
+        llvm::raw_string_ostream stream(diagnostic);
+        message.print(stream);
+        return mlir::success();
+      });
+  EXPECT_TRUE(mlir::failed(verifyStoragePlan(graph.entry())));
+  EXPECT_NE(diagnostic.find("storage plan overwrites an image version"),
+            std::string::npos)
+      << diagnostic;
+}
+
+TEST(Storage, MetadataThroughStateAliasesDoesNotKeepPixelsLive) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto original = write(graph, fresh(graph));
+  auto alias =
+      graph.barrier(original, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+  auto updated = write(graph, original);
+  auto current = graph.barrier(updated, VK_IMAGE_LAYOUT_GENERAL,
+                               VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  auto extent = graph.imageExtent(alias);
+  auto clone = graph.cloneImage(alias);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"updated", updated}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  EXPECT_EQ(count<CopyImageOp>(graph), 0u);
+  EXPECT_EQ(count<CloneImageOp>(graph), 1u);
+  EXPECT_EQ(*storageId(original), *storageId(updated));
+  EXPECT_EQ(extent.components.getDefiningOp()->getOperand(0), current);
+  EXPECT_EQ(clone.getDefiningOp()->getOperand(0), current);
+}
+
+TEST(Storage, MetadataClonesAndExportsMustUseCurrentBatchedStates) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto a = fresh(graph), b = fresh(graph);
+  auto states =
+      graph.barrier(mlir::ValueRange{a, b},
+                    {VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_UNDEFINED},
+                    {VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL});
+  auto extent = graph.imageExtent(a);
+  auto clone = graph.cloneImage(b);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"a", a}, {"b", b}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  EXPECT_EQ(extent.components.getDefiningOp()->getOperand(0), states[0]);
+  EXPECT_EQ(clone.getDefiningOp()->getOperand(0), states[1]);
+  auto *returned = graph.entry().getBody().front().getTerminator();
+  EXPECT_EQ(returned->getOperands(), states);
+  mlir::ScopedDiagnosticHandler handler(
+      &context, [](mlir::Diagnostic &) { return mlir::success(); });
+  for (auto *operation :
+       {extent.components.getDefiningOp(), clone.getDefiningOp(), returned}) {
+    auto saved = operation->getOperand(0);
+    operation->setOperand(0, *storageId(saved) == *storageId(a) ? a : b);
+    EXPECT_TRUE(mlir::failed(verifyImageStates(graph.entry())));
+    operation->setOperand(0, saved);
+  }
+  EXPECT_TRUE(mlir::succeeded(verifyImageStates(graph.entry())));
 }
 
 TEST(Storage, SparseReorderedResultsBindTheirOwnUpdatedInputs) {
@@ -627,6 +806,11 @@ TEST(Storage, CompatibleRepeatedReadOnlyViewsShareOneStorage) {
   ASSERT_EQ(resources->size(), 1u);
   EXPECT_EQ((*resources)[0].views,
             (llvm::SmallVector<ViewType>{ViewType::twoD}));
+  ASSERT_EQ(count<BarrierOp>(graph), 1u);
+  auto call = *graph.entry().getOps<ComputePassOp>().begin();
+  auto state = *graph.entry().getOps<BarrierOp>().begin();
+  EXPECT_EQ(call.getInputs()[0], state.getResult(0));
+  EXPECT_EQ(call.getInputs()[1], state.getResult(0));
 }
 
 TEST(Storage, SingleLayerArrayViewsRetainTheLegacyRestriction) {
@@ -813,9 +997,9 @@ TEST(Storage, NonAdjacentBarriersHoistAcrossPureUsersAndArithmetic) {
 TEST(Storage, NonAdjacentBarriersSinkAcrossIndependentAllocations) {
   mlir::MLIRContext context;
   GraphBuilder graph(context);
-  auto a = fresh(graph);
+  auto a = fresh(graph), metadataSource = fresh(graph);
   auto x = graph.barrier(a, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-  auto b = graph.cloneImage(a);
+  auto b = graph.cloneImage(metadataSource);
   auto y = graph.barrier(b, VK_IMAGE_LAYOUT_UNDEFINED,
                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
   ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"a", x}, {"b", y}})));
@@ -826,6 +1010,26 @@ TEST(Storage, NonAdjacentBarriersSinkAcrossIndependentAllocations) {
   EXPECT_TRUE(b.getDefiningOp()->isBeforeInBlock(batch));
   EXPECT_EQ(*storageId(batch.getResult(0)), *storageId(a));
   EXPECT_EQ(*storageId(batch.getResult(1)), *storageId(b));
+  expectStableBarrierPlan(graph);
+}
+
+TEST(Storage, HoistingRethreadsIncomingMetadataAndCloneInputs) {
+  mlir::MLIRContext context;
+  GraphBuilder graph(context);
+  auto a = fresh(graph), b = fresh(graph);
+  auto x = graph.barrier(a, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  auto extent = graph.imageExtent(b);
+  auto clone = graph.cloneImage(b);
+  auto y = graph.barrier(b, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  ASSERT_TRUE(mlir::succeeded(graph.setOutputs({{"a", x}, {"b", y}})));
+  ASSERT_TRUE(mlir::succeeded(plan(graph)));
+  EXPECT_EQ(extent.components.getDefiningOp()->getOperand(0), b);
+  ASSERT_TRUE(mlir::succeeded(combine(graph)));
+  ASSERT_EQ(count<BarrierOp>(graph), 1u);
+  auto batch = *graph.entry().getOps<BarrierOp>().begin();
+  EXPECT_EQ(extent.components.getDefiningOp()->getOperand(0),
+            batch.getResult(1));
+  EXPECT_EQ(clone.getDefiningOp()->getOperand(0), batch.getResult(1));
   expectStableBarrierPlan(graph);
 }
 
@@ -949,9 +1153,10 @@ TEST(Storage, NonAdjacentBatchesCombineTransitivelyWithoutChangingStorage) {
   llvm::SmallVector<mlir::Value> roots;
   llvm::SmallVector<NamedOutput> outputs;
   const char *names[] = {"a", "b", "c", "d"};
+  for (unsigned i = 0; i < 4; ++i)
+    roots.push_back(fresh(graph, i + 1));
   for (unsigned i = 0; i < 4; ++i) {
-    auto image = fresh(graph, i + 1);
-    roots.push_back(image);
+    auto image = roots[i];
     auto result = graph.barrier(image, VK_IMAGE_LAYOUT_UNDEFINED,
                                 VK_IMAGE_LAYOUT_GENERAL);
     graph.imageExtent(image);

@@ -88,19 +88,60 @@ ImageOperandAccess imageOperandAccess(mlir::OpOperand &operand) {
         layoutUsage(barrier.getNewLayout(operand.getOperandNumber()));
   return result;
 }
-bool readsImageContents(mlir::OpOperand &operand) {
-  return !mlir::isa<CloneImageOp, ImageExtentOp, ImageKindOp, ImageFormatOp,
-                    ImageLayersOp, ImageMipsOp>(operand.getOwner());
+ImageResultKind imageResultKind(mlir::OpResult image) {
+  auto *operation = image.getOwner();
+  if (mlir::isa<BarrierOp>(operation))
+    return ImageResultKind::stateAlias;
+  auto version = mlir::cast<ImageVersionOpInterface>(operation);
+  return version.getUpdatedOperand(image.getResultNumber()) < 0
+             ? ImageResultKind::freshStorage
+             : ImageResultKind::pixelUpdate;
 }
-bool hasLaterImageUse(mlir::Value image, mlir::Operation *writer) {
-  for (auto &use : image.getUses()) {
-    auto *user = use.getOwner();
-    if (user == writer || !readsImageContents(use))
-      continue;
-    if (user->getBlock() != writer->getBlock() || writer->isBeforeInBlock(user))
-      return true;
+ImageUseKind imageUseKind(mlir::OpOperand &operand) {
+  auto *operation = operand.getOwner();
+  if (mlir::isa<BarrierOp>(operation))
+    return ImageUseKind::stateAlias;
+  if (mlir::isa<CloneImageOp, ImageExtentOp, ImageKindOp, ImageFormatOp,
+                ImageLayersOp, ImageMipsOp>(operation))
+    return ImageUseKind::metadata;
+  auto access = imageOperandAccess(operand);
+  constexpr uint32_t writes =
+      VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+      VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+      VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT |
+      VK_ACCESS_MEMORY_WRITE_BIT;
+  if (access.updatedResult && !(access.use.access & ~writes))
+    return ImageUseKind::pixelWrite;
+  return ImageUseKind::pixelRead;
+}
+bool readsImageContents(mlir::OpOperand &operand) {
+  return imageUseKind(operand) == ImageUseKind::pixelRead;
+}
+ImageContentLiveness::ImageContentLiveness(mlir::func::FuncOp entry) {
+  for (auto &operation : entry.getBody().front()) {
+    for (auto &operand : operation.getOpOperands())
+      if (mlir::isa<ImageType>(operand.get().getType()) &&
+          readsImageContents(operand)) {
+        auto content = contents.lookup(operand.get());
+        lastReaders[content ? content : operand.get()] = &operation;
+      }
+    for (auto result : operation.getResults())
+      if (mlir::isa<ImageType>(result.getType())) {
+        if (mlir::isa<BarrierOp>(operation)) {
+          auto input = operation.getOperand(result.getResultNumber());
+          contents[result] = contents.lookup(input);
+        } else
+          contents[result] = result;
+      }
   }
-  return false;
+}
+bool ImageContentLiveness::hasLaterUse(mlir::Value image,
+                                       mlir::Operation *writer) const {
+  auto content = contents.lookup(image);
+  auto *last = lastReaders.lookup(content ? content : image);
+  return last && last != writer &&
+         (last->getBlock() != writer->getBlock() ||
+          writer->isBeforeInBlock(last));
 }
 mlir::FailureOr<int64_t> storageId(mlir::Value image) {
   auto result = mlir::dyn_cast<mlir::OpResult>(image);
@@ -174,6 +215,8 @@ readResourcePlan(mlir::func::FuncOp entry) {
   return result;
 }
 mlir::LogicalResult verifyStoragePlan(mlir::func::FuncOp entry) {
+  if (mlir::failed(verifyPlannedVersion(entry)))
+    return mlir::failure();
   auto resources = readResourcePlan(entry);
   if (mlir::failed(resources))
     return mlir::failure();
@@ -181,6 +224,7 @@ mlir::LogicalResult verifyStoragePlan(mlir::func::FuncOp entry) {
   llvm::SmallVector<llvm::SmallVector<ViewType>> views(resources->size());
   llvm::SmallVector<bool> presented(resources->size());
   llvm::SmallVector<mlir::Value> knownImages;
+  ImageContentLiveness liveness(entry);
   for (auto &operation : entry.getBody().front()) {
     for (auto &operand : operation.getOpOperands()) {
       if (!mlir::isa<ImageType>(operand.get().getType()) ||
@@ -192,7 +236,7 @@ mlir::LogicalResult verifyStoragePlan(mlir::func::FuncOp entry) {
       for (auto image : knownImages) {
         auto alias = storageId(image);
         if (mlir::succeeded(alias) && *alias == *id &&
-            hasLaterImageUse(image, &operation))
+            liveness.hasLaterUse(image, &operation))
           return operation.emitOpError(
               "storage plan overwrites an image version that still escapes or "
               "has later readers");

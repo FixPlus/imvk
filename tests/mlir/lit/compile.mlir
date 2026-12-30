@@ -11,7 +11,7 @@ module attributes {imvk.ir_version = 2 : i32} {
   }
   // CHECK-LABEL: func.func @frame
   // CHECK-SAME: imvk.plan_stage = "materializable"
-  // CHECK-SAME: imvk.planned_version = 1 : i32
+  // CHECK-SAME: imvk.planned_version = 2 : i32
   // CHECK-SAME: imvk.resource_plan = [
   // CHECK: imvk.make_image
   // CHECK-SAME: imvk.storage_roots = array<i64: 0>
