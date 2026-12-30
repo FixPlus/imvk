@@ -4,6 +4,8 @@
 #include "backends/imgui_impl_glfw.h"
 
 #include <algorithm>
+#include <array>
+#include <boost/scope/scope_exit.hpp>
 #include <glm/glm.hpp>
 #include <map>
 #include <ranges>
@@ -13,6 +15,7 @@ namespace imvk::utils {
 class GUIPlatform {
 public:
   virtual void newFrame() = 0;
+  virtual void updateCursor() {}
   virtual ~GUIPlatform() = default;
 };
 
@@ -119,7 +122,63 @@ public:
       m_initialized = true;
       s_active[&m_window] = this;
     }
+    // Several contexts may consume this window's input in a frame. Backend
+    // activation destroys its cursors, so never select those short-lived
+    // cursors. Publish a persistent cursor only for the GUI actually drawn.
+    auto &io = ImGui::GetIO();
+    auto flags = io.ConfigFlags;
+    boost::scope::scope_exit restoreFlags{[&io, flags] { io.ConfigFlags = flags; }};
+    io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     ImGui_ImplGlfw_NewFrame();
+  }
+  void updateCursor() override {
+    auto &io = ImGui::GetIO();
+    auto *window = m_window.rawHandle();
+    if ((io.ConfigFlags & ImGuiConfigFlags_NoMouseCursorChange) ||
+        glfwGetInputMode(window, GLFW_CURSOR) == GLFW_CURSOR_DISABLED)
+      return;
+    auto cursor = ImGui::GetMouseCursor();
+    if (cursor == ImGuiMouseCursor_None || io.MouseDrawCursor) {
+      glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_HIDDEN);
+      return;
+    }
+    auto &handle = m_cursors[cursor];
+    if (!handle) {
+      int shape = GLFW_ARROW_CURSOR;
+      switch (cursor) {
+      case ImGuiMouseCursor_TextInput:
+        shape = GLFW_IBEAM_CURSOR;
+        break;
+      case ImGuiMouseCursor_ResizeEW:
+        shape = GLFW_HRESIZE_CURSOR;
+        break;
+      case ImGuiMouseCursor_ResizeNS:
+        shape = GLFW_VRESIZE_CURSOR;
+        break;
+      case ImGuiMouseCursor_Hand:
+        shape = GLFW_HAND_CURSOR;
+        break;
+#ifdef GLFW_RESIZE_ALL_CURSOR
+      case ImGuiMouseCursor_ResizeAll:
+        shape = GLFW_RESIZE_ALL_CURSOR;
+        break;
+      case ImGuiMouseCursor_ResizeNESW:
+        shape = GLFW_RESIZE_NESW_CURSOR;
+        break;
+      case ImGuiMouseCursor_ResizeNWSE:
+        shape = GLFW_RESIZE_NWSE_CURSOR;
+        break;
+      case ImGuiMouseCursor_NotAllowed:
+        shape = GLFW_NOT_ALLOWED_CURSOR;
+        break;
+#endif
+      default:
+        break;
+      }
+      handle.reset(glfwCreateStandardCursor(shape));
+    }
+    glfwSetCursor(window, handle.get());
+    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
   }
   ~GLFWPlatform() override {
     m_events.reset();
@@ -138,6 +197,11 @@ private:
   Window &m_window;
   std::shared_ptr<Window::EventSink> m_events;
   bool m_initialized = false;
+  struct CursorDeleter {
+    void operator()(GLFWcursor *cursor) const { glfwDestroyCursor(cursor); }
+  };
+  std::array<std::unique_ptr<GLFWcursor, CursorDeleter>, ImGuiMouseCursor_COUNT>
+      m_cursors;
   inline static thread_local std::map<Window *, GLFWPlatform *> s_active;
   void deactivate() {
     if (!m_initialized)
@@ -391,6 +455,7 @@ void GUI::m_actualizeTexture(ImTextureData &tex) {
 void GUI::draw(PipelineManager &pipeMngr, vkw::RenderPassRecorder &commands,
                const imvk::Frame &frame) {
   ImGui::SetCurrentContext(m_ctx.get());
+  m_platform->updateCursor();
   ImGui::Render();
   auto *imDrawData = ImGui::GetDrawData();
   int32_t vertexOffset = 0;

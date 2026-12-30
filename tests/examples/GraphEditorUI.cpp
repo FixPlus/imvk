@@ -1598,6 +1598,35 @@ TEST_F(GraphEditorUIFrame, RapidBarrierPinSwitchKeepsTooltipFrameStable) {
   }
 }
 
+TEST_F(GraphEditorUIFrame, LabelledTitleTooltipUsesScreenSpaceAfterPanAndZoom) {
+  auto image = find("imvk.make_image");
+  draft->find(image)->attributes.set(
+      "imvk.editor_label", mlir::StringAttr::get(&context, "Gallery output"));
+  captureText = true;
+  for (float wheel : {0.0F, -2.0F, 4.0F}) {
+    panZoom(wheel);
+    position(image, internal().ToCanvas({size.x - 450, size.y - 350}));
+    hover(body(image));
+    EXPECT_NE(renderedText.find("imvk.make_image"), std::string::npos);
+    bool found = false;
+    for (auto *window : GImGui->Windows)
+      if (window->Active && !window->Hidden &&
+          (window->Flags & ImGuiWindowFlags_Tooltip)) {
+        found = true;
+        EXPECT_GE(window->Pos.x, 0);
+        EXPECT_GE(window->Pos.y, 0);
+        EXPECT_LE(window->Pos.x + window->Size.x, size.x);
+        EXPECT_LE(window->Pos.y + window->Size.y, size.y);
+        // The tooltip follows the screen-space pointer, not canvas origin.
+        EXPECT_LT(std::abs(window->Pos.x - ImGui::GetIO().MousePos.x), 250);
+        EXPECT_LT(std::abs(window->Pos.y - ImGui::GetIO().MousePos.y), 100);
+      }
+    EXPECT_TRUE(found);
+    expectStableTooltipSwitch(pinPoint(image, false));
+    expectStableTooltipSwitch(body(image));
+  }
+}
+
 TEST_F(GraphEditorUIFrame,
        RapidCompiledBarrierPinSwitchKeepsTooltipFrameStable) {
   using DebugAccess = GraphDebugUITestAccess;

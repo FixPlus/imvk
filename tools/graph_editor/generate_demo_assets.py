@@ -80,7 +80,8 @@ for i in range(5):
     parametric("Material sphere",(x,1.45,-1),.85,(.1+.18*i,.65-.1*i,.9-.13*i),metallic=i/4,roughness=.12+.15*i)
 parametric("Neon ring",(-5,3.5,0),1.6,(.1,.8,1),ring=True,metallic=.8,roughness=.15,emission=1)
 for i in range(4):
-    box("Warm steps",(4.5+i*.55,.4+i*.4,-3),(1,.8+i*.8,1.5),(.9,.18+.12*i,.06),metallic=.7,roughness=.2)
+    # Separate the columns by 4 cm: no overlapping coplanar side faces.
+    box("Warm steps",(4.5+i*1.04,.4+i*.4,-3),(1,.8+i*.8,1.5),(.9,.18+.12*i,.06),metallic=.7,roughness=.2)
     box("Light strip",(0,.01,-4+i*2.7),(15,.03,.04),(.1,.8,1),emission=1)
 data=b"".join(chunks)
 model={"asset":{"version":"2.0","generator":"imvk Neon Workshop"},"scene":0,
