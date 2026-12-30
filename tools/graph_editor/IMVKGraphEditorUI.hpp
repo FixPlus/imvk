@@ -95,6 +95,7 @@ private:
   ImVec2 createPosition{};
   bool navigate = true, edited = false, outputNameHovered = false;
   EditorID diagnosticNode = 0;
+  std::optional<EditorID> titleHovered;
   std::optional<unsigned> diagnosticOperand;
   std::optional<ir::editor::DraftPin> draggedOutput;
   std::optional<ir::editor::DraftPin> pressedOutput;

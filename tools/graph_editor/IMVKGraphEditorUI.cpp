@@ -244,6 +244,28 @@ std::string GraphEditorUI::pinLabel(const DraftNode &node, bool output,
                                 contract ? &*contract : nullptr);
 }
 void GraphEditorUI::drawTooltips() {
+  if (titleHovered) {
+    if (const auto *node = draft.find(*titleHovered)) {
+      // Like pin tooltips, draw after ed::End in screen coordinates. Set the
+      // new size before BeginTooltip reuses the previous tooltip's window.
+      const auto &style = ImGui::GetStyle();
+      float width = (std::max)(
+          1.0F, (std::min)(ImGui::CalcTextSize(node->operation.c_str()).x,
+                           ImGui::GetMainViewport()->WorkSize.x -
+                               2 * (style.WindowPadding.x +
+                                    style.DisplaySafeAreaPadding.x)));
+      float height =
+          ImGui::CalcTextSize(node->operation.c_str(), nullptr, false, width).y;
+      ImGui::SetNextWindowContentSize(ImVec2(width, height));
+      if (ImGui::BeginTooltip()) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+        ImGui::TextUnformatted(node->operation.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+      }
+      return;
+    }
+  }
   if (outputNameHovered) {
     ImGui::SetTooltip("Export name. Press Enter or leave the field to save.");
     return;
@@ -629,7 +651,7 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
   auto titleStart = ImGui::GetCursorScreenPos();
   ImGui::TextUnformatted(title.c_str());
   if (label && ImGui::IsItemHovered())
-    ImGui::SetTooltip("%s", node.operation.c_str());
+    titleHovered = node.id;
   ImGui::SameLine(0, 0);
   ImGui::Dummy(
       ImVec2((std::max)(0.0F, width - ImGui::CalcTextSize(title.c_str()).x),
@@ -760,6 +782,7 @@ void GraphEditorUI::place(EditorID id) {
 }
 bool GraphEditorUI::draw() {
   edited = false;
+  titleHovered.reset();
   outputNameHovered = false;
   {
     Suspended suspended;

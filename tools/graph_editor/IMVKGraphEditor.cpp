@@ -405,6 +405,9 @@ struct GraphEditor::Impl {
         throw RecordingCancelled(diagnostics);
       }
     }
+    // The F1 view has input but no drawn GUI to publish a cursor shape.
+    if (activeOriginal && !activeFailed)
+      glfwSetCursor(environment.window().rawHandle(), nullptr);
     // Swapchain usage is applied on the next acquire, after this frame records.
     if (selectedFile)
       processFile();
