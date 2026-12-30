@@ -31,6 +31,32 @@ void checkGeometry(const std::vector<LayoutNode> &nodes,
           << "overlapping nodes " << nodes[i].id << " and " << nodes[j].id;
   }
 }
+TEST(OriginalGraphLayout, SourceRetainsFixedColumnsAndMinimumRowHeight) {
+  std::vector<LayoutNode> nodes{
+      {1, 200, 80}, {2, 300, 160}, {3, 250, 90}, {4, 500, 220}};
+  std::vector<LayoutEdge> edges{{0, 1}, {0, 2}, {1, 3}, {2, 3}};
+  EXPECT_EQ(originalGraphLayout(nodes, edges, GraphLayoutView::source),
+            (std::vector<LayoutPoint>{{0, 0}, {420, 0}, {420, 195}, {840, 0}}));
+}
+TEST(OriginalGraphLayout, CompiledRetainsMeasuredColumnsAndRowGaps) {
+  std::vector<LayoutNode> nodes{
+      {1, 200, 80}, {2, 300, 160}, {3, 250, 90}, {4, 500, 220}};
+  std::vector<LayoutEdge> edges{{0, 1}, {0, 2}, {1, 3}, {2, 3}};
+  EXPECT_EQ(originalGraphLayout(nodes, edges, GraphLayoutView::compiled),
+            (std::vector<LayoutPoint>{{0, 0}, {275, 0}, {275, 215}, {650, 0}}));
+}
+TEST(OriginalGraphLayout, UnorderedAndCyclicDraftsRemainBounded) {
+  EXPECT_TRUE(originalGraphLayout({}, {}, GraphLayoutView::source).empty());
+  std::vector<LayoutNode> nodes{{1, 200, 150}, {2, 200, 150}, {3, 200, 150}};
+  std::vector<LayoutEdge> edges{{1, 2}, {0, 1}};
+  auto positions = originalGraphLayout(nodes, edges, GraphLayoutView::source);
+  EXPECT_EQ(positions[2].x, 840);
+  edges.push_back({2, 0});
+  positions = originalGraphLayout(nodes, edges, GraphLayoutView::source);
+  checkGeometry(nodes, positions);
+  for (auto point : positions)
+    EXPECT_LE(point.x, nodes.size() * 420);
+}
 TEST(CompactGraphLayout, EmptyAndSingleNode) {
   EXPECT_TRUE(compactGraphLayout({}, {}).empty());
   std::vector<LayoutNode> nodes{{17, 430, 250}};

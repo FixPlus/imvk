@@ -56,6 +56,8 @@ private:
   bool scrollSource = false, scrollCompiled = false;
   int requestCodeTab = -1, requestGraphTab = -1;
   int activeCodeTab = 0, activeGraphTab = 0, activeInspectorTab = 0;
+  GraphLayoutAlgorithm sourceLayout = GraphLayoutAlgorithm::compact;
+  GraphLayoutAlgorithm compiledLayout = GraphLayoutAlgorithm::compact;
   bool requestDiagnostics = false;
   float sourceRatio = .32F, bottomRatio = .30F;
   graph::RuntimeStatistics runtime;

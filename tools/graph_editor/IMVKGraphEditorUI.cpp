@@ -732,7 +732,10 @@ void GraphEditorUI::layout() {
           edges.push_back({indices.at(input->node), indices.at(node.id)});
     auto screen = ed::GetScreenSize();
     auto positions =
-        compactGraphLayout(nodes, edges, screen.x / (std::max)(screen.y, 1.F));
+        algorithm == GraphLayoutAlgorithm::compact
+            ? compactGraphLayout(nodes, edges,
+                                 screen.x / (std::max)(screen.y, 1.F))
+            : originalGraphLayout(nodes, edges, GraphLayoutView::source);
     struct Bounds {
       ImVec2 min, max;
     };

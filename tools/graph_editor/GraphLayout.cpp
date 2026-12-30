@@ -28,6 +28,38 @@ float dimension(float value) {
 }
 } // namespace
 
+std::vector<LayoutPoint> originalGraphLayout(std::span<const LayoutNode> nodes,
+                                             std::span<const LayoutEdge> edges,
+                                             GraphLayoutView view) {
+  if (nodes.empty())
+    return {};
+  std::vector<size_t> ranks(nodes.size());
+  const bool source = view == GraphLayoutView::source;
+  // Keep the original source relaxation and compiled edge walk. Bound ranks
+  // so even cyclic, incomplete drafts have a finite placement.
+  for (size_t pass = 0; pass < (source ? nodes.size() : 1); ++pass)
+    for (auto edge : edges)
+      if (edge.producer < nodes.size() && edge.consumer < nodes.size())
+        ranks[edge.consumer] =
+            std::min(nodes.size(),
+                     std::max(ranks[edge.consumer], ranks[edge.producer] + 1));
+  size_t count = *std::max_element(ranks.begin(), ranks.end()) + 1;
+  std::vector<float> widths(count), columns(count), lanes(count);
+  for (size_t i = 0; i < nodes.size(); ++i)
+    widths[ranks[i]] = std::max(widths[ranks[i]], dimension(nodes[i].width));
+  for (size_t rank = 1; rank < count; ++rank)
+    columns[rank] =
+        source ? float(rank) * 420 : columns[rank - 1] + widths[rank - 1] + 75;
+  std::vector<LayoutPoint> positions(nodes.size());
+  for (size_t i = 0; i < nodes.size(); ++i) {
+    auto rank = ranks[i];
+    positions[i] = {columns[rank], lanes[rank]};
+    lanes[rank] += source ? std::max(140.F, dimension(nodes[i].height)) + 35
+                          : dimension(nodes[i].height) + 55;
+  }
+  return positions;
+}
+
 std::vector<LayoutPoint> compactGraphLayout(std::span<const LayoutNode> nodes,
                                             std::span<const LayoutEdge> edges,
                                             float aspectRatio) {

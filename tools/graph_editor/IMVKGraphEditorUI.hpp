@@ -1,4 +1,5 @@
 #pragma once
+#include "GraphLayout.hpp"
 
 // Example-private presentation. Neither ImGui nor node-editor is an SDK API.
 #include "imvk/graph/Support/Debug.hpp"
@@ -47,6 +48,13 @@ public:
     navigate = true;
   }
   void fit() { navigate = true; }
+  GraphLayoutAlgorithm layoutAlgorithm() const { return algorithm; }
+  void setLayoutAlgorithm(GraphLayoutAlgorithm value) {
+    if (algorithm == value)
+      return;
+    algorithm = value;
+    untangle();
+  }
   bool focus(EditorID id);
   void highlight(EditorID id, std::optional<unsigned> operand = std::nullopt) {
     diagnosticNode = id;
@@ -94,6 +102,7 @@ private:
   std::map<uintptr_t, OutputEdit> outputEdits;
   ImVec2 createPosition{};
   bool navigate = true, edited = false, outputNameHovered = false;
+  GraphLayoutAlgorithm algorithm = GraphLayoutAlgorithm::compact;
   EditorID diagnosticNode = 0;
   std::optional<EditorID> titleHovered;
   std::optional<unsigned> diagnosticOperand;
