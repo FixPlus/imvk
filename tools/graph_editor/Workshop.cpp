@@ -49,12 +49,12 @@ public:
          const std::string &shader)
       : m_output(*info.descriptors.back().image()),
         m_parameter(std::get<graph::MatCount>(info.parameters.front())),
-        m_uniform(
-            env.engine(),
-            [parameter = m_parameter](const Frame &frame, auto &buffer) {
-              buffer.mapped().front() = {float(parameter->use(frame)), 0, 0, 0};
-              buffer.flush();
-            }),
+        m_uniform(env.engine(),
+                  [parameter = m_parameter](const Frame &frame, auto &buffer) {
+                    buffer.mapped().front() = {float(parameter->use(frame)), 0,
+                                               0, 0};
+                    buffer.flush();
+                  }),
         m_layout(env.engine(), env.shaderLoader(), shader), m_sets([&] {
           StageSetBuilder builder(env.engine(), m_layout);
           auto &set = builder.addDescriptorSet(0);
@@ -112,15 +112,19 @@ EditorWorkloads workshopWorkloads() {
                                                  meter.materialize});
   for (auto name : {"pattern", "shuffle", "invert", "posterize", "bright",
                     "blur_horizontal", "blur_vertical", "luminance", "inspect",
-                    "composite", "comparison"}) {
+                    "composite", "comparison", "bloom_prefilter",
+                    "bloom_downsample", "bloom_upsample", "shadow_preview"}) {
     graph::ComputeContext compute;
     for (unsigned i = 0; i < 3; ++i)
       compute.descriptors.push_back(
           ir::sampledImage(VK_SHADER_STAGE_COMPUTE_BIT));
     auto output = ir::storageImage(true);
     output.view = ir::ViewType::twoD;
-    output.format[0] = {ir::ChannelPresence::present, 32,
-                        ir::NumericFormat::sfloat};
+    for (auto &channel : output.format)
+      channel.presence = ir::ChannelPresence::absent;
+    for (unsigned i = 0; i < 4; ++i)
+      output.format[i] = {ir::ChannelPresence::present, 32,
+                          ir::NumericFormat::sfloat};
     compute.descriptors.push_back(output);
     compute.parameters = {ir::HostValueKind::integer};
     compute.materialize = [shader = std::string("workshop_") +
@@ -179,9 +183,48 @@ EditorWorkloads workshopWorkloads() {
   return result;
 }
 
+mlir::Value workshopBloom(ir::GraphBuilder &graph, mlir::Value hdrInput,
+                          const EditorWorkloads &workloads) {
+  auto hdr = graph.format(VK_FORMAT_R32G32B32A32_SFLOAT);
+  auto one = graph.integer(1000), resolve = graph.integer(0);
+  caption(resolve, "Bloom: resolve and normalize four levels");
+  auto kernel = [&](const char *name, mlir::Value input, mlir::Value target,
+                    mlir::Value parameter) {
+    auto symbol = std::string("compute.bloom_") + name;
+    auto declaration =
+        graph.declareWorkload(symbol, workloads.at(symbol).contract);
+    if (mlir::failed(declaration))
+      throw std::runtime_error("Invalid bloom declaration");
+    auto results =
+        graph.call(*declaration, {input, input, input, target, parameter});
+    if (mlir::failed(results))
+      throw std::runtime_error("Invalid bloom call");
+    return results->front();
+  };
+  std::array<mlir::Value, 4> down;
+  auto input = hdrInput;
+  for (unsigned i = 0; i < down.size(); ++i) {
+    auto extent = graph.halfExtent(graph.imageExtent(input));
+    down[i] = kernel(i == 0 ? "prefilter" : "downsample", input,
+                     graph.makeImage(extent, hdr), one);
+    caption(down[i], "Bloom: downsample " + std::to_string(i + 1));
+    input = down[i];
+  }
+  auto bloom = down.back();
+  for (int i = 2; i >= -1; --i) {
+    // Update the downsample value after its last read. A separate full-size
+    // resolve preserves the original HDR image for exposure and composition.
+    auto target =
+        i >= 0 ? down[i] : graph.makeImage(graph.imageExtent(hdrInput), hdr);
+    bloom = kernel("upsample", bloom, target, i >= 0 ? one : resolve);
+    caption(bloom, "Bloom: upsample " + std::to_string(3 - i));
+  }
+  return bloom;
+}
+
 mlir::OwningOpRef<mlir::ModuleOp>
 workshopModule(mlir::MLIRContext &context, const graph::Scene &scene,
-               const graph::Scene &offscreen,
+               const graph::Scene &offscreen, const graph::Scene &shadow,
                const EditorWorkloads &workloads) {
   ir::GraphBuilder graph(context);
   std::map<std::string, ir::ExternOp> declarations;
@@ -194,6 +237,8 @@ workshopModule(mlir::MLIRContext &context, const graph::Scene &scene,
   auto main = graph.declareWorkload("scene.Main", graph::sceneContract(scene));
   auto offscreenDeclaration =
       graph.declareWorkload("scene.Offscreen", graph::sceneContract(offscreen));
+  auto shadowDeclaration =
+      graph.declareWorkload("scene.Shadow", graph::sceneContract(shadow));
   auto surface = graph.declareWorkload(
       "surface.format",
       {ir::WorkloadKind::host, {ir::HostValueKind::format}, {}, {}});
@@ -204,7 +249,7 @@ workshopModule(mlir::MLIRContext &context, const graph::Scene &scene,
     return *values;
   };
   if (mlir::failed(main) || mlir::failed(surface) ||
-      mlir::failed(offscreenDeclaration))
+      mlir::failed(offscreenDeclaration) || mlir::failed(shadowDeclaration))
     throw std::runtime_error("Invalid workshop scene");
   auto screen = graph.screenExtent();
   auto half = graph.halfExtent(screen);
@@ -244,19 +289,16 @@ workshopModule(mlir::MLIRContext &context, const graph::Scene &scene,
   caption(edited, "Texture effect (select workload)");
   auto texture = graph.convertFormat(edited, rgba);
   caption(texture, "RGBA8 display texture");
-  auto world = call(*main, {image(screen, hdr),
-                            image(screen, graph.format(VK_FORMAT_D32_SFLOAT)),
-                            image(screen, hdr), texture});
+  auto depth = graph.format(VK_FORMAT_D32_SFLOAT);
+  auto shadowMap =
+      call(*shadowDeclaration, image(graph.extent({2048, 2048, 1}), depth))
+          .front();
+  caption(shadowMap, "Directional shadow map (2048 x 2048)");
+  auto world = call(*main, {image(screen, hdr), image(screen, depth),
+                            image(screen, hdr), texture, shadowMap});
   auto beauty = world[0];
   caption(beauty, "Workshop: HDR + depth + normals");
-  auto scaled =
-      graph.resizeImage(beauty, graph.halfExtent(graph.imageExtent(beauty)));
-  auto bright =
-      kernel("bright", scaled, scaled, scaled, graph.cloneImage(scaled), one);
-  auto horizontal = kernel("blur_horizontal", bright, bright, bright,
-                           graph.cloneImage(bright), one);
-  auto bloom = kernel("blur_vertical", horizontal, horizontal, horizontal,
-                      graph.cloneImage(horizontal), one);
+  auto bloom = workshopBloom(graph, beauty, workloads);
   auto meter = kernel("luminance", beauty, beauty, beauty,
                       image(graph.extent({32, 18, 1}), hdr), one);
   auto exposure =
@@ -267,9 +309,9 @@ workshopModule(mlir::MLIRContext &context, const graph::Scene &scene,
       kernel("inspect", world[1], world[2], pattern, image(half, hdr), one);
   auto composite =
       kernel("composite", beauty, bloom, inspect, image(screen, hdr), exposure);
-  caption(bright, "Bloom: extract highlights");
-  caption(horizontal, "Bloom: horizontal blur");
-  caption(bloom, "Bloom: vertical blur");
+  auto shadowPreview = kernel("shadow_preview", shadowMap, shadowMap, shadowMap,
+                              image(half, hdr), one);
+  caption(shadowPreview, "Directional shadow depth preview");
   caption(meter, "32 x 18 luminance samples");
   caption(inspect, "Depth and normals inspector");
   caption(composite, "Tone map + bloom (or comparison)");
@@ -280,7 +322,8 @@ workshopModule(mlir::MLIRContext &context, const graph::Scene &scene,
                                      {"original", pattern},
                                      {"hdr", beauty},
                                      {"bloom", bloom},
-                                     {"diagnostics", inspect}})))
+                                     {"diagnostics", inspect},
+                                     {"shadow", shadowPreview}})))
     throw std::runtime_error("Invalid workshop outputs");
   return graph.takeModule();
 }

@@ -2,6 +2,7 @@
 
 #include "IMVKPipeline.hpp"
 #include "tiny_gltf_v3.h"
+#include <glm/vec3.hpp>
 
 #include <filesystem>
 #include <memory>
@@ -15,6 +16,9 @@ class CopyEngine;
 namespace imvk::utils {
 class GLTFModel {
 public:
+  struct Bounds {
+    glm::vec3 min, max;
+  };
   class Materialized {
   public:
     Materialized(Materialized &&) noexcept;
@@ -28,6 +32,11 @@ public:
               vkw::RenderPassRecorder &commands, const Frame &frame,
               StageSet<ProjectionStage> projection,
               StageSet<LightingStage> lighting) const;
+    void drawShadow(PipelineManager &pipelineManager,
+                    vkw::RenderPassRecorder &commands, const Frame &frame,
+                    StageSet<ProjectionStage> projection,
+                    StageSet<LightingStage> lighting) const;
+    Bounds bounds() const;
 
   private:
     struct Impl;

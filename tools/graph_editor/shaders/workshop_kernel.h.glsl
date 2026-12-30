@@ -18,6 +18,13 @@ vec4 sampleC(vec2 uv) {
   ivec2 size = textureSize(inputC, 0);
   return texelFetch(inputC, clamp(ivec2(uv * size), ivec2(0), size - 1), 0);
 }
+vec3 toneMap(vec3 color) {
+  // Fitted filmic curve. Keep this output linear: conversion to an sRGB image
+  // format encodes display values without an additional shader gamma step.
+  color = max(color, vec3(0));
+  return clamp((color * (2.51 * color + .03)) /
+                   (color * (2.43 * color + .59) + .14), 0., 1.);
+}
 void main() {
   ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = imageSize(target);
   if (any(greaterThanEqual(p, size)))
@@ -39,16 +46,16 @@ void main() {
 #elif WORKSHOP_EFFECT == 2
   color *= smoothstep(.7, 1.7, max(color.r, max(color.g, color.b)));
 #elif WORKSHOP_EFFECT == 3
-  vec3 original = color / (1. + color);
-  vec3 finished = (color + sampleB(uv).rgb * .8) * parameters.value.x * .001;
-  finished = finished / (1. + finished);
+  vec3 original = toneMap(color * parameters.value.x * .001);
+  vec3 finished =
+      toneMap((color + sampleB(uv).rgb * .08) * parameters.value.x * .001);
   color = uv.x < .5 ? original : finished;
   if (abs(uv.x - .5) < .002)
     color = vec3(0, 1, 1);
 #elif WORKSHOP_EFFECT == 4
-  color += sampleB(uv).rgb * .8;
+  color += sampleB(uv).rgb * .08;
   color *= parameters.value.x * .001;
-  color = color / (1. + color);
+  color = toneMap(color);
   if (uv.x > .77 && uv.y > .76)
     color = sampleC((uv - vec2(.77, .76)) / vec2(.23, .24)).rgb;
 #elif WORKSHOP_EFFECT == 5
@@ -77,6 +84,8 @@ void main() {
   color = floor(clamp(color, 0., 1.) * 5.) / 5.;
 #elif WORKSHOP_EFFECT == 10
   color = color.brg;
+#elif WORKSHOP_EFFECT == 11
+  color = vec3(1. - clamp(color.r, 0., 1.));
 #endif
   // Keep a common descriptor signature for every interchangeable effect.
   if (parameters.value.x < 0.)

@@ -10,8 +10,7 @@
 
 namespace imvk::utils {
 
-class RuntimeEnvironment
-    : public imvk::graph::RuntimeEnvironment {
+class RuntimeEnvironment : public imvk::graph::RuntimeEnvironment {
 public:
   RuntimeEnvironment(GraphicsEngine &engine, Window &window)
       : imvk::graph::RuntimeEnvironment(engine), m_window(window),
@@ -23,6 +22,8 @@ public:
   CopyEngine &copyEngine() const { return m_ce; }
   PipelinePool &pipelinePool() const { return m_pp; }
   ShaderLoader &shaderLoader() const { return m_sl; }
+  // Optional application controls, called inside the editor's ImGui frame.
+  virtual void onGui() const {}
 
 private:
   Window &m_window;

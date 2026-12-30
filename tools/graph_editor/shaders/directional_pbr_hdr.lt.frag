@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
 #include "MaterialLightingInterface.h.glsl"
 
 layout(location = 0) out vec4 outFragColor;
@@ -9,7 +10,41 @@ layout(set = 4, binding = 0) uniform DirectionalLightData {
   vec4 direction;
   vec4 colorIntensity;
   vec4 ambientColorIntensity;
+  mat4 shadowViewProjection;
+  vec4 shadowParameters; // enabled, depth bias, normal offset in world units
 } light;
+layout(set = 4, binding = 1) uniform texture2D shadowMap;
+
+float shadowVisibility(vec3 position, vec3 normal) {
+  if (light.shadowParameters.x < .5)
+    return 1.;
+  vec4 projected = light.shadowViewProjection *
+                   vec4(position + normal * light.shadowParameters.z, 1.);
+  vec3 p = projected.xyz / projected.w;
+  p.xy = p.xy * .5 + .5;
+  if (any(lessThan(p, vec3(0))) || any(greaterThan(p, vec3(1))))
+    return 1.;
+  ivec2 size = textureSize(shadowMap, 0);
+  // Bilinear interpolation of comparison results, then a 3x3 PCF kernel.
+  // Fetch depth without a sampler so D32 linear-filter support is unnecessary.
+  vec2 texel = p.xy * vec2(size) - .5;
+  ivec2 base = ivec2(floor(texel));
+  vec2 f = fract(texel);
+  vec4 weightsX = vec4(1. - f.x, 1., 1., f.x);
+  vec4 weightsY = vec4(1. - f.y, 1., 1., f.y);
+  float visibility = 0.;
+  // Combine overlapping bilinear taps: 16 unique depth loads instead of 36.
+  for (int y = 0; y < 4; ++y)
+    for (int x = 0; x < 4; ++x) {
+      ivec2 tap = base + ivec2(x - 1, y - 1);
+      float depth = 1.;
+      if (all(greaterThanEqual(tap, ivec2(0))) && all(lessThan(tap, size)))
+        depth = texelFetch(shadowMap, tap, 0).r;
+      float comparison = p.z - light.shadowParameters.y <= depth ? 1. : 0.;
+      visibility += comparison * weightsX[x] * weightsY[y];
+    }
+  return visibility / 9.;
+}
 
 const float PI = 3.14159265359;
 
@@ -87,7 +122,7 @@ void Lighting(SurfaceInfo surface) {
   vec3 emissive = vec3(max(surface.emissive, 0.0));
 
   // Keep linear HDR lighting for the graph's final tone-mapping pass.
-  vec3 color = direct + ambient + emissive;
+  vec3 color = direct * shadowVisibility(surface.position, normal) + ambient + emissive;
   outNormal = vec4(normal * .5 + .5, 1.0);
   outFragColor = vec4(color, surface.albedo.a);
 }

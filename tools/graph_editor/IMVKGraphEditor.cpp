@@ -541,6 +541,7 @@ struct GraphEditor::Impl {
       }
     }
     ImGui::End();
+    environment.onGui();
   }
   void switchView() {
     showOriginal = !showOriginal;
@@ -637,12 +638,16 @@ struct GraphEditor::Impl {
     } else if (step == 7) {
       const auto &color = active->image("color")->info();
       const auto &texture = active->image("texture")->info();
+      const auto &bloom = active->image("bloom")->info();
       const auto &surface =
           environment.engine().swapchain().get().images().front().fullInfo();
       if (color.format != surface.format ||
           color.extent.width != surface.extent.width ||
           color.extent.height != surface.extent.height ||
-          texture.format != VK_FORMAT_R8G8B8A8_UNORM)
+          texture.format != VK_FORMAT_R8G8B8A8_UNORM ||
+          bloom.format != VK_FORMAT_R32G32B32A32_SFLOAT ||
+          bloom.extent.width != surface.extent.width ||
+          bloom.extent.height != surface.extent.height)
         throw editorError(
             "named default graph outputs do not match their runtime metadata");
       prepareRecovery();
@@ -711,11 +716,12 @@ struct GraphEditor::Impl {
   }
 };
 
-GraphEditor::GraphEditor(const RuntimeEnvironment &env,
-                         mlir::OwningOpRef<mlir::ModuleOp> initial,
-                         SceneTable scenes, ComputeContextTable computes,
-                         std::map<std::string, graph::WorkloadRegistry::Record> workloads)
-    : m_impl(std::make_unique<Impl>(env, *initial, scenes, computes, workloads)) {}
+GraphEditor::GraphEditor(
+    const RuntimeEnvironment &env, mlir::OwningOpRef<mlir::ModuleOp> initial,
+    SceneTable scenes, ComputeContextTable computes,
+    std::map<std::string, graph::WorkloadRegistry::Record> workloads)
+    : m_impl(
+          std::make_unique<Impl>(env, *initial, scenes, computes, workloads)) {}
 GraphEditor::~GraphEditor() = default;
 void GraphEditor::onRecord(vkw::BufferRecorder &commands, const Frame &frame) {
   m_impl->record([&](graph::Runtime &runtime) { runtime.run(commands, frame); },

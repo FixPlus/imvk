@@ -1,0 +1,4 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#define WORKSHOP_EFFECT 11
+#include "workshop_kernel.h.glsl"

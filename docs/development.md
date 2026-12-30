@@ -272,6 +272,34 @@ These are native Linux launchers. The `windows-msvc` shell, Windows SDK/tools
 packages and portable archives retain their separate toolchain and runtime
 setup; they do not include nixGL or a Linux launcher.
 
+## Graph editor lighting and bloom
+
+The starter graph renders a scene-fitted 2048 x 2048 directional shadow map
+before the HDR scene. The **directional light** window in the editor controls
+the light, enables shadows, and adjusts depth bias and normal bias (in shadow
+texels). Select the `shadow` preview output to inspect its depth map. Opaque
+and alpha-masked glTF geometry and the gallery display cast shadows;
+alpha-blended materials receive shadows but do not cast translucent shadows.
+The single map fits the loaded scene, so very large scenes may need cascades
+for higher local resolution.
+
+Bloom follows the threshold-free Supercraft prefilter/downsample and tent
+upsample design. Four downsample passes reach 1/16 resolution, then four
+upsample passes produce a full-resolution bloom image. The prefilter is the
+first downsample pass. Four accumulated levels are normalized before adding
+8% bloom to linear HDR lighting and applying exposure and a filmic tone map.
+Upsampling updates the existing 1/8, 1/4, and 1/2 downsample images in place;
+only the final full-resolution resolve needs another image. The bloom chain
+therefore uses five image storages, while keeping the original HDR image intact.
+Each level has an editor label; the `bloom` output previews the final glow.
+Extents clamp to one pixel, including for tiny or odd-sized windows.
+
+With tools, shaders, and `IMVK_BUILD_GPU_TESTS=ON`, the `imvk.gpu.Bloom` test
+checks HDR radiance through the actual eight-pass chain across dynamic odd and
+1 x 1 sizes. The existing editor smoke also rotates the light, toggles shadows,
+resizes the window, recompiles the graph, and switches the F1 view under
+synchronization validation.
+
 ## Warnings and formatting
 
 `-DIMVK_DEVELOPER_WARNINGS=ON` applies `/W4 /permissive-` on MSVC or
