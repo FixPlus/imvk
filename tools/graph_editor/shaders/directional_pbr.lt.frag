@@ -83,7 +83,7 @@ void Lighting(SurfaceInfo surface) {
   vec3 ambientRadiance = max(light.ambientColorIntensity.rgb, vec3(0.0)) *
                          max(light.ambientColorIntensity.a, 0.0);
   vec3 ambient = (ambientDiffuse + ambientSpecular) * ambientRadiance;
-  vec3 emissive = vec3(max(surface.emissive, 0.0));
+  vec3 emissive = max(surface.emissive, vec3(0.0));
 
   // Reinhard maps potentially HDR lighting into the swapchain's display range.
   vec3 color = direct + ambient + emissive;

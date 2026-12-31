@@ -15,5 +15,5 @@ SurfaceInfo Material() {
       inColor.a * material.baseColorFactor.a *
               texture(baseColorTexture, inUVW.xy).a < material.alpha.y)
     discard;
-  return SurfaceInfo(vec4(1), vec3(0), vec3(0), vec3(0), 0., 0., 1.);
+  return SurfaceInfo(vec4(1), vec3(0), vec3(0), vec3(0), vec3(0), 0., 1.);
 }

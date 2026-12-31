@@ -5,7 +5,7 @@ struct SurfaceInfo {
   vec3 normal;
   vec3 cameraOffset;
   vec3 position;
-  float emissive;
+  vec3 emissive;
   float metallic;
   float roughness;
 };
