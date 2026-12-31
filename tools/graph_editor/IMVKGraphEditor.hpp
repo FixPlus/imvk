@@ -8,8 +8,8 @@
 
 #include "imvk/copy/Engine.hpp"
 #include "imvk/graph/Runtime.hpp"
-#include "imvk/graph/Workloads.hpp"
 #include "imvk/graph/WorkloadRegistry.hpp"
+#include "imvk/graph/Workloads.hpp"
 #include "imvk/graphics/Engine.hpp"
 
 #include <map>

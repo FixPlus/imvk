@@ -592,7 +592,8 @@ void GraphEditorUI::popup(DraftNode &node) {
   ImGui::PopID();
 }
 void GraphEditorUI::drawNode(const DraftNode &node) {
-  auto label = mlir::dyn_cast_or_null<mlir::StringAttr>(node.attributes.get("imvk.editor_label"));
+  auto label = mlir::dyn_cast_or_null<mlir::StringAttr>(
+      node.attributes.get("imvk.editor_label"));
   const auto title = label ? label.getValue().str() : node.operation;
   std::vector<std::string> inputs, outputs;
   float width = ImGui::CalcTextSize(title.c_str()).x;
@@ -711,8 +712,9 @@ void GraphEditorUI::drawNode(const DraftNode &node) {
   popup(*draft.find(node.id));
 }
 void GraphEditorUI::layout() {
-  bool missing = std::any_of(draft.nodes().begin(), draft.nodes().end(),
-                             [&](const auto &node) { return !positioned.contains(node.id); });
+  bool missing = std::any_of(
+      draft.nodes().begin(), draft.nodes().end(),
+      [&](const auto &node) { return !positioned.contains(node.id); });
   if (missing) {
     std::vector<LayoutNode> nodes;
     std::vector<LayoutEdge> edges;
