@@ -58,10 +58,8 @@ SurfaceInfo Material() {
       sampleAtDistance(metallicRoughnessTexture, inUVW.xy, cameraDistance);
   ret.metallic = material.pbrFactors.x * metallicRoughness.b;
   ret.roughness = material.pbrFactors.y * metallicRoughness.g;
-  ret.emissive = length(material.emissiveFactor.rgb *
-                        sampleAtDistance(emissiveTexture, inUVW.xy,
-                                         cameraDistance)
-                            .rgb);
+  ret.emissive = material.emissiveFactor.rgb *
+                 sampleAtDistance(emissiveTexture, inUVW.xy, cameraDistance).rgb;
   ret.albedo.rgb *=
       mix(1.0,
           sampleAtDistance(occlusionTexture, inUVW.xy, cameraDistance).r,

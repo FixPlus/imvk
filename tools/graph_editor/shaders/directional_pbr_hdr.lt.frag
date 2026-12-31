@@ -119,7 +119,7 @@ void Lighting(SurfaceInfo surface) {
   vec3 ambientRadiance = max(light.ambientColorIntensity.rgb, vec3(0.0)) *
                          max(light.ambientColorIntensity.a, 0.0);
   vec3 ambient = (ambientDiffuse + ambientSpecular) * ambientRadiance;
-  vec3 emissive = vec3(max(surface.emissive, 0.0));
+  vec3 emissive = max(surface.emissive, vec3(0.0));
 
   // Keep linear HDR lighting for the graph's final tone-mapping pass.
   vec3 color = direct * shadowVisibility(surface.position, normal) + ambient + emissive;

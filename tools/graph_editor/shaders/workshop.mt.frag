@@ -15,7 +15,7 @@ SurfaceInfo Material() {
   s.normal = normal;
   s.cameraOffset = viewPosition;
   s.position = position;
-  s.emissive = 1.5;
+  s.emissive = s.albedo.rgb * 5.5;
   s.metallic = .25;
   s.roughness = .3;
   return s;
