@@ -1,7 +1,10 @@
-#include "Workshop.hpp"
+// Parse GoogleTest before Vulkan's platform headers introduce X11 macros.
+#include <gtest/gtest.h>
+
 #include "GraphLayout.hpp"
 #include "IMVKGraphEditorUI.hpp"
 #include "Shadow.hpp"
+#include "Workshop.hpp"
 #include "imvk/graph/IR/Builders.hpp"
 #include "imvk/graph/Support/Debug.hpp"
 #include "imvk/graph/Support/Draft.hpp"
@@ -9,7 +12,6 @@
 #include "imvk/graph/Transforms/Storage.hpp"
 #include <algorithm>
 #include <boost/scope/scope_exit.hpp>
-#include <gtest/gtest.h>
 
 namespace imvk::utils {
 namespace {
